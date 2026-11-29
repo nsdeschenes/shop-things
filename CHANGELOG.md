@@ -1,4 +1,10 @@
 # Changelog
+## 1.4.1
+
+### Bug Fixes 🐛
+
+- (interface) Make checkbox states easier to distinguish by @nsdeschenes in [#213](https://github.com/nsdeschenes/shop-things/pull/213)
+
 ## 1.4.0
 
 ### New Features ✨
