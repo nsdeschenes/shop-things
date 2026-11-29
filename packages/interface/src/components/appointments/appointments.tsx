@@ -12,7 +12,6 @@ import {
   clockTime,
   dayEntries,
   durationLabel,
-  mockAppointments,
   parseLocalDate,
   startMinutes,
   weekDates,
@@ -25,9 +24,14 @@ type Props = {
   view: 'week' | 'day';
   onChange: (next: {date: string; view: 'week' | 'day'}) => void;
   customers: ReadonlyMap<string, LinkedCustomer>;
+  appointments: readonly Appointment[];
+  refreshing: boolean;
+  lastRefreshedAt: number;
+  onRefresh: () => void;
 };
 
 const dateInputPattern = /^\d{4}-\d{2}-\d{2}$/;
+const refreshTimeFormat = new Intl.DateTimeFormat('en-CA', {timeStyle: 'medium'});
 
 const styles = stylex.create({
   toolbar: {
@@ -200,17 +204,26 @@ function AppointmentRow({
   );
 }
 
-export default function Appointments({date, view, onChange, customers}: Props) {
+export default function Appointments({
+  date,
+  view,
+  onChange,
+  customers,
+  appointments,
+  refreshing,
+  lastRefreshedAt,
+  onRefresh,
+}: Props) {
   const days = weekDates(date);
   const [selectedId, setSelectedId] = useState<string>();
-  const visible = mockAppointments.filter(appointment =>
+  const visible = appointments.filter(appointment =>
     days.includes(appointment.localStart.slice(0, 10))
   );
   const selected =
     visible.find(appointment => appointment.id === selectedId) ??
     visible.find(appointment => appointment.localStart.startsWith(date)) ??
     visible[0];
-  const entries = dayEntries(mockAppointments, date);
+  const entries = dayEntries(appointments, date);
   function changeDate(next: string) {
     onChange({date: next, view});
   }
@@ -233,6 +246,9 @@ export default function Appointments({date, view, onChange, customers}: Props) {
             onClick={() => onChange({date, view: 'day'})}
           >
             Day
+          </Button>
+          <Button busy={refreshing} onClick={onRefresh}>
+            Refresh
           </Button>
         </div>
       }
@@ -263,6 +279,9 @@ export default function Appointments({date, view, onChange, customers}: Props) {
           }}
         />
         <span {...stylex.props(styles.muted)}>Square · Sample appointments</span>
+        <span role="status" {...stylex.props(styles.muted)}>
+          Last refreshed at {refreshTimeFormat.format(lastRefreshedAt)}
+        </span>
       </div>
       <h2 {...stylex.props(styles.range)}>
         {view === 'week'

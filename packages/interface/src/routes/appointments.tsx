@@ -1,17 +1,27 @@
-import {useQuery} from '@tanstack/react-query';
+import {queryOptions, useQuery} from '@tanstack/react-query';
 import {createFileRoute} from '@tanstack/react-router';
 import {useSyncExternalStore} from 'react';
 import {z} from 'zod';
 
 import {customerListOptions} from '../application/customers';
 import Appointments, {type LinkedCustomer} from '../components/appointments/appointments';
-import {defaultAppointmentsDate} from '../components/appointments/appointmentsModel';
+import {
+  defaultAppointmentsDate,
+  mockAppointments,
+} from '../components/appointments/appointmentsModel';
 
 export const appointmentsSearchSchema = z.object({
   date: z.iso.date().optional().catch(undefined),
   view: z.enum(['week', 'day']).optional().catch(undefined),
 });
 export type AppointmentsSearch = z.infer<typeof appointmentsSearchSchema>;
+
+const sampleAppointmentsOptions = queryOptions({
+  queryKey: ['appointments', 'sample'],
+  queryFn: () => Promise.resolve(mockAppointments),
+  initialData: mockAppointments,
+  staleTime: Infinity,
+});
 
 export const Route = createFileRoute('/appointments')({
   validateSearch: appointmentsSearchSchema,
@@ -27,6 +37,7 @@ function AppointmentsRoute() {
   );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const appointments = useQuery(sampleAppointmentsOptions);
   const session = state.database?.session ?? '';
   const canLink =
     state.database?.available === true &&
@@ -68,6 +79,12 @@ function AppointmentsRoute() {
       date={search.date ?? defaultAppointmentsDate}
       view={search.view ?? 'week'}
       customers={customers}
+      appointments={appointments.data}
+      refreshing={appointments.isFetching}
+      lastRefreshedAt={appointments.dataUpdatedAt}
+      onRefresh={() => {
+        void appointments.refetch();
+      }}
       onChange={next => {
         void navigate({search: next, replace: true});
       }}
