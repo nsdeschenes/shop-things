@@ -6,6 +6,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppointmentsRouteImport } from './routes/appointments'
 import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as CustomersCustomerIdRouteImport } from './routes/customers_.$customerId'
@@ -19,6 +20,11 @@ import { Route as SettingsMonitoringRouteImport } from './routes/settings.monito
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppointmentsRoute = AppointmentsRouteImport.update({
+  id: '/appointments',
+  path: '/appointments',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CustomersRoute = CustomersRouteImport.update({
@@ -69,6 +75,7 @@ const SettingsMonitoringRoute = SettingsMonitoringRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/appointments': typeof AppointmentsRoute
   '/customers': typeof CustomersRoute
   '/settings': typeof SettingsRouteWithChildren
   '/customers/$customerId': typeof CustomersCustomerIdRoute
@@ -81,6 +88,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/appointments': typeof AppointmentsRoute
   '/customers': typeof CustomersRoute
   '/customers/$customerId': typeof CustomersCustomerIdRoute
   '/customers/import': typeof CustomersImportRoute
@@ -93,6 +101,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/appointments': typeof AppointmentsRoute
   '/customers': typeof CustomersRoute
   '/settings': typeof SettingsRouteWithChildren
   '/customers_/$customerId': typeof CustomersCustomerIdRoute
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/appointments'
     | '/customers'
     | '/settings'
     | '/customers/$customerId'
@@ -119,6 +129,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/appointments'
     | '/customers'
     | '/customers/$customerId'
     | '/customers/import'
@@ -130,6 +141,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/appointments'
     | '/customers'
     | '/settings'
     | '/customers_/$customerId'
@@ -143,6 +155,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AppointmentsRoute: typeof AppointmentsRoute
   CustomersRoute: typeof CustomersRoute
   SettingsRoute: typeof SettingsRouteWithChildren
   CustomersCustomerIdRoute: typeof CustomersCustomerIdRoute
@@ -157,6 +170,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/appointments': {
+      id: '/appointments'
+      path: '/appointments'
+      fullPath: '/appointments'
+      preLoaderRoute: typeof AppointmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/customers': {
@@ -245,6 +265,7 @@ const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AppointmentsRoute: AppointmentsRoute,
   CustomersRoute: CustomersRoute,
   SettingsRoute: SettingsRouteWithChildren,
   CustomersCustomerIdRoute: CustomersCustomerIdRoute,

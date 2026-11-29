@@ -2,10 +2,11 @@ import {Dialog} from '@base-ui/react/dialog';
 import {ArrowPathIcon, CircleStackIcon, Cog6ToothIcon} from '@heroicons/react/24/outline';
 import * as stylex from '@stylexjs/stylex';
 import {Link, useBlocker, useRouter, useRouterState} from '@tanstack/react-router';
-import {useEffect, useRef, useSyncExternalStore, type ReactNode} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 
 import type {Application} from '../../application/controller';
 import {navigationTarget} from '../../application/protection';
+import type {AppointmentsSearch} from '../../routes/appointments';
 import {breakpoints} from '../../styles/breakpoints.stylex';
 import {colors} from '../../styles/colors.stylex';
 import {controls} from '../../styles/controls.stylex';
@@ -58,6 +59,28 @@ const styles = stylex.create({
     alignItems: 'center',
     display: 'flex',
     flexWrap: 'wrap',
+  },
+  navigation: {
+    gap: spacing.space4,
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+  },
+  navigationLink: {
+    borderRadius: 6,
+    paddingBlock: spacing.space6,
+    paddingInline: spacing.space12,
+    textDecoration: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'rgba(255,255,255,0.16)',
+    },
+    color: colors.onHeader,
+    outlineOffset: 2,
+  },
+  currentNavigationLink: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    fontWeight: typography.fontWeightSemibold,
   },
   refreshIcon: {height: 20, width: 20},
   databaseLink: {
@@ -128,6 +151,8 @@ export default function ApplicationShell({application, children}: ApplicationShe
   const pathname = useRouterState({select: state => state.location.pathname});
   const settingsView = pathname === '/settings' || pathname.startsWith('/settings/');
   const committedNavigation = useRef(false);
+  const [lastAppointmentsSearch, setLastAppointmentsSearch] =
+    useState<AppointmentsSearch>({});
 
   useBlocker({
     shouldBlockFn: async ({next}) => {
@@ -174,6 +199,18 @@ export default function ApplicationShell({application, children}: ApplicationShe
   useEffect(
     () =>
       router.subscribe('onResolved', event => {
+        if (
+          event.fromLocation?.pathname === '/appointments' &&
+          event.toLocation.pathname !== '/appointments'
+        ) {
+          const date: unknown = Reflect.get(event.fromLocation.search, 'date');
+          const view: unknown = Reflect.get(event.fromLocation.search, 'view');
+          setLastAppointmentsSearch({
+            date: typeof date === 'string' ? date : undefined,
+            view: view === 'week' || view === 'day' ? view : undefined,
+          });
+        }
+
         application.protection.navigationResolved(
           navigationTarget(event.toLocation.pathname, event.toLocation.search),
           !router.state.matches.some(match => match.status === 'error')
@@ -229,6 +266,32 @@ export default function ApplicationShell({application, children}: ApplicationShe
           <p {...stylex.props(styles.eyebrow)}>Customer records</p>
           <p {...stylex.props(styles.title)}>Shop Things</p>
         </Link>
+        <nav
+          aria-label="Shop Things navigation"
+          inert={Boolean(state.pendingFile || state.refreshingCustomers)}
+          {...stylex.props(styles.navigation)}
+        >
+          <Link
+            to="/customers"
+            {...stylex.props(
+              styles.navigationLink,
+              pathname.startsWith('/customers') && styles.currentNavigationLink
+            )}
+          >
+            Customers
+          </Link>
+          <Link
+            to="/appointments"
+            search={pathname === '/appointments' ? true : lastAppointmentsSearch}
+            activeOptions={{includeSearch: false}}
+            {...stylex.props(
+              styles.navigationLink,
+              pathname === '/appointments' && styles.currentNavigationLink
+            )}
+          >
+            Appointments
+          </Link>
+        </nav>
         {state.phase === 'ready' && state.database?.available && (
           <div {...stylex.props(styles.headerActions)}>
             <CustomerLookup key={state.database.session} application={application} />
