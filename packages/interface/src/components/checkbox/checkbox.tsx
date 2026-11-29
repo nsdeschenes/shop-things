@@ -1,10 +1,10 @@
 import {Checkbox as BaseCheckbox} from '@base-ui/react/checkbox';
+import {CheckIcon, MinusIcon} from '@heroicons/react/16/solid';
 import * as stylex from '@stylexjs/stylex';
 
 import {colors} from '../../styles/colors.stylex';
 import {controls} from '../../styles/controls.stylex';
 import {radii} from '../../styles/radii.stylex';
-import {typography} from '../../styles/typography.stylex';
 
 const styles = stylex.create({
   root: {
@@ -25,7 +25,7 @@ const styles = stylex.create({
     height: 18,
     width: 18,
   },
-  indicator: {fontSize: 15, fontWeight: typography.fontWeightBold, lineHeight: 1},
+  indicator: {display: 'inline-flex'},
 });
 
 export default function Checkbox(
@@ -33,9 +33,19 @@ export default function Checkbox(
 ) {
   return (
     <BaseCheckbox.Root {...props} {...stylex.props(styles.root)}>
-      <BaseCheckbox.Indicator aria-hidden="true" {...stylex.props(styles.indicator)}>
-        ✓
-      </BaseCheckbox.Indicator>
+      <BaseCheckbox.Indicator
+        aria-hidden="true"
+        {...stylex.props(styles.indicator)}
+        render={(indicatorProps, state) => (
+          <span {...indicatorProps}>
+            {state.indeterminate ? (
+              <MinusIcon width={14} height={14} />
+            ) : (
+              <CheckIcon width={14} height={14} />
+            )}
+          </span>
+        )}
+      />
     </BaseCheckbox.Root>
   );
 }
