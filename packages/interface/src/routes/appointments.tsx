@@ -6,8 +6,9 @@ import {z} from 'zod';
 import {customerListOptions} from '../application/customers';
 import Appointments, {type LinkedCustomer} from '../components/appointments/appointments';
 import {
-  defaultAppointmentsDate,
-  mockAppointments,
+  localDate,
+  sampleAppointments,
+  weekDates,
 } from '../components/appointments/appointmentsModel';
 
 export const appointmentsSearchSchema = z.object({
@@ -16,12 +17,14 @@ export const appointmentsSearchSchema = z.object({
 });
 export type AppointmentsSearch = z.infer<typeof appointmentsSearchSchema>;
 
-const sampleAppointmentsOptions = queryOptions({
-  queryKey: ['appointments', 'sample'],
-  queryFn: () => Promise.resolve(mockAppointments),
-  initialData: mockAppointments,
-  staleTime: Infinity,
-});
+function sampleAppointmentsOptions(weekStart: string) {
+  return queryOptions({
+    queryKey: ['appointments', 'sample', weekStart],
+    queryFn: () => Promise.resolve(sampleAppointments(weekStart)),
+    initialData: () => sampleAppointments(weekStart),
+    staleTime: Infinity,
+  });
+}
 
 export const Route = createFileRoute('/appointments')({
   validateSearch: appointmentsSearchSchema,
@@ -37,7 +40,8 @@ function AppointmentsRoute() {
   );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const appointments = useQuery(sampleAppointmentsOptions);
+  const today = localDate(new Date());
+  const appointments = useQuery(sampleAppointmentsOptions(weekDates(today)[0]!));
   const session = state.database?.session ?? '';
   const canLink =
     state.database?.available === true &&
@@ -76,7 +80,7 @@ function AppointmentsRoute() {
 
   return (
     <Appointments
-      date={search.date ?? defaultAppointmentsDate}
+      date={search.date ?? today}
       view={search.view ?? 'week'}
       customers={customers}
       appointments={appointments.data}

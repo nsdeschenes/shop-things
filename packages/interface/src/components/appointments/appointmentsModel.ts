@@ -30,87 +30,94 @@ export function weekDates(date: string): string[] {
   return Array.from({length: 7}, (_, index) => addDays(sunday, index));
 }
 
-export const defaultAppointmentsDate = localDate(new Date());
-const mockWeek = weekDates(defaultAppointmentsDate);
+export function sampleAppointments(weekStart: string): readonly Appointment[] {
+  function mockAppointment(
+    id: string,
+    day: number,
+    time: string,
+    durationMinutes: number,
+    name: string,
+    service: string,
+    mockCustomerEmail?: string
+  ): Appointment {
+    return {
+      id,
+      localStart: `${addDays(weekStart, day)}T${time}`,
+      durationMinutes,
+      name,
+      service,
+      mockCustomerEmail,
+    };
+  }
 
-function mockAppointment(
-  id: string,
-  day: number,
-  time: string,
-  durationMinutes: number,
-  name: string,
-  service: string,
-  mockCustomerEmail?: string
-): Appointment {
-  return {
-    id,
-    localStart: `${mockWeek[day]}T${time}`,
-    durationMinutes,
-    name,
-    service,
-    mockCustomerEmail,
-  };
+  return [
+    mockAppointment(
+      'mock-1',
+      1,
+      '11:00',
+      30,
+      'Jon Bell',
+      'Consultation',
+      'jon@example.com'
+    ),
+    mockAppointment(
+      'mock-2',
+      2,
+      '14:00',
+      45,
+      'Priya Patel',
+      'Fitting',
+      'priya@example.com'
+    ),
+    mockAppointment(
+      'mock-3',
+      3,
+      '09:00',
+      45,
+      'Amelia Hart',
+      'Fitting',
+      'amelia@example.com'
+    ),
+    mockAppointment('mock-4', 3, '10:30', 30, 'Noah Chen', 'Consultation'),
+    mockAppointment(
+      'mock-5',
+      3,
+      '13:15',
+      15,
+      'Priya Patel',
+      'Pickup',
+      'priya@example.com'
+    ),
+    mockAppointment(
+      'mock-6',
+      4,
+      '10:00',
+      30,
+      'Amelia Hart',
+      'Follow-up',
+      'amelia@example.com'
+    ),
+    mockAppointment('mock-7', 5, '11:30', 15, 'Jon Bell', 'Pickup', 'jon@example.com'),
+    mockAppointment(
+      'mock-8',
+      6,
+      '10:00',
+      45,
+      'Priya Patel',
+      'Fitting',
+      'priya@example.com'
+    ),
+    mockAppointment(
+      'mock-9',
+      6,
+      '12:00',
+      15,
+      'Amelia Hart',
+      'Pickup',
+      'amelia@example.com'
+    ),
+  ];
 }
-
-export const mockAppointments: readonly Appointment[] = [
-  mockAppointment(
-    'mock-1',
-    1,
-    '11:00',
-    30,
-    'Jon Bell',
-    'Consultation',
-    'jon@example.com'
-  ),
-  mockAppointment(
-    'mock-2',
-    2,
-    '14:00',
-    45,
-    'Priya Patel',
-    'Fitting',
-    'priya@example.com'
-  ),
-  mockAppointment(
-    'mock-3',
-    3,
-    '09:00',
-    45,
-    'Amelia Hart',
-    'Fitting',
-    'amelia@example.com'
-  ),
-  mockAppointment('mock-4', 3, '10:30', 30, 'Noah Chen', 'Consultation'),
-  mockAppointment('mock-5', 3, '13:15', 15, 'Priya Patel', 'Pickup', 'priya@example.com'),
-  mockAppointment(
-    'mock-6',
-    4,
-    '10:00',
-    30,
-    'Amelia Hart',
-    'Follow-up',
-    'amelia@example.com'
-  ),
-  mockAppointment('mock-7', 5, '11:30', 15, 'Jon Bell', 'Pickup', 'jon@example.com'),
-  mockAppointment(
-    'mock-8',
-    6,
-    '10:00',
-    45,
-    'Priya Patel',
-    'Fitting',
-    'priya@example.com'
-  ),
-  mockAppointment(
-    'mock-9',
-    6,
-    '12:00',
-    15,
-    'Amelia Hart',
-    'Pickup',
-    'amelia@example.com'
-  ),
-];
 
 export function startMinutes(appointment: Appointment): number {
   const [hour, minute] = appointment.localStart.slice(11).split(':').map(Number);
