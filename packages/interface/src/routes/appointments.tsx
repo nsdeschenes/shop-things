@@ -40,8 +40,8 @@ function AppointmentsRoute() {
   );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const today = localDate(new Date());
-  const appointments = useQuery(sampleAppointmentsOptions(weekDates(today)[0]!));
+  const date = search.date ?? localDate(new Date());
+  const appointments = useQuery(sampleAppointmentsOptions(weekDates(date)[0]!));
   const session = state.database?.session ?? '';
   const canLink =
     state.database?.available === true &&
@@ -80,7 +80,7 @@ function AppointmentsRoute() {
 
   return (
     <Appointments
-      date={search.date ?? today}
+      date={date}
       view={search.view ?? 'week'}
       customers={customers}
       appointments={appointments.data}

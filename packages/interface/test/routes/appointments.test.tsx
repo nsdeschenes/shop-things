@@ -31,6 +31,7 @@ test('uses the current local date on return and preserves explicit dates', async
       await router.navigate({to: '/appointments', search: {date: '2026-11-28'}});
     });
     expect(await screen.findByLabelText('Date')).toHaveValue('2026-11-28');
+    expect(screen.getByRole('button', {name: sampleBookingName})).toBeVisible();
   } finally {
     vi.useRealTimers();
   }
