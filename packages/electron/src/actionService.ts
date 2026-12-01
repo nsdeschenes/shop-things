@@ -67,7 +67,7 @@ export interface ActionServiceOptions {
 type CloseOutcome = Effect.Success<ReturnType<Backend['requestClose']>>;
 
 export class ActionService {
-  readonly handlers: Omit<ActionHandlers, 'telemetry.status' | 'telemetry.save'>;
+  readonly handlers: Omit<ActionHandlers, `telemetry.${string}` | `square.${string}`>;
   readonly effectHandlers: Backend['handlers'];
   private readonly backend: Backend;
   private pendingClose: Promise<CloseOutcome> | null = null;

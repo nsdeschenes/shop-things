@@ -33,7 +33,7 @@ import {
 import {matchCustomerImportRows, summarizeCustomerImport} from './importMatches.js';
 
 type EffectHandlers = {
-  [K in Exclude<keyof ActionHandlers, 'telemetry.status' | 'telemetry.save'>]: (
+  [K in Exclude<keyof ActionHandlers, `telemetry.${string}` | `square.${string}`>]: (
     ...args: Parameters<ActionHandlers[K]>
   ) => Effect.Effect<Awaited<ReturnType<ActionHandlers[K]>>>;
 };

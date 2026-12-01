@@ -52,6 +52,11 @@ function makeBridge() {
   const listeners = new Set<(state: DatabaseState) => void>();
   let protection: DraftProtection | undefined;
   const bridge: ShopThingsBridge = {
+    square: {
+      status: async () => ({status: 'success', value: {configured: false}}),
+      save: async () => ({status: 'cancelled'}),
+      listAppointments: async () => ({status: 'cancelled'}),
+    },
     telemetry: {
       status: async () => ({
         status: 'success',

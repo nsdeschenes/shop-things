@@ -243,7 +243,35 @@ export const telemetrySettingsStateSchema = z
     'Monitoring state does not match its configuration.'
   );
 
+const squareConnectionSchema = z.strictObject({configured: z.boolean()});
+const squareTimestamp = z.iso.datetime({offset: true});
+export const squareAppointmentsRangeSchema = z
+  .strictObject({startAt: squareTimestamp, endAt: squareTimestamp})
+  .refine(({startAt, endAt}) => {
+    const duration = Date.parse(endAt) - Date.parse(startAt);
+    return duration > 0 && duration <= 31 * 24 * 60 * 60 * 1000;
+  }, 'Choose a date range of up to 31 days.');
+export const squareAppointmentSchema = z.strictObject({
+  id: token,
+  startAt: squareTimestamp,
+  durationMinutes: nonnegativeInteger,
+  name: z.string(),
+  service: z.string(),
+  customerEmail: z.string().optional(),
+});
+
 export const actions = {
+  'square.status': action(z.undefined(), squareConnectionSchema),
+  'square.save': action(
+    z.strictObject({
+      accessToken: z.string().trim().min(1).max(1024).regex(/^\S+$/).nullable(),
+    }),
+    squareConnectionSchema
+  ),
+  'square.listAppointments': action(
+    squareAppointmentsRangeSchema,
+    z.array(squareAppointmentSchema)
+  ),
   'telemetry.status': action(z.undefined(), telemetrySettingsStateSchema),
   'telemetry.save': action(telemetryConfigurationSchema, telemetrySettingsStateSchema),
   'imports.commit': action(

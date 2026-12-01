@@ -4,7 +4,7 @@ export type Appointment = {
   durationMinutes: number;
   name: string;
   service: string;
-  mockCustomerEmail?: string;
+  customerEmail?: string;
 };
 
 export function localDate(date: Date): string {
@@ -38,7 +38,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
     durationMinutes: number,
     name: string,
     service: string,
-    mockCustomerEmail?: string
+    customerEmail?: string
   ): Appointment {
     return {
       id,
@@ -46,7 +46,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
       durationMinutes,
       name,
       service,
-      mockCustomerEmail,
+      customerEmail,
     };
   }
 
