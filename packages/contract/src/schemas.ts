@@ -255,6 +255,7 @@ export const squareAppointmentSchema = z.strictObject({
   id: token,
   startAt: squareTimestamp,
   durationMinutes: nonnegativeInteger,
+  transitionMinutes: nonnegativeInteger.optional(),
   name: z.string(),
   service: z.string(),
   customerEmail: z.string().optional(),

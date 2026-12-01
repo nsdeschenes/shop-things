@@ -2,6 +2,7 @@ export type Appointment = {
   id: string;
   localStart: string;
   durationMinutes: number;
+  transitionMinutes?: number;
   name: string;
   service: string;
   customerEmail?: string;
@@ -144,7 +145,9 @@ export function dayEntries(
     }
 
     entries.push({kind: 'appointment', appointment});
-    latestEnd = Math.max(latestEnd ?? 0, start + appointment.durationMinutes);
+    const occupiedUntil =
+      start + appointment.durationMinutes + (appointment.transitionMinutes ?? 0);
+    latestEnd = Math.max(latestEnd ?? 0, occupiedUntil);
   }
 
   return entries;

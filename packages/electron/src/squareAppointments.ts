@@ -19,11 +19,15 @@ export interface SquareSafeStorage {
   decryptString(value: Buffer): string;
 }
 
-const optionalString = Schema.optionalKey(Schema.String);
+function optionalNullable<S extends Schema.Constraint>(schema: S) {
+  return Schema.optionalKey(Schema.NullOr(schema));
+}
+
+const optionalString = optionalNullable(Schema.String);
 const minutes = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const segment = Schema.Struct({
   duration_minutes: minutes,
-  intermission_minutes: Schema.optionalKey(minutes),
+  intermission_minutes: optionalNullable(minutes),
   service_variation_id: optionalString,
 });
 const booking = Schema.Struct({
@@ -31,8 +35,8 @@ const booking = Schema.Struct({
   status: Schema.String,
   start_at: Schema.String,
   customer_id: optionalString,
-  appointment_segments: Schema.optionalKey(Schema.Array(segment)),
-  transition_time_minutes: Schema.optionalKey(minutes),
+  appointment_segments: optionalNullable(Schema.Array(segment)),
+  transition_time_minutes: optionalNullable(minutes),
 });
 const bookingsResponse = Schema.Struct({
   bookings: Schema.optionalKey(Schema.Array(booking)),
@@ -51,8 +55,8 @@ const customersResponse = Schema.Struct({
 });
 const catalogObject = Schema.Struct({
   id: Schema.String,
-  item_data: Schema.optionalKey(Schema.Struct({name: optionalString})),
-  item_variation_data: Schema.optionalKey(
+  item_data: optionalNullable(Schema.Struct({name: optionalString})),
+  item_variation_data: optionalNullable(
     Schema.Struct({name: optionalString, item_id: optionalString})
   ),
 });
@@ -258,8 +262,11 @@ export class SquareAppointments {
             durationMinutes: segments.reduce(
               (total, value) =>
                 total + value.duration_minutes + (value.intermission_minutes ?? 0),
-              value.transition_time_minutes ?? 0
+              0
             ),
+            ...(value.transition_time_minutes
+              ? {transitionMinutes: value.transition_time_minutes}
+              : {}),
             name,
             service:
               [
@@ -414,7 +421,7 @@ export class SquareAppointments {
         const item = variation?.item_id
           ? objects.get(variation.item_id)?.item_data?.name
           : undefined;
-        const name = item || variation?.name;
+        const name = [...new Set([item, variation?.name].filter(Boolean))].join(' / ');
         if (name) {
           result.set(value.id, name);
         }
