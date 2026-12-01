@@ -189,7 +189,10 @@ function AppointmentRow({
       <div {...stylex.props(styles.details)}>
         <strong>{appointment.name}</strong>
         <span {...stylex.props(styles.muted)}>
-          {appointment.service} · {durationLabel(appointment.durationMinutes)}
+          {appointment.service} ·{' '}
+          {appointment.durationMinutes === null
+            ? 'Duration unknown'
+            : durationLabel(appointment.durationMinutes)}
         </span>
       </div>
       <span {...stylex.props(styles.customer)}>

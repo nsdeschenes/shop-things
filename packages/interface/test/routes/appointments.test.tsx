@@ -96,6 +96,13 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
         name: 'Unmatched Customer',
         service: 'Pickup',
       },
+      {
+        id: 'unknown-duration',
+        startAt: new Date(2026, 10, 28, 10).toISOString(),
+        durationMinutes: null,
+        name: 'Unknown Duration Customer',
+        service: 'Consultation',
+      },
     ],
   }));
   client.square.listAppointments = list;
@@ -120,7 +127,10 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   expect(await screen.findByText('Square Customer')).toBeVisible();
   expect(screen.getByText('Fitting · 30 min')).toBeVisible();
   expect(screen.getByText('Unmatched Customer')).toBeVisible();
-  expect(screen.getByText('No linked record')).toBeVisible();
+  expect(screen.getAllByText('No linked record')).toHaveLength(2);
+  expect(screen.getByText('Consultation · Duration unknown')).toBeVisible();
+  expect(screen.queryByText('1 hr between bookings')).not.toBeInTheDocument();
+  expect(screen.getByText('1 hr 30 min between bookings')).toBeVisible();
   expect(screen.getByRole('link', {name: 'Open customer #1'})).toHaveAttribute(
     'href',
     `/customers/${created.value.customer.id}`

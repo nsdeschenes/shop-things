@@ -1,7 +1,7 @@
 export type Appointment = {
   id: string;
   localStart: string;
-  durationMinutes: number;
+  durationMinutes: number | null;
   transitionMinutes?: number;
   name: string;
   service: string;
@@ -138,13 +138,23 @@ export function dayEntries(
     .toSorted((a, b) => startMinutes(a) - startMinutes(b));
   const entries: DayEntry[] = [];
   let latestEnd: number | undefined;
+  let unknownEndSince: number | undefined;
   for (const appointment of bookings) {
     const start = startMinutes(appointment);
-    if (latestEnd !== undefined && start > latestEnd) {
+    if (unknownEndSince === undefined && latestEnd !== undefined && start > latestEnd) {
       entries.push({kind: 'gap', start: latestEnd, end: start});
     }
 
     entries.push({kind: 'appointment', appointment});
+    if (appointment.durationMinutes === null) {
+      unknownEndSince = start;
+      continue;
+    }
+
+    if (unknownEndSince !== undefined && start > unknownEndSince) {
+      unknownEndSince = undefined;
+    }
+
     const occupiedUntil =
       start + appointment.durationMinutes + (appointment.transitionMinutes ?? 0);
     latestEnd = Math.max(latestEnd ?? 0, occupiedUntil);

@@ -282,7 +282,7 @@ test('paginates, applies the exclusive local window, enriches deduplicated IDs, 
         {
           id: 'no-metadata',
           startAt: '2026-12-01T12:00:00.000Z',
-          durationMinutes: 0,
+          durationMinutes: null,
           name: 'Unknown customer',
           service: 'Appointment',
         },

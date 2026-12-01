@@ -259,11 +259,13 @@ export class SquareAppointments {
           return {
             id: value.id,
             startAt: new Date(value.start_at).toISOString(),
-            durationMinutes: segments.reduce(
-              (total, value) =>
-                total + value.duration_minutes + (value.intermission_minutes ?? 0),
-              0
-            ),
+            durationMinutes: segments.length
+              ? segments.reduce(
+                  (total, value) =>
+                    total + value.duration_minutes + (value.intermission_minutes ?? 0),
+                  0
+                )
+              : null,
             ...(value.transition_time_minutes
               ? {transitionMinutes: value.transition_time_minutes}
               : {}),
