@@ -137,22 +137,17 @@ export function dayEntries(
     .filter(booking => booking.localStart.slice(0, 10) === date)
     .toSorted((a, b) => startMinutes(a) - startMinutes(b));
   const entries: DayEntry[] = [];
-  let latestEnd: number | undefined;
-  let unknownEndSince: number | undefined;
+  let latestEnd: number | null | undefined;
   for (const appointment of bookings) {
     const start = startMinutes(appointment);
-    if (unknownEndSince === undefined && latestEnd !== undefined && start > latestEnd) {
+    if (typeof latestEnd === 'number' && start > latestEnd) {
       entries.push({kind: 'gap', start: latestEnd, end: start});
     }
 
     entries.push({kind: 'appointment', appointment});
-    if (appointment.durationMinutes === null) {
-      unknownEndSince = start;
+    if (latestEnd === null || appointment.durationMinutes === null) {
+      latestEnd = null;
       continue;
-    }
-
-    if (unknownEndSince !== undefined && start > unknownEndSince) {
-      unknownEndSince = undefined;
     }
 
     const occupiedUntil =

@@ -97,6 +97,13 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
         service: 'Pickup',
       },
       {
+        id: 'earlier-booking',
+        startAt: new Date(2026, 10, 28, 9).toISOString(),
+        durationMinutes: 30,
+        name: 'Earlier Customer',
+        service: 'Pickup',
+      },
+      {
         id: 'unknown-duration',
         startAt: new Date(2026, 10, 28, 10).toISOString(),
         durationMinutes: null,
@@ -127,10 +134,11 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   expect(await screen.findByText('Square Customer')).toBeVisible();
   expect(screen.getByText('Fitting · 30 min')).toBeVisible();
   expect(screen.getByText('Unmatched Customer')).toBeVisible();
-  expect(screen.getAllByText('No linked record')).toHaveLength(2);
+  expect(screen.getAllByText('No linked record')).toHaveLength(3);
   expect(screen.getByText('Consultation · Duration unknown')).toBeVisible();
   expect(screen.queryByText('1 hr between bookings')).not.toBeInTheDocument();
-  expect(screen.getByText('1 hr 30 min between bookings')).toBeVisible();
+  expect(screen.queryByText('1 hr 30 min between bookings')).not.toBeInTheDocument();
+  expect(screen.getByText('30 min between bookings')).toBeVisible();
   expect(screen.getByRole('link', {name: 'Open customer #1'})).toHaveAttribute(
     'href',
     `/customers/${created.value.customer.id}`
