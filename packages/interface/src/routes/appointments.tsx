@@ -135,11 +135,10 @@ function AppointmentsRoute() {
       error={square.error?.message ?? appointments.error?.message}
       loading={square.isLoading || appointments.isLoading}
       canRefresh={connected}
+      needsSetup={!preview && !square.isError && square.data?.configured === false}
       connectionLink={
-        !preview && (square.data?.configured === false || square.isError) ? (
-          <Link to="/settings/appointments">
-            {square.isError ? 'Open Square Settings' : 'Connect Square in Settings'}
-          </Link>
+        !preview && square.isError ? (
+          <Link to="/settings/appointments">Open Square Settings</Link>
         ) : undefined
       }
       refreshing={appointments.isFetching}

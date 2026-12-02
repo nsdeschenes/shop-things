@@ -116,7 +116,12 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
 
   const application = createApplication('http://localhost/', true, {client});
   const {router} = renderRoute('/appointments?date=2026-11-28&view=day', application);
-  await user.click(await screen.findByRole('link', {name: 'Connect Square in Settings'}));
+  expect(
+    await screen.findByRole('heading', {name: 'Connect Square to view appointments'})
+  ).toBeVisible();
+  expect(screen.queryByLabelText('Date')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Refresh'})).not.toBeInTheDocument();
+  await user.click(screen.getByRole('link', {name: 'Connect Square in Settings'}));
   expect(list).not.toHaveBeenCalled();
   const token = await screen.findByLabelText('Production access token');
   expect(token).toHaveAttribute('type', 'password');

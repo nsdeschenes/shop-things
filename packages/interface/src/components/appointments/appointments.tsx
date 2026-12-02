@@ -1,10 +1,15 @@
+import {CalendarDaysIcon} from '@heroicons/react/24/outline';
 import * as stylex from '@stylexjs/stylex';
 import {Link} from '@tanstack/react-router';
 import {useState, type ReactNode} from 'react';
 
 import {colors} from '../../styles/colors.stylex';
+import {controls} from '../../styles/controls.stylex';
+import {radii} from '../../styles/radii.stylex';
+import {spacing} from '../../styles/spacing.stylex';
 import {typography} from '../../styles/typography.stylex';
 import Button from '../button/button';
+import buttonStyles from '../button/buttonStyles';
 import inputStyles from '../input/inputStyles';
 import PageShell from '../pageShell/pageShell';
 import {
@@ -29,6 +34,7 @@ type Props = {
   error: string | undefined;
   loading: boolean;
   canRefresh: boolean;
+  needsSetup: boolean;
   connectionLink: ReactNode;
   refreshing: boolean;
   lastRefreshedAt: number;
@@ -39,6 +45,33 @@ const dateInputPattern = /^\d{4}-\d{2}-\d{2}$/;
 const refreshTimeFormat = new Intl.DateTimeFormat('en-CA', {timeStyle: 'medium'});
 
 const styles = stylex.create({
+  setup: {
+    borderColor: colors.border,
+    borderRadius: radii.large,
+    borderStyle: 'solid',
+    borderWidth: controls.borderWidth,
+    paddingBlock: 40,
+    paddingInline: spacing.space24,
+    backgroundColor: colors.surface,
+  },
+  setupIcon: {
+    color: colors.primary,
+    height: 28,
+    marginBottom: spacing.space12,
+    width: 28,
+  },
+  setupTitle: {
+    fontSize: typography.fontSizeHeading,
+    fontWeight: typography.fontWeightSemibold,
+    marginBottom: spacing.space8,
+  },
+  setupDescription: {
+    color: colors.textMuted,
+    fontSize: typography.fontSizeBody,
+    lineHeight: 1.6,
+    marginBottom: spacing.space20,
+    maxWidth: '48ch',
+  },
   toolbar: {
     gap: 8,
     alignItems: 'center',
@@ -222,6 +255,7 @@ export default function Appointments({
   error,
   loading,
   canRefresh,
+  needsSetup,
   connectionLink,
   refreshing,
   lastRefreshedAt,
@@ -229,6 +263,29 @@ export default function Appointments({
 }: Props) {
   const days = weekDates(date);
   const [selectedId, setSelectedId] = useState<string>();
+  if (needsSetup) {
+    return (
+      <PageShell title="Appointments">
+        <section {...stylex.props(styles.setup)}>
+          <CalendarDaysIcon aria-hidden="true" {...stylex.props(styles.setupIcon)} />
+          <h2 {...stylex.props(styles.setupTitle)}>
+            Connect Square to view appointments
+          </h2>
+          <p {...stylex.props(styles.setupDescription)}>
+            Add your Square production access token in Settings to see booked appointments
+            in Shop Things.
+          </p>
+          <Link
+            to="/settings/appointments"
+            {...stylex.props(buttonStyles.base, buttonStyles.primary)}
+          >
+            Connect Square in Settings
+          </Link>
+        </section>
+      </PageShell>
+    );
+  }
+
   const visible = (appointments ?? []).filter(appointment =>
     days.includes(appointment.localStart.slice(0, 10))
   );
