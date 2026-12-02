@@ -5,20 +5,16 @@ import {useState, useSyncExternalStore} from 'react';
 import type {Application} from '../../application/controller';
 import {squareAppointmentsKey, squareStatusOptions} from '../../application/square';
 import {colors} from '../../styles/colors.stylex';
+import settingsPanelStyles from '../../styles/settingsPanelStyles';
 import Button from '../button/button';
 import Input from '../input/input';
 
 const styles = stylex.create({
-  section: {
-    padding: 24,
-    borderColor: colors.border,
-    borderRadius: 10,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    backgroundColor: colors.surface,
-  },
-  form: {gap: 12, display: 'grid', maxWidth: 640},
+  form: {gap: 16, display: 'grid', marginTop: 28, maxWidth: 640},
+  field: {gap: 14, display: 'grid'},
+  label: {fontSize: 14, fontWeight: 600},
   actions: {gap: 8, display: 'flex', flexWrap: 'wrap'},
+  feedback: {fontSize: 14, lineHeight: 1.6, marginTop: 12},
   error: {color: colors.errorText},
 });
 
@@ -58,9 +54,9 @@ export default function SquareSettings({application}: {application: Application}
   }
 
   return (
-    <section {...stylex.props(styles.section)}>
-      <h2>Square Appointments</h2>
-      <p>
+    <section {...stylex.props(settingsPanelStyles.panel)}>
+      <h2 {...stylex.props(settingsPanelStyles.title)}>Square Appointments</h2>
+      <p {...stylex.props(settingsPanelStyles.description)}>
         Use a production access token from your Square Developer Console to view booked
         appointments.
       </p>
@@ -75,17 +71,21 @@ export default function SquareSettings({application}: {application: Application}
               }
             }}
           >
-            <label htmlFor="square-access-token">Production access token</label>
-            <Input
-              id="square-access-token"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={1024}
-              disabled={saving}
-              value={token}
-              onChange={event => setToken(event.target.value)}
-            />
+            <div {...stylex.props(styles.field)}>
+              <label htmlFor="square-access-token" {...stylex.props(styles.label)}>
+                Production access token
+              </label>
+              <Input
+                id="square-access-token"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={1024}
+                disabled={saving}
+                value={token}
+                onChange={event => setToken(event.target.value)}
+              />
+            </div>
             <div {...stylex.props(styles.actions)}>
               <Button
                 type="submit"
@@ -102,19 +102,21 @@ export default function SquareSettings({application}: {application: Application}
               )}
             </div>
           </form>
-          <p role="status">
+          <p role="status" {...stylex.props(settingsPanelStyles.hint)}>
             {connection.isPending
               ? 'Checking Square connection…'
               : connection.data && connectionStatus}
           </p>
           {(error || connection.error) && (
-            <p role="alert" {...stylex.props(styles.error)}>
+            <p role="alert" {...stylex.props(styles.feedback, styles.error)}>
               {error ?? connection.error?.message}
             </p>
           )}
         </>
       ) : (
-        <p>Open the desktop app to connect Square.</p>
+        <p {...stylex.props(settingsPanelStyles.hint)}>
+          Open the desktop app to connect Square.
+        </p>
       )}
     </section>
   );

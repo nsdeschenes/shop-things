@@ -3,6 +3,7 @@ import * as stylex from '@stylexjs/stylex';
 import {useAppearance, type AppearancePreference} from '../../application/appearance';
 import {colors} from '../../styles/colors.stylex';
 import {darkPalette, lightPalette} from '../../styles/palette.stylex';
+import settingsPanelStyles from '../../styles/settingsPanelStyles';
 
 const options: {value: AppearancePreference; label: string; description: string}[] = [
   {value: 'light', label: 'Light', description: 'A bright, clear workspace.'},
@@ -11,17 +12,6 @@ const options: {value: AppearancePreference; label: string; description: string}
 ];
 
 const styles = stylex.create({
-  panel: {
-    padding: {default: 28, '@media (max-width: 600px)': 20},
-    borderColor: colors.border,
-    borderRadius: 12,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    backgroundColor: colors.surface,
-    maxWidth: 880,
-  },
-  title: {fontSize: 20, fontWeight: 600, letterSpacing: -0.4, marginBottom: 8},
-  description: {color: colors.textMuted, fontSize: 14, lineHeight: 1.6},
   fieldset: {padding: 0, borderWidth: 0, marginTop: 28, minWidth: 0},
   legend: {fontSize: 14, fontWeight: 600, marginBottom: 14},
   options: {
@@ -91,7 +81,6 @@ const styles = stylex.create({
     lineHeight: 1.5,
     marginTop: 6,
   },
-  hint: {color: colors.textMuted, fontSize: 13, marginTop: 20},
 });
 
 function Preview({preference}: {preference: AppearancePreference}) {
@@ -136,9 +125,9 @@ function Preview({preference}: {preference: AppearancePreference}) {
 export default function AppearanceSettings() {
   const {preference, setPreference} = useAppearance();
   return (
-    <section {...stylex.props(styles.panel)}>
-      <h2 {...stylex.props(styles.title)}>Appearance</h2>
-      <p {...stylex.props(styles.description)}>
+    <section {...stylex.props(settingsPanelStyles.panel)}>
+      <h2 {...stylex.props(settingsPanelStyles.title)}>Appearance</h2>
+      <p {...stylex.props(settingsPanelStyles.description)}>
         Choose how Shop Things looks on this device.
       </p>
       <fieldset {...stylex.props(styles.fieldset)}>
@@ -177,7 +166,7 @@ export default function AppearanceSettings() {
           ))}
         </div>
       </fieldset>
-      <p {...stylex.props(styles.hint)}>
+      <p {...stylex.props(settingsPanelStyles.hint)}>
         Changes apply immediately and are saved on this device.
       </p>
     </section>
