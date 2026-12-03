@@ -17,6 +17,7 @@ import AppearanceSettings from '../appearanceSettings/appearanceSettings';
 import Button from '../button/button';
 import buttonStyles from '../button/buttonStyles';
 import DatabaseActions from '../databaseActions/databaseActions';
+import SquareSettings from '../squareSettings/squareSettings';
 import TelemetrySettings from '../telemetrySettings/telemetrySettings';
 
 const pathSeparator = /[\\/]/;
@@ -24,6 +25,7 @@ const settingsTabs: Record<string, string> = {
   '/settings/database': 'database',
   '/settings/monitoring': 'monitoring',
   '/settings/appearance': 'appearance',
+  '/settings/appointments': 'appointments',
 };
 const styles = stylex.create({
   page: {
@@ -36,6 +38,7 @@ const styles = stylex.create({
   tabs: {
     gap: {default: 16, '@media (max-width: 600px)': 0},
     display: 'flex',
+    flexWrap: 'wrap',
     borderBottomColor: colors.border,
     borderBottomStyle: 'solid',
     borderBottomWidth: 1,
@@ -249,7 +252,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
       <div {...stylex.props(styles.pageIntro)}>
         <h1 {...stylex.props(styles.heading)}>Settings</h1>
         <p {...stylex.props(styles.description)}>
-          Appearance, application monitoring, customer records, and backups.
+          Appearance, monitoring, appointments, customer records, and backups.
         </p>
       </div>
       <Tabs.Root value={tab}>
@@ -277,6 +280,14 @@ export default function DatabaseSettings({application}: {application: Applicatio
             {...stylex.props(styles.tab)}
           >
             Appearance
+          </Tabs.Tab>
+          <Tabs.Tab
+            value="appointments"
+            nativeButton={false}
+            render={<Link to="/settings/appointments" />}
+            {...stylex.props(styles.tab)}
+          >
+            Appointments
           </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="database" keepMounted>
@@ -413,6 +424,9 @@ export default function DatabaseSettings({application}: {application: Applicatio
         </Tabs.Panel>
         <Tabs.Panel value="appearance" keepMounted>
           <AppearanceSettings />
+        </Tabs.Panel>
+        <Tabs.Panel value="appointments">
+          <SquareSettings application={application} />
         </Tabs.Panel>
       </Tabs.Root>
     </main>

@@ -93,6 +93,14 @@ export function createPreloadBridge(
   }
 
   return {
+    square: {
+      status: () => call('square.status', actions['square.status'])(undefined),
+      save: call('square.save', actions['square.save']),
+      listAppointments: call(
+        'square.listAppointments',
+        actions['square.listAppointments']
+      ),
+    },
     telemetry: {
       status: () => call('telemetry.status', actions['telemetry.status'])(undefined),
       save: call('telemetry.save', actions['telemetry.save']),

@@ -14,6 +14,7 @@ import { Route as CustomersImportRouteImport } from './routes/customers_.import'
 import { Route as CustomersNewRouteImport } from './routes/customers_.new'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings.appearance'
+import { Route as SettingsAppointmentsRouteImport } from './routes/settings.appointments'
 import { Route as SettingsDatabaseRouteImport } from './routes/settings.database'
 import { Route as SettingsMonitoringRouteImport } from './routes/settings.monitoring'
 
@@ -62,6 +63,11 @@ const SettingsAppearanceRoute = SettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsAppointmentsRoute = SettingsAppointmentsRouteImport.update({
+  id: '/appointments',
+  path: '/appointments',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsDatabaseRoute = SettingsDatabaseRouteImport.update({
   id: '/database',
   path: '/database',
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/customers/import': typeof CustomersImportRoute
   '/customers/new': typeof CustomersNewRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/appointments': typeof SettingsAppointmentsRoute
   '/settings/database': typeof SettingsDatabaseRoute
   '/settings/monitoring': typeof SettingsMonitoringRoute
   '/settings/': typeof SettingsIndexRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/customers/import': typeof CustomersImportRoute
   '/customers/new': typeof CustomersNewRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/appointments': typeof SettingsAppointmentsRoute
   '/settings/database': typeof SettingsDatabaseRoute
   '/settings/monitoring': typeof SettingsMonitoringRoute
   '/settings': typeof SettingsIndexRoute
@@ -108,6 +116,7 @@ export interface FileRoutesById {
   '/customers_/import': typeof CustomersImportRoute
   '/customers_/new': typeof CustomersNewRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/appointments': typeof SettingsAppointmentsRoute
   '/settings/database': typeof SettingsDatabaseRoute
   '/settings/monitoring': typeof SettingsMonitoringRoute
   '/settings/': typeof SettingsIndexRoute
@@ -123,6 +132,7 @@ export interface FileRouteTypes {
     | '/customers/import'
     | '/customers/new'
     | '/settings/appearance'
+    | '/settings/appointments'
     | '/settings/database'
     | '/settings/monitoring'
     | '/settings/'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
     | '/customers/import'
     | '/customers/new'
     | '/settings/appearance'
+    | '/settings/appointments'
     | '/settings/database'
     | '/settings/monitoring'
     | '/settings'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '/customers_/import'
     | '/customers_/new'
     | '/settings/appearance'
+    | '/settings/appointments'
     | '/settings/database'
     | '/settings/monitoring'
     | '/settings/'
@@ -228,6 +240,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsAppearanceRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/appointments': {
+      id: '/settings/appointments'
+      path: '/appointments'
+      fullPath: '/settings/appointments'
+      preLoaderRoute: typeof SettingsAppointmentsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/database': {
       id: '/settings/database'
       path: '/database'
@@ -247,6 +266,7 @@ declare module '@tanstack/react-router' {
 
 interface SettingsRouteChildren {
   SettingsAppearanceRoute: typeof SettingsAppearanceRoute
+  SettingsAppointmentsRoute: typeof SettingsAppointmentsRoute
   SettingsDatabaseRoute: typeof SettingsDatabaseRoute
   SettingsMonitoringRoute: typeof SettingsMonitoringRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
@@ -254,6 +274,7 @@ interface SettingsRouteChildren {
 
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsAppearanceRoute: SettingsAppearanceRoute,
+  SettingsAppointmentsRoute: SettingsAppointmentsRoute,
   SettingsDatabaseRoute: SettingsDatabaseRoute,
   SettingsMonitoringRoute: SettingsMonitoringRoute,
   SettingsIndexRoute: SettingsIndexRoute,

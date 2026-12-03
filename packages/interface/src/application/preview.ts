@@ -197,6 +197,11 @@ export default function createPreviewClient(
         return {status: 'success', value: {deleted: true}};
       },
     },
+    square: {
+      status: async () => ({status: 'success', value: {configured: false}}),
+      save: async () => ({status: 'cancelled'}),
+      listAppointments: async () => ({status: 'cancelled'}),
+    },
     telemetry: {
       status: async () => ({
         status: 'success',

@@ -2,6 +2,8 @@ import type {z} from 'zod';
 
 import type {
   actions,
+  squareAppointmentSchema,
+  squareAppointmentsRangeSchema,
   telemetrySettingsStateSchema,
   telemetryEnvironmentSchema,
   telemetrySamplingSchema,
@@ -39,6 +41,8 @@ export type TelemetryEnvironment = z.infer<typeof telemetryEnvironmentSchema>;
 export type TelemetrySettingsState = z.infer<typeof telemetrySettingsStateSchema>;
 export type TelemetrySampling = z.infer<typeof telemetrySamplingSchema>;
 export type TelemetryConfiguration = z.infer<typeof telemetryConfigurationSchema>;
+export type SquareAppointment = z.infer<typeof squareAppointmentSchema>;
+export type SquareAppointmentsRange = z.infer<typeof squareAppointmentsRangeSchema>;
 export type ActionName = keyof typeof actions;
 export type ActionArguments = {
   [K in ActionName]: z.infer<(typeof actions)[K]['arguments']>;
@@ -60,6 +64,7 @@ export type DraftProtection = {
 
 export type ShopThingsBridge = {
   telemetry: Group<'telemetry'>;
+  square: Group<'square'>;
   customers: Group<'customers'>;
   database: Group<'database'> & {
     onStateChanged: (callback: (state: DatabaseState) => void) => () => void;

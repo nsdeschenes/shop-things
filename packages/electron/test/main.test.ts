@@ -18,6 +18,11 @@ const electron = vi.hoisted(() => {
       isPackaged: false,
     },
     Menu: {buildFromTemplate: vi.fn(), setApplicationMenu: vi.fn()},
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
     dialog: {showMessageBox: vi.fn(async () => ({response: 0}))},
     ipcMain: {
       handle: vi.fn(),

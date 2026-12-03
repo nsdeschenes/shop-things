@@ -13,6 +13,7 @@ import type {DraftCoordinator, DraftParticipant} from './draftCoordinator.js';
 import {native, originalCause, runBoundary} from './effectBoundary.js';
 import type {Validator} from './ipcWire.js';
 import {controls, isRecord, isToken} from './ipcWire.js';
+import type {SquareAppointments} from './squareAppointments.js';
 import type {FileTelemetrySettings} from './telemetrySettings.js';
 
 export interface IpcSender {
@@ -57,6 +58,7 @@ export interface IpcOptions {
   logError?: (error: unknown) => void;
   ready?: () => Promise<void>;
   telemetrySettings?: FileTelemetrySettings;
+  square?: Pick<SquareAppointments, 'status' | 'save' | 'listAppointments'>;
   observeAction?: <T>(
     name: ActionName,
     operation: () => Promise<T>,
@@ -162,7 +164,7 @@ export function registerIpc(options: IpcOptions): () => void {
           }
 
           const request = Effect.gen(function* () {
-            if (!name.startsWith('telemetry.')) {
+            if (!name.startsWith('telemetry.') && !name.startsWith('square.')) {
               yield* native(() => Promise.resolve(options.ready?.()));
             }
 
@@ -211,6 +213,21 @@ export function registerIpc(options: IpcOptions): () => void {
   const handlers = service.handlers;
   const effectHandlers = service.effectHandlers;
   const registrations: {[K in ActionName]: () => void} = {
+    'square.status': () =>
+      registerAction('square.status', actions['square.status'], () =>
+        options.square ? options.square.status() : Promise.resolve(failed)
+      ),
+    'square.save': () =>
+      registerAction('square.save', actions['square.save'], args =>
+        options.square ? options.square.save(args) : Promise.resolve(failed)
+      ),
+    'square.listAppointments': () =>
+      registerAction(
+        'square.listAppointments',
+        actions['square.listAppointments'],
+        args =>
+          options.square ? options.square.listAppointments(args) : Promise.resolve(failed)
+      ),
     'telemetry.status': () =>
       registerAction('telemetry.status', actions['telemetry.status'], async () =>
         options.telemetrySettings

@@ -27,7 +27,7 @@ describe('appointment dates and gaps', () => {
     const bookings = [
       appointment('nested', '2026-11-18T09:30', 15),
       appointment('later', '2026-11-18T11:00', 30),
-      appointment('long', '2026-11-18T09:00', 90),
+      {...appointment('long', '2026-11-18T09:00', 90), transitionMinutes: 15},
       appointment('other-week', '2026-11-25T10:00', 30),
       appointment('adjacent', '2026-11-18T11:30', 30),
     ];
@@ -35,7 +35,7 @@ describe('appointment dates and gaps', () => {
     expect(entries).toEqual([
       {kind: 'appointment', appointment: bookings[2]},
       {kind: 'appointment', appointment: bookings[0]},
-      {kind: 'gap', start: 630, end: 660},
+      {kind: 'gap', start: 645, end: 660},
       {kind: 'appointment', appointment: bookings[1]},
       {kind: 'appointment', appointment: bookings[4]},
     ]);

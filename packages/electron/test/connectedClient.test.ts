@@ -100,6 +100,11 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     target: InstanceType<BackendModule['ActionService']>
   ): ShopThingsBridge {
     return {
+      square: {
+        status: async () => ({status: 'success', value: {configured: false}}),
+        save: async () => ({status: 'cancelled'}),
+        listAppointments: async () => ({status: 'cancelled'}),
+      },
       telemetry: {
         status: async () => ({
           status: 'success',

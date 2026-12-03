@@ -127,6 +127,20 @@ export function createClient(
   }
 
   return {
+    square: {
+      status: () =>
+        observed('square.status', actions['square.status'], () => bridge.square.status())(
+          undefined
+        ),
+      save: observed('square.save', actions['square.save'], args =>
+        bridge.square.save(args)
+      ),
+      listAppointments: observed(
+        'square.listAppointments',
+        actions['square.listAppointments'],
+        args => bridge.square.listAppointments(args)
+      ),
+    },
     telemetry: {
       status: () =>
         observed('telemetry.status', actions['telemetry.status'], () =>
@@ -285,6 +299,7 @@ function isBridge(value: unknown): value is ShopThingsBridge {
 
   const groups = {
     telemetry: ['status', 'save'],
+    square: ['status', 'save', 'listAppointments'],
     customers: ['list', 'get', 'create', 'update', 'delete'],
     database: [
       'status',

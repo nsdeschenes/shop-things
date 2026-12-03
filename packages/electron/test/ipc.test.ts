@@ -20,7 +20,8 @@ import type {DraftRequest, DatabaseState} from '@shop-things/contract';
 function fixture(
   telemetrySettings?: FileTelemetrySettings,
   ready?: () => Promise<void>,
-  observeAction?: IpcOptions['observeAction']
+  observeAction?: IpcOptions['observeAction'],
+  square?: IpcOptions['square']
 ) {
   const handlers = new Map<
     string,
@@ -90,6 +91,7 @@ function fixture(
     ...(telemetrySettings ? {telemetrySettings} : {}),
     ...(ready ? {ready} : {}),
     ...(observeAction ? {observeAction} : {}),
+    ...(square ? {square} : {}),
     service,
     drafts,
     currentDocument: () => document,
@@ -163,6 +165,83 @@ async function settle() {
     await Promise.resolve();
   }
 }
+
+test('Square works before database readiness and requires authorized validated requests', async () => {
+  const writes: unknown[] = [];
+  const ranges: unknown[] = [];
+  const current = fixture(undefined, () => new Promise<void>(() => {}), undefined, {
+    status: async () => ({status: 'success', value: {configured: false}}),
+    save: async args => {
+      writes.push(args);
+      return {status: 'success', value: {configured: args.accessToken !== null}};
+    },
+    listAppointments: async args => {
+      ranges.push(args);
+      return {
+        status: 'success',
+        value: [
+          {
+            id: 'booking',
+            startAt: '2026-12-01T10:00:00.000Z',
+            durationMinutes: 30,
+            name: 'Ada',
+            service: 'Consultation',
+          },
+        ],
+      };
+    },
+  });
+  try {
+    const client = createPreloadBridge(current.renderer);
+    expect(await client.square.status()).toEqual({
+      status: 'success',
+      value: {configured: false},
+    });
+    expect(await client.square.save({accessToken: 'TOKEN'})).toEqual({
+      status: 'success',
+      value: {configured: true},
+    });
+    const range = {
+      startAt: '2026-12-01T00:00:00.000Z',
+      endAt: '2026-12-02T00:00:00.000Z',
+    };
+    expect(await client.square.listAppointments(range)).toEqual({
+      status: 'success',
+      value: [
+        {
+          id: 'booking',
+          startAt: '2026-12-01T10:00:00.000Z',
+          durationMinutes: 30,
+          name: 'Ada',
+          service: 'Consultation',
+        },
+      ],
+    });
+    expect(
+      await current.invoke('shop-things:square.save', {
+        documentId: 'document-1',
+        arguments: {accessToken: 'INVALID TOKEN'},
+      })
+    ).toMatchObject({status: 'error', error: {code: 'VALIDATION'}});
+    expect(
+      await current.invoke('shop-things:square.listAppointments', {
+        documentId: 'document-1',
+        arguments: {...range, endAt: range.startAt},
+      })
+    ).toMatchObject({status: 'error', error: {code: 'VALIDATION'}});
+    current.replaceDocument();
+    expect(
+      await current.invoke('shop-things:square.save', {
+        documentId: 'document-1',
+        arguments: {accessToken: null},
+      })
+    ).toMatchObject({status: 'error', error: {code: 'UNAUTHORIZED'}});
+    expect(writes).toEqual([{accessToken: 'TOKEN'}]);
+    expect(ranges).toEqual([range]);
+  } finally {
+    current.stop();
+  }
+});
 
 test('main observes only approved customer argument attributes after authorization and validation', async () => {
   const observations: {name: string; attributes: unknown}[] = [];

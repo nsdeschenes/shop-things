@@ -1,10 +1,11 @@
 export type Appointment = {
   id: string;
   localStart: string;
-  durationMinutes: number;
+  durationMinutes: number | null;
+  transitionMinutes?: number;
   name: string;
   service: string;
-  mockCustomerEmail?: string;
+  customerEmail?: string;
 };
 
 export function localDate(date: Date): string {
@@ -38,7 +39,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
     durationMinutes: number,
     name: string,
     service: string,
-    mockCustomerEmail?: string
+    customerEmail?: string
   ): Appointment {
     return {
       id,
@@ -46,7 +47,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
       durationMinutes,
       name,
       service,
-      mockCustomerEmail,
+      customerEmail,
     };
   }
 
@@ -136,15 +137,22 @@ export function dayEntries(
     .filter(booking => booking.localStart.slice(0, 10) === date)
     .toSorted((a, b) => startMinutes(a) - startMinutes(b));
   const entries: DayEntry[] = [];
-  let latestEnd: number | undefined;
+  let latestEnd: number | null | undefined;
   for (const appointment of bookings) {
     const start = startMinutes(appointment);
-    if (latestEnd !== undefined && start > latestEnd) {
+    if (typeof latestEnd === 'number' && start > latestEnd) {
       entries.push({kind: 'gap', start: latestEnd, end: start});
     }
 
     entries.push({kind: 'appointment', appointment});
-    latestEnd = Math.max(latestEnd ?? 0, start + appointment.durationMinutes);
+    if (latestEnd === null || appointment.durationMinutes === null) {
+      latestEnd = null;
+      continue;
+    }
+
+    const occupiedUntil =
+      start + appointment.durationMinutes + (appointment.transitionMinutes ?? 0);
+    latestEnd = Math.max(latestEnd ?? 0, occupiedUntil);
   }
 
   return entries;

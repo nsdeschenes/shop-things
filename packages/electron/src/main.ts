@@ -1,7 +1,7 @@
 import {dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import {app, BrowserWindow, ipcMain, Menu, dialog} from 'electron';
+import {app, BrowserWindow, ipcMain, Menu, dialog, safeStorage} from 'electron';
 
 import {ActionService} from './actionService.js';
 import {effectDatabaseOperations as databaseOperations} from './backend.js';
@@ -10,6 +10,7 @@ import {DraftCoordinator} from './draftCoordinator.js';
 import {registerIpc} from './ipc.js';
 import {createNativeDialogs} from './nativeDialogs.js';
 import {FileDatabaseSettings} from './settings.js';
+import {SquareAppointments} from './squareAppointments.js';
 import {createMainTelemetry} from './telemetry.js';
 import {FileTelemetrySettings} from './telemetrySettings.js';
 
@@ -242,6 +243,10 @@ void app
     stopIpc = registerIpc({
       ipc: ipcMain,
       telemetrySettings,
+      square: new SquareAppointments(
+        join(app.getPath('userData'), 'square.enc'),
+        safeStorage
+      ),
       observeAction: telemetry.observeAction,
       service,
       drafts,
