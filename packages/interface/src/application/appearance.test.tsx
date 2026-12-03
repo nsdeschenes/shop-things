@@ -4,7 +4,7 @@ import {StrictMode} from 'react';
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 
 import AppearanceSettings from '../components/appearanceSettings/appearanceSettings';
-import {AppearanceProvider, initializeAppearance} from './appearance';
+import {AppearanceProvider, initializeAppearance, useAppearance} from './appearance';
 
 beforeEach(() => {
   localStorage.clear();
@@ -99,4 +99,31 @@ test('a failed storage write keeps the selected appearance active', async () => 
   } finally {
     write.mockRestore();
   }
+});
+
+test('an unrelated provider render keeps the current appearance context', () => {
+  const rendered = vi.fn();
+  function AppearanceReader() {
+    const {preference} = useAppearance();
+    rendered(preference);
+    return null;
+  }
+
+  const reader = <AppearanceReader />;
+  const {rerender} = render(
+    <AppearanceProvider initialPreference="system">
+      {reader}
+      <span>Before</span>
+    </AppearanceProvider>
+  );
+  expect(rendered).toHaveBeenCalledExactlyOnceWith('system');
+
+  rerender(
+    <AppearanceProvider initialPreference="system">
+      {reader}
+      <span>After</span>
+    </AppearanceProvider>
+  );
+  expect(screen.getByText('After')).toBeInTheDocument();
+  expect(rendered).toHaveBeenCalledTimes(1);
 });
