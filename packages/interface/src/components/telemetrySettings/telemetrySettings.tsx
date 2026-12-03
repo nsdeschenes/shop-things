@@ -81,6 +81,13 @@ export default function TelemetrySettings({application}: {application: Applicati
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const live = applicationState.mode === 'live';
+  const controlsDisabled = !live || !settings || saving;
+  const unchanged =
+    settings !== null &&
+    (dsn.trim() || null) === settings.savedDsn &&
+    samplingFields.every(
+      field => sampling[field.key] === String(settings.savedSampling[field.key])
+    );
   const loadError =
     error ??
     (!application.getClient()
@@ -220,7 +227,7 @@ export default function TelemetrySettings({application}: {application: Applicati
             value={dsn}
             autoComplete="off"
             spellCheck={false}
-            disabled={!live || !settings || saving}
+            disabled={controlsDisabled}
             aria-describedby={
               validationError ? 'monitoring-state sentry-dsn-error' : 'monitoring-state'
             }
@@ -257,7 +264,7 @@ export default function TelemetrySettings({application}: {application: Applicati
               max={100}
               step="any"
               value={sampling[field.key]}
-              disabled={!live || !settings || saving}
+              disabled={controlsDisabled}
               aria-describedby={`sentry-sampling-${field.key}-help${samplingErrors[field.key] ? ` sentry-sampling-${field.key}-error` : ''}`}
               aria-invalid={samplingErrors[field.key] ? true : undefined}
               onChange={event => {
@@ -281,39 +288,38 @@ export default function TelemetrySettings({application}: {application: Applicati
             )}
           </div>
         ))}
-        <Button
-          variant="primary"
-          type="submit"
-          disabled={
-            !live ||
-            !settings ||
-            saving ||
-            ((dsn.trim() || null) === settings.savedDsn &&
-              samplingFields.every(
-                field => sampling[field.key] === String(settings.savedSampling[field.key])
-              ))
-          }
-        >
+        <Button variant="primary" type="submit" disabled={controlsDisabled || unchanged}>
           {saving ? 'Saving monitoring' : 'Save monitoring'}
         </Button>
       </form>
-      <p id="monitoring-state" role="status" {...stylex.props(styles.status)}>
-        {settings === null
-          ? 'Monitoring status is unknown for this session.'
-          : settings.activeEnabled
-            ? 'Monitoring is on for this session.'
-            : 'Monitoring is off for this session.'}
-        {settings?.restartRequired
-          ? ' Restart Shop Things to apply the saved change.'
-          : saved
-            ? ' Monitoring settings saved.'
-            : ''}
-      </p>
+      <MonitoringStatus settings={settings} saved={saved} />
       {loadError && (
         <p role="alert" {...stylex.props(styles.error)}>
           {loadError}
         </p>
       )}
     </section>
+  );
+}
+
+function MonitoringStatus({
+  settings,
+  saved,
+}: {
+  settings: TelemetrySettingsState | null;
+  saved: boolean;
+}) {
+  const status = settings === null ? 'unknown' : settings.activeEnabled ? 'on' : 'off';
+  return (
+    <p id="monitoring-state" role="status" {...stylex.props(styles.status)}>
+      {status === 'unknown'
+        ? 'Monitoring status is unknown for this session.'
+        : `Monitoring is ${status} for this session.`}
+      {settings?.restartRequired
+        ? ' Restart Shop Things to apply the saved change.'
+        : saved
+          ? ' Monitoring settings saved.'
+          : ''}
+    </p>
   );
 }

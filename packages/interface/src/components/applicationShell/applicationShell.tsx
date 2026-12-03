@@ -4,7 +4,7 @@ import * as stylex from '@stylexjs/stylex';
 import {Link, useBlocker, useRouter, useRouterState} from '@tanstack/react-router';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 
-import type {Application} from '../../application/controller';
+import type {Application, ApplicationState} from '../../application/controller';
 import {navigationTarget} from '../../application/protection';
 import type {AppointmentsSearch} from '../../routes/appointments';
 import {breakpoints} from '../../styles/breakpoints.stylex';
@@ -21,6 +21,8 @@ interface ApplicationShellProps {
   application: Application;
   children: ReactNode;
 }
+
+type ProtectionState = ReturnType<Application['protection']['getState']>;
 
 const pathSeparator = /[\\/]/;
 const styles = stylex.create({
@@ -130,26 +132,12 @@ const styles = stylex.create({
   },
 });
 
-export default function ApplicationShell({application, children}: ApplicationShellProps) {
-  const state = useSyncExternalStore(application.subscribe, application.getState);
-  const protection = useSyncExternalStore(
-    application.protection.subscribe,
-    application.protection.getState
-  );
-  const refreshDisabled =
-    state.phase !== 'ready' ||
-    !state.database?.available ||
-    Boolean(state.pendingFile) ||
-    state.pendingTransition ||
-    state.reconciling ||
-    state.recoveryRequired ||
-    state.refreshingCustomers ||
-    protection.dirty ||
-    protection.frozen ||
-    protection.saving;
+function useProtectedNavigation(
+  application: Application,
+  mode: ApplicationState['mode']
+) {
   const router = useRouter();
   const pathname = useRouterState({select: state => state.location.pathname});
-  const settingsView = pathname === '/settings' || pathname.startsWith('/settings/');
   const committedNavigation = useRef(false);
   const [lastAppointmentsSearch, setLastAppointmentsSearch] =
     useState<AppointmentsSearch>({});
@@ -193,8 +181,7 @@ export default function ApplicationShell({application, children}: ApplicationShe
       );
       return false;
     },
-    enableBeforeUnload: () =>
-      state.mode === 'preview' && application.protection.isDirty(),
+    enableBeforeUnload: () => mode === 'preview' && application.protection.isDirty(),
   });
   useEffect(
     () =>
@@ -228,6 +215,191 @@ export default function ApplicationShell({application, children}: ApplicationShe
       }),
     [application, router]
   );
+  return {pathname, lastAppointmentsSearch};
+}
+
+function shellActions(state: ApplicationState, protection: ProtectionState) {
+  const database =
+    state.phase === 'ready' && state.database?.available ? state.database : null;
+  const working = Boolean(state.pendingFile || state.refreshingCustomers);
+  const settingsDisabled = working || protection.frozen || protection.saving;
+  const refreshDisabled =
+    !database ||
+    settingsDisabled ||
+    state.pendingTransition ||
+    state.reconciling ||
+    state.recoveryRequired ||
+    protection.dirty;
+  return {database, working, settingsDisabled, refreshDisabled};
+}
+
+function ApplicationHeader({
+  application,
+  pathname,
+  lastAppointmentsSearch,
+  actions,
+  dirty,
+}: {
+  application: Application;
+  pathname: string;
+  lastAppointmentsSearch: AppointmentsSearch;
+  actions: ReturnType<typeof shellActions>;
+  dirty: boolean;
+}) {
+  const databaseName =
+    actions.database?.selectedPath?.split(pathSeparator).at(-1) ?? 'Temporary database';
+  return (
+    <header {...stylex.props(styles.header)}>
+      <Link inert={actions.working} to="/customers" {...stylex.props(styles.brand)}>
+        <p {...stylex.props(styles.eyebrow)}>Customer records</p>
+        <p {...stylex.props(styles.title)}>Shop Things</p>
+      </Link>
+      <nav
+        aria-label="Shop Things navigation"
+        inert={actions.working}
+        {...stylex.props(styles.navigation)}
+      >
+        <Link
+          to="/customers"
+          {...stylex.props(
+            styles.navigationLink,
+            pathname.startsWith('/customers') && styles.currentNavigationLink
+          )}
+        >
+          Customers
+        </Link>
+        <Link
+          to="/appointments"
+          search={pathname === '/appointments' ? true : lastAppointmentsSearch}
+          activeOptions={{includeSearch: false}}
+          {...stylex.props(
+            styles.navigationLink,
+            pathname === '/appointments' && styles.currentNavigationLink
+          )}
+        >
+          Appointments
+        </Link>
+      </nav>
+      {actions.database ? (
+        <div {...stylex.props(styles.headerActions)}>
+          <CustomerLookup key={actions.database.session} application={application} />
+          <Button
+            aria-label="Refresh customers"
+            title={
+              dirty ? 'Save or discard your edits before refreshing' : 'Refresh customers'
+            }
+            disabled={actions.refreshDisabled}
+            onClick={() => {
+              void application.refreshCustomers();
+            }}
+          >
+            <ArrowPathIcon aria-hidden="true" {...stylex.props(styles.refreshIcon)} />
+          </Button>
+          <Link
+            to="/settings"
+            disabled={actions.settingsDisabled}
+            aria-label="Database settings"
+            title={databaseName}
+            {...stylex.props(styles.databaseLink)}
+          >
+            <CircleStackIcon aria-hidden="true" {...stylex.props(styles.databaseIcon)} />
+            <span {...stylex.props(styles.databaseName)}>{databaseName}</span>
+            <Cog6ToothIcon aria-hidden="true" {...stylex.props(styles.databaseIcon)} />
+          </Link>
+        </div>
+      ) : (
+        <Link to="/settings" aria-label="Settings" {...stylex.props(styles.databaseLink)}>
+          <Cog6ToothIcon aria-hidden="true" {...stylex.props(styles.databaseIcon)} />
+          Settings
+        </Link>
+      )}
+    </header>
+  );
+}
+
+function ApplicationContent({
+  application,
+  state,
+  settingsView,
+  working,
+  children,
+}: ApplicationShellProps & {
+  state: ApplicationState;
+  settingsView: boolean;
+  working: boolean;
+}) {
+  if (!settingsView) {
+    if (state.mode === 'unavailable') {
+      return (
+        <p>
+          Open Shop Things in Electron, or add ?preview=true to the browser URL for a
+          temporary preview.
+        </p>
+      );
+    }
+
+    if (state.phase === 'loading') {
+      return null;
+    }
+
+    if (state.phase === 'error') {
+      return (
+        <section role="alert">
+          <p>{state.error}</p>
+          <Button
+            onClick={() => {
+              void application.start();
+            }}
+          >
+            Retry
+          </Button>
+        </section>
+      );
+    }
+  }
+
+  return (
+    <div inert={working} aria-busy={working}>
+      {children}
+    </div>
+  );
+}
+
+function ApplicationLoading({
+  phase,
+  pendingFile,
+  refreshingCustomers,
+  settingsView,
+}: Pick<ApplicationState, 'phase' | 'pendingFile' | 'refreshingCustomers'> & {
+  settingsView: boolean;
+}) {
+  if (!refreshingCustomers && !pendingFile && (phase !== 'loading' || settingsView)) {
+    return null;
+  }
+
+  const label = refreshingCustomers
+    ? 'Refreshing customers'
+    : pendingFile === 'importSaving'
+      ? 'Backing up and adding customers'
+      : pendingFile
+        ? 'Loading database'
+        : 'Loading application';
+  return <LoadingOverlay blocking={phase !== 'loading'} label={label} />;
+}
+
+export default function ApplicationShell({application, children}: ApplicationShellProps) {
+  const state = useSyncExternalStore(application.subscribe, application.getState);
+  const protection = useSyncExternalStore(
+    application.protection.subscribe,
+    application.protection.getState
+  );
+  const actions = shellActions(state, protection);
+  const {pathname, lastAppointmentsSearch} = useProtectedNavigation(
+    application,
+    state.mode
+  );
+  const settingsView = pathname === '/settings' || pathname.startsWith('/settings/');
+
   return (
     <div {...stylex.props(styles.layout)}>
       <Dialog.Root
@@ -257,95 +429,13 @@ export default function ApplicationShell({application, children}: ApplicationShe
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
-      <header {...stylex.props(styles.header)}>
-        <Link
-          inert={Boolean(state.pendingFile || state.refreshingCustomers)}
-          to="/customers"
-          {...stylex.props(styles.brand)}
-        >
-          <p {...stylex.props(styles.eyebrow)}>Customer records</p>
-          <p {...stylex.props(styles.title)}>Shop Things</p>
-        </Link>
-        <nav
-          aria-label="Shop Things navigation"
-          inert={Boolean(state.pendingFile || state.refreshingCustomers)}
-          {...stylex.props(styles.navigation)}
-        >
-          <Link
-            to="/customers"
-            {...stylex.props(
-              styles.navigationLink,
-              pathname.startsWith('/customers') && styles.currentNavigationLink
-            )}
-          >
-            Customers
-          </Link>
-          <Link
-            to="/appointments"
-            search={pathname === '/appointments' ? true : lastAppointmentsSearch}
-            activeOptions={{includeSearch: false}}
-            {...stylex.props(
-              styles.navigationLink,
-              pathname === '/appointments' && styles.currentNavigationLink
-            )}
-          >
-            Appointments
-          </Link>
-        </nav>
-        {state.phase === 'ready' && state.database?.available && (
-          <div {...stylex.props(styles.headerActions)}>
-            <CustomerLookup key={state.database.session} application={application} />
-            <Button
-              aria-label="Refresh customers"
-              title={
-                protection.dirty
-                  ? 'Save or discard your edits before refreshing'
-                  : 'Refresh customers'
-              }
-              disabled={refreshDisabled}
-              onClick={() => {
-                void application.refreshCustomers();
-              }}
-            >
-              <ArrowPathIcon aria-hidden="true" {...stylex.props(styles.refreshIcon)} />
-            </Button>
-            <Link
-              to="/settings"
-              disabled={
-                Boolean(state.pendingFile || state.refreshingCustomers) ||
-                protection.frozen ||
-                protection.saving
-              }
-              aria-label="Database settings"
-              title={
-                state.database.selectedPath?.split(pathSeparator).at(-1) ??
-                'Temporary database'
-              }
-              {...stylex.props(styles.databaseLink)}
-            >
-              <CircleStackIcon
-                aria-hidden="true"
-                {...stylex.props(styles.databaseIcon)}
-              />
-              <span {...stylex.props(styles.databaseName)}>
-                {state.database.selectedPath?.split(pathSeparator).at(-1) ??
-                  'Temporary database'}
-              </span>
-              <Cog6ToothIcon aria-hidden="true" {...stylex.props(styles.databaseIcon)} />
-            </Link>
-          </div>
-        )}
-        {!(state.phase === 'ready' && state.database?.available) && (
-          <Link
-            to="/settings"
-            aria-label="Settings"
-            {...stylex.props(styles.databaseLink)}
-          >
-            <Cog6ToothIcon aria-hidden="true" {...stylex.props(styles.databaseIcon)} />
-            Settings
-          </Link>
-        )}
-      </header>
+      <ApplicationHeader
+        application={application}
+        pathname={pathname}
+        lastAppointmentsSearch={lastAppointmentsSearch}
+        actions={actions}
+        dirty={protection.dirty}
+      />
       {state.mode !== 'live' && (
         <p {...stylex.props(styles.database)}>
           {state.mode === 'preview'
@@ -360,7 +450,7 @@ export default function ApplicationShell({application, children}: ApplicationShe
         <section role="alert">
           <p>{state.refreshError}</p>
           <Button
-            disabled={refreshDisabled}
+            disabled={actions.refreshDisabled}
             onClick={() => {
               void application.refreshCustomers();
             }}
@@ -370,47 +460,20 @@ export default function ApplicationShell({application, children}: ApplicationShe
         </section>
       )}
       {protection.error && <p role="alert">{protection.error}</p>}
-      {state.mode === 'unavailable' && !settingsView ? (
-        <p>
-          Open Shop Things in Electron, or add ?preview=true to the browser URL for a
-          temporary preview.
-        </p>
-      ) : state.phase === 'loading' && !settingsView ? null : state.phase === 'error' &&
-        !settingsView ? (
-        <section role="alert">
-          <p>{state.error}</p>
-          <Button
-            onClick={() => {
-              void application.start();
-            }}
-          >
-            Retry
-          </Button>
-        </section>
-      ) : (
-        <div
-          inert={Boolean(state.pendingFile || state.refreshingCustomers)}
-          aria-busy={Boolean(state.pendingFile || state.refreshingCustomers)}
-        >
-          {children}
-        </div>
-      )}
-      {((state.phase === 'loading' && !settingsView) ||
-        state.pendingFile ||
-        state.refreshingCustomers) && (
-        <LoadingOverlay
-          blocking={state.phase !== 'loading'}
-          label={
-            state.refreshingCustomers
-              ? 'Refreshing customers'
-              : state.pendingFile === 'importSaving'
-                ? 'Backing up and adding customers'
-                : state.pendingFile
-                  ? 'Loading database'
-                  : 'Loading application'
-          }
-        />
-      )}
+      <ApplicationContent
+        application={application}
+        state={state}
+        settingsView={settingsView}
+        working={actions.working}
+      >
+        {children}
+      </ApplicationContent>
+      <ApplicationLoading
+        phase={state.phase}
+        pendingFile={state.pendingFile}
+        refreshingCustomers={state.refreshingCustomers}
+        settingsView={settingsView}
+      />
     </div>
   );
 }

@@ -205,9 +205,10 @@ export default function DatabaseSettings({application}: {application: Applicatio
   const pathname = useRouterState({select: state => state.location.pathname});
   const tab = settingsTabs[pathname] ?? 'database';
   const restoreButton = useRef<HTMLButtonElement>(null);
-  const database = state.database;
-  const filename =
-    database?.selectedPath?.split(pathSeparator).at(-1) ?? 'Temporary database';
+  const database = state.database?.available ? state.database : null;
+  const back = database
+    ? ({to: '/customers', label: 'Back to customers'} as const)
+    : ({to: '/', label: 'Back to setup'} as const);
   const disabled =
     state.phase !== 'ready' ||
     state.mode !== 'live' ||
@@ -217,7 +218,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
     state.reconciling ||
     protection.frozen ||
     protection.saving;
-  const currentDisabled = disabled || !database?.available || state.recoveryRequired;
+  const currentDisabled = disabled || state.recoveryRequired;
 
   function run(action: 'create' | 'open' | 'backup' | 'restore' | 'export') {
     void application.fileAction(action).then(() => {
@@ -242,12 +243,9 @@ export default function DatabaseSettings({application}: {application: Applicatio
 
   return (
     <main {...stylex.props(styles.page)}>
-      <Link
-        to={database?.available ? '/customers' : '/'}
-        {...stylex.props(buttonStyles.base, styles.back)}
-      >
+      <Link to={back.to} {...stylex.props(buttonStyles.base, styles.back)}>
         <ArrowLeftIcon aria-hidden="true" {...stylex.props(styles.smallIcon)} />
-        {database?.available ? 'Back to customers' : 'Back to setup'}
+        {back.label}
       </Link>
       <div {...stylex.props(styles.pageIntro)}>
         <h1 {...stylex.props(styles.heading)}>Settings</h1>
@@ -292,55 +290,17 @@ export default function DatabaseSettings({application}: {application: Applicatio
         </Tabs.List>
         <Tabs.Panel value="database" keepMounted>
           <h2 {...stylex.props(styles.title)}>Database Settings</h2>
-          {!database?.available ? (
+          {!database ? (
             <DatabaseActions application={application} heading="h3" />
           ) : (
             <>
-              <section aria-label="Active database" {...stylex.props(styles.active)}>
-                <div {...stylex.props(styles.spread)}>
-                  <div {...stylex.props(styles.identity)}>
-                    <span {...stylex.props(styles.fileSymbol)}>
-                      <CircleStackIcon
-                        aria-hidden="true"
-                        {...stylex.props(styles.largeIcon)}
-                      />
-                    </span>
-                    <div>
-                      <h2 {...stylex.props(styles.fileLabel)}>Active Database</h2>
-                      <p {...stylex.props(styles.file)}>{filename}</p>
-                    </div>
-                  </div>
-                  <span {...stylex.props(styles.badge)}>
-                    <CheckIcon aria-hidden="true" {...stylex.props(styles.smallIcon)} />
-                    {state.recoveryRequired ? 'Recovery required' : 'Database open'}
-                  </span>
-                </div>
-                <div {...stylex.props(styles.fileFooter)}>
-                  {database.selectedPath ? (
-                    <details {...stylex.props(styles.detail)}>
-                      <summary>File location</summary>
-                      <p {...stylex.props(styles.path)}>{database.selectedPath}</p>
-                    </details>
-                  ) : (
-                    <p {...stylex.props(styles.description)}>
-                      Temporary browser data. File actions are available in the desktop
-                      app.
-                    </p>
-                  )}
-                  <div {...stylex.props(styles.actions)}>
-                    <Button
-                      variant="primary"
-                      disabled={disabled}
-                      onClick={() => run('open')}
-                    >
-                      Open database
-                    </Button>
-                    <Button disabled={disabled} onClick={() => run('create')}>
-                      Create database
-                    </Button>
-                  </div>
-                </div>
-              </section>
+              <ActiveDatabase
+                selectedPath={database.selectedPath}
+                recoveryRequired={state.recoveryRequired}
+                disabled={disabled}
+                onOpen={() => run('open')}
+                onCreate={() => run('create')}
+              />
               <div {...stylex.props(styles.columns)}>
                 <section {...stylex.props(styles.group)}>
                   <div {...stylex.props(styles.groupHeader)}>
@@ -430,5 +390,60 @@ export default function DatabaseSettings({application}: {application: Applicatio
         </Tabs.Panel>
       </Tabs.Root>
     </main>
+  );
+}
+
+function ActiveDatabase({
+  selectedPath,
+  recoveryRequired,
+  disabled,
+  onOpen,
+  onCreate,
+}: {
+  selectedPath: string | null;
+  recoveryRequired: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+  onCreate: () => void;
+}) {
+  const filename = selectedPath?.split(pathSeparator).at(-1) ?? 'Temporary database';
+  return (
+    <section aria-label="Active database" {...stylex.props(styles.active)}>
+      <div {...stylex.props(styles.spread)}>
+        <div {...stylex.props(styles.identity)}>
+          <span {...stylex.props(styles.fileSymbol)}>
+            <CircleStackIcon aria-hidden="true" {...stylex.props(styles.largeIcon)} />
+          </span>
+          <div>
+            <h2 {...stylex.props(styles.fileLabel)}>Active Database</h2>
+            <p {...stylex.props(styles.file)}>{filename}</p>
+          </div>
+        </div>
+        <span {...stylex.props(styles.badge)}>
+          <CheckIcon aria-hidden="true" {...stylex.props(styles.smallIcon)} />
+          {recoveryRequired ? 'Recovery required' : 'Database open'}
+        </span>
+      </div>
+      <div {...stylex.props(styles.fileFooter)}>
+        {selectedPath ? (
+          <details {...stylex.props(styles.detail)}>
+            <summary>File location</summary>
+            <p {...stylex.props(styles.path)}>{selectedPath}</p>
+          </details>
+        ) : (
+          <p {...stylex.props(styles.description)}>
+            Temporary browser data. File actions are available in the desktop app.
+          </p>
+        )}
+        <div {...stylex.props(styles.actions)}>
+          <Button variant="primary" disabled={disabled} onClick={onOpen}>
+            Open database
+          </Button>
+          <Button disabled={disabled} onClick={onCreate}>
+            Create database
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
