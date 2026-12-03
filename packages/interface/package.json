@@ -7,6 +7,7 @@
     "dev": "node --experimental-strip-types ../../scripts/interface-dev.ts",
     "typecheck": "node --experimental-strip-types ../../scripts/typecheck.ts interface",
     "build": "node --experimental-strip-types ../../scripts/interface-build.ts",
+    "doctor": "react-doctor .",
     "preview": "vite preview",
     "test": "node --experimental-strip-types ../../scripts/interface-test.ts",
     "test:watch": "node --experimental-strip-types ../../scripts/test-watch.ts"
@@ -39,6 +40,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "jsdom": "^30.1.1",
     "oxlint": "^1.81.0",
+    "react-doctor": "^0.9.23",
     "typescript": "~6.0.2",
     "vite": "^8.3.0",
     "vitest": "^5.0.2"
