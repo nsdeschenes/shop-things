@@ -43,12 +43,21 @@ export function writeCustomerCsvEffect(
       ].join('\r\n') + '\r\n';
 
     const temporary = temporaryPath(destination);
-    const written = yield* Effect.exit(
+    yield* withTemporaryFileEffect(temporary, path =>
       Effect.gen(function* () {
-        yield* native(() => writeFile(temporary, text, {flag: 'wx', mode: 0o600}));
-        yield* native(() => copyFile(temporary, destination, constants.COPYFILE_EXCL));
+        yield* native(() => writeFile(path, text, {flag: 'wx', mode: 0o600}));
+        yield* native(() => copyFile(path, destination, constants.COPYFILE_EXCL));
       })
     );
+  }).pipe(Effect.uninterruptible);
+}
+
+export function withTemporaryFileEffect(
+  temporary: string,
+  work: (path: string) => Effect.Effect<void, NativeFailure>
+): Effect.Effect<void, NativeFailure> {
+  return Effect.gen(function* () {
+    const written = yield* Effect.exit(Effect.suspend(() => work(temporary)));
     yield* native(() => rm(temporary, {force: true}));
     if (Exit.isFailure(written)) {
       return yield* Effect.failCause(written.cause);

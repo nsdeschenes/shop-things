@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {dirname, isAbsolute} from 'node:path';
 
 import {Effect, Exit} from 'effect';
 
 import {NativeFailure, originalCause, native, runBoundary} from './effectBoundary.js';
+import {withTemporaryFileEffect} from './files.js';
 
 export interface DatabaseSettings {
   read(): Promise<string | null>;
@@ -54,18 +55,14 @@ export class FileDatabaseSettings implements DatabaseSettings {
     return Effect.gen({self: this}, function* () {
       yield* native(() => mkdir(dirname(this.settingsPath), {recursive: true}));
       const temporary = `${this.settingsPath}.${randomUUID()}.tmp`;
-      const written = yield* Effect.exit(
+      yield* withTemporaryFileEffect(temporary, pathToWrite =>
         Effect.gen({self: this}, function* () {
           yield* native(() =>
-            writeFile(temporary, JSON.stringify({path}), {flag: 'wx', mode: 0o600})
+            writeFile(pathToWrite, JSON.stringify({path}), {flag: 'wx', mode: 0o600})
           );
-          yield* native(() => rename(temporary, this.settingsPath));
+          yield* native(() => rename(pathToWrite, this.settingsPath));
         })
       );
-      yield* native(() => rm(temporary, {force: true}));
-      if (Exit.isFailure(written)) {
-        return yield* Effect.failCause(written.cause);
-      }
     }).pipe(Effect.uninterruptible);
   }
 }

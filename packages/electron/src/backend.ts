@@ -84,28 +84,30 @@ class ActionError extends Error {
   }
 }
 
+const customerChangeFields = [
+  'firstName',
+  'lastName',
+  'address',
+  'city',
+  'province',
+  'postalCode',
+  'phone',
+  'email',
+  'stock',
+  'balance',
+  'previousBalance',
+  'donate',
+  'hasPickup',
+  'comments',
+  'customerNumber',
+] as const satisfies readonly (keyof CustomerChanges & keyof UpdateCustomerInput)[];
+
 function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
-  return {
-    ...(changes.firstName !== undefined ? {firstName: changes.firstName} : {}),
-    ...(changes.lastName !== undefined ? {lastName: changes.lastName} : {}),
-    ...(changes.address !== undefined ? {address: changes.address} : {}),
-    ...(changes.city !== undefined ? {city: changes.city} : {}),
-    ...(changes.province !== undefined ? {province: changes.province} : {}),
-    ...(changes.postalCode !== undefined ? {postalCode: changes.postalCode} : {}),
-    ...(changes.phone !== undefined ? {phone: changes.phone} : {}),
-    ...(changes.email !== undefined ? {email: changes.email} : {}),
-    ...(changes.stock !== undefined ? {stock: changes.stock} : {}),
-    ...(changes.balance !== undefined ? {balance: changes.balance} : {}),
-    ...(changes.previousBalance !== undefined
-      ? {previousBalance: changes.previousBalance}
-      : {}),
-    ...(changes.donate !== undefined ? {donate: changes.donate} : {}),
-    ...(changes.hasPickup !== undefined ? {hasPickup: changes.hasPickup} : {}),
-    ...(changes.comments !== undefined ? {comments: changes.comments} : {}),
-    ...(changes.customerNumber !== undefined
-      ? {customerNumber: changes.customerNumber}
-      : {}),
-  };
+  return Object.fromEntries(
+    customerChangeFields
+      .filter(field => changes[field] !== undefined)
+      .map(field => [field, changes[field]])
+  );
 }
 
 export class Backend {
@@ -142,16 +144,10 @@ export class Backend {
         this.ordinary(() =>
           Effect.uninterruptible(
             Effect.gen({self: this}, function* () {
-              const handle = this.requireSession(args.session);
-              const review = this.imports.get(args.importId);
-              if (!review || review.session !== args.session) {
-                return yield* Effect.fail(
-                  new ActionError(
-                    'STALE_SESSION',
-                    'This import expired. Choose the file again.'
-                  )
-                );
-              }
+              const {handle, review} = yield* this.importReviewForSession(
+                args.session,
+                args.importId
+              );
 
               if (
                 review.status !== 'ready' ||
@@ -246,34 +242,18 @@ export class Backend {
         ),
       'imports.review': args =>
         this.ordinary(() =>
-          Effect.gen({self: this}, function* () {
-            this.requireSession(args.session);
-            const review = this.imports.get(args.importId);
-            if (!review || review.session !== args.session) {
-              return yield* Effect.fail(
-                new ActionError(
-                  'STALE_SESSION',
-                  'This import expired. Choose the file again.'
-                )
-              );
-            }
-
-            return structuredClone(review);
-          })
+          Effect.map(
+            this.importReviewForSession(args.session, args.importId),
+            ({review}) => structuredClone(review)
+          )
         ),
       'imports.resolve': args =>
         this.ordinary(() =>
           Effect.gen({self: this}, function* () {
-            this.requireSession(args.session);
-            const review = this.imports.get(args.importId);
-            if (!review || review.session !== args.session) {
-              return yield* Effect.fail(
-                new ActionError(
-                  'STALE_SESSION',
-                  'This import expired. Choose the file again.'
-                )
-              );
-            }
+            const {review} = yield* this.importReviewForSession(
+              args.session,
+              args.importId
+            );
 
             const row = review.rows.find(item => item.recordNumber === args.recordNumber);
             if (
@@ -532,6 +512,24 @@ export class Backend {
     }
 
     return this.active;
+  }
+
+  private importReviewForSession(
+    session: string,
+    importId: string
+  ): Effect.Effect<{handle: DatabaseHandle; review: ImportReview}, ActionError> {
+    return Effect.suspend(() => {
+      const handle = this.requireSession(session);
+      const review = this.imports.get(importId);
+      return review?.session === session
+        ? Effect.succeed({handle, review})
+        : Effect.fail(
+            new ActionError(
+              'STALE_SESSION',
+              'This import expired. Choose the file again.'
+            )
+          );
+    });
   }
 
   private publish(next: Omit<DatabaseState, 'version'>): void {
