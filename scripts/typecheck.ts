@@ -4,7 +4,7 @@ import {pnpm, root, runIfMain} from './workspace.ts';
 
 type Package = 'contract' | 'db' | 'electron' | 'interface' | 'scripts';
 
-export async function typecheck(packages: Package[]) {
+async function typecheck(packages: Package[]) {
   const projects = {
     contract: ['tsconfig.typecheck.json'],
     db: ['tsconfig.typecheck.json'],

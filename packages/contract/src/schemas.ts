@@ -93,7 +93,7 @@ export const draftResolutionSchema = draftRequestSchema.extend({
   outcome: z.enum(['committed', 'aborted']),
 });
 
-export function resultSchema<T extends z.ZodType>(value: T) {
+function resultSchema<T extends z.ZodType>(value: T) {
   return z.discriminatedUnion('status', [
     z.strictObject({status: z.literal('success'), value}),
     z.strictObject({status: z.literal('cancelled')}),
@@ -161,7 +161,7 @@ export const importReviewSchema = z.strictObject({
 const dsnSyntax =
   /^https?:\/\/[a-zA-Z0-9_]+@(?:[a-zA-Z0-9_.-]+|\[[a-zA-Z0-9:.%]+\])(?::[0-9]+)?\/(?:[a-zA-Z0-9_-]+\/)*[0-9]+$/;
 
-export const telemetryDsnSchema = z
+const telemetryDsnSchema = z
   .string()
   .max(2048)
   .refine(value => {

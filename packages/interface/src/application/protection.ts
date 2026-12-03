@@ -413,5 +413,3 @@ export function createDraftProtection(getClient: () => Client | null) {
     },
   };
 }
-
-export type DraftProtectionOwner = ReturnType<typeof createDraftProtection>;

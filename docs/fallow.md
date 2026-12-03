@@ -48,6 +48,14 @@ registered as entry points when Fallow cannot discover them. The
 When a file is reachable through a new build or test convention, register that
 convention before adding a suppression.
 
+The config records a few tool-specific uses. Playwright loads the telemetry
+helpers from a compiled harness, TypeScript and Vitest load their test entries,
+and the router owns the generated route-tree type. Acceptance and build scripts
+resolve esbuild from the Electron workspace. Electron supplies `original-fs`,
+and Debian supplies `dpkg-deb`. Fallow resolves bare `electron` imports in
+`developmentTools.ts` and `nativeDialogs.ts` to the workspace's entry point,
+so the config exempts those two apparent cycles.
+
 ## Measure coverage and mutation
 
 `pnpm fallow:coverage` builds the files the tests consume and runs the four

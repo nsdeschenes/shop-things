@@ -21,6 +21,29 @@
   ],
   "includeEntryExports": true,
   "ignoreDependencies": ["fallow-similar-code"],
+  "ignoreBinaries": ["dpkg-deb"],
+  "ignoreExports": [
+    {
+      "file": "acceptance/telemetry-errors.ts",
+      "exports": ["installBrowserWork", "captureFailures"]
+    },
+    {"file": "packages/contract/test/conformance.ts", "exports": ["conformance"]},
+    {"file": "packages/electron/vitest.smoke.config.ts", "exports": ["default"]},
+    {"file": "packages/interface/src/routeTree.gen.ts", "exports": ["RootRouteChildren"]}
+  ],
+  "workspaces": {
+    "settings": {
+      "packages/electron": {
+        "ignoreDependencies": ["esbuild", "original-fs"]
+      }
+    }
+  },
+  "circularDependencies": {
+    "allow": [
+      ["packages/electron/src/developmentTools.ts", "packages/electron/src/main.ts"],
+      ["packages/electron/src/main.ts", "packages/electron/src/nativeDialogs.ts"]
+    ]
+  },
   "duplicates": {
     "near": true,
     "crossLanguage": true,
