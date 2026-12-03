@@ -559,31 +559,43 @@ test('saved file operations gate customer dispatch and retain session while thei
   application.dispose();
 });
 
-test('saved-file failures cannot paint a replacement session accepted during reconciliation', async () => {
-  const f = fixture();
-  const notify = vi.spyOn(f.toastManager, 'add');
-  await f.application.start();
-  const status = deferred<Awaited<ReturnType<typeof f.client.database.status>>>();
-  const reconciling = deferred<void>();
-  f.client.database.status = () => {
-    reconciling.resolve();
-    return status.promise;
-  };
+test.each(['backup', 'export', 'import'] as const)(
+  '%s failures cannot paint a replacement session accepted during reconciliation',
+  async operation => {
+    const f = fixture();
+    const notify = vi.spyOn(f.toastManager, 'add');
+    await f.application.start();
+    const status = deferred<Awaited<ReturnType<typeof f.client.database.status>>>();
+    const reconciling = deferred<void>();
+    f.client.database.status = () => {
+      reconciling.resolve();
+      return status.promise;
+    };
 
-  f.client.database.backup = async () => ({
-    status: 'error',
-    error: {code: 'STALE_SESSION', message: 'Old backup failure'},
-  });
-  const backup = f.application.fileAction('backup');
-  await reconciling.promise;
-  f.emit({...f.first, session: 'two', version: 2});
-  status.resolve({status: 'success', value: {...f.first, session: 'two', version: 2}});
-  await backup;
-  expect(f.application.getState().database?.session).toBe('two');
-  expect(notify).not.toHaveBeenCalled();
-  expect(f.application.getState().pendingFile).toBeNull();
-  f.application.dispose();
-});
+    async function failure() {
+      return {
+        status: 'error' as const,
+        error: {code: 'STALE_SESSION' as const, message: 'Old file operation failure'},
+      };
+    }
+
+    f.client.database.backup = failure;
+    f.client.exports.csv = failure;
+    f.client.imports.commit = failure;
+    const pending =
+      operation === 'import'
+        ? f.application.commitImport('one', 'review')
+        : f.application.fileAction(operation);
+    await reconciling.promise;
+    f.emit({...f.first, session: 'two', version: 2});
+    status.resolve({status: 'success', value: {...f.first, session: 'two', version: 2}});
+    await pending;
+    expect(f.application.getState().database?.session).toBe('two');
+    expect(notify).not.toHaveBeenCalled();
+    expect(f.application.getState().pendingFile).toBeNull();
+    f.application.dispose();
+  }
+);
 
 test('a rejected request preserves the original failure and releases the renderer permit', async () => {
   const f = fixture();

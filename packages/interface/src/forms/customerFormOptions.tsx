@@ -4,12 +4,13 @@ import {formOptions} from '@tanstack/react-form';
 import customerFormSchema from './customerFormSchema';
 
 export default function customerFormOptions(customer?: Customer) {
+  const schema = customerFormSchema(Boolean(customer));
   return formOptions({
     validators: {
-      onMount: customerFormSchema(Boolean(customer)),
-      onChange: customerFormSchema(Boolean(customer)),
-      onBlur: customerFormSchema(Boolean(customer)),
-      onSubmit: customerFormSchema(Boolean(customer)),
+      onMount: schema,
+      onChange: schema,
+      onBlur: schema,
+      onSubmit: schema,
     },
     defaultValues: {
       customerNumber: customer ? String(customer.customerNumber) : '',

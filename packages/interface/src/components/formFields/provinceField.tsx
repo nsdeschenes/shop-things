@@ -1,5 +1,4 @@
 import {Combobox} from '@base-ui/react/combobox';
-import {Field} from '@base-ui/react/field';
 import * as stylex from '@stylexjs/stylex';
 
 import formContexts from '../../forms/formContexts';
@@ -8,7 +7,7 @@ import {radii} from '../../styles/radii.stylex';
 import {spacing} from '../../styles/spacing.stylex';
 import {typography} from '../../styles/typography.stylex';
 import inputStyles from '../input/inputStyles';
-import fieldStyles from './fieldStyles';
+import FieldLayout from './fieldLayout';
 
 const provinces = ['NS', 'AB', 'BC', 'MB', 'NB', 'NL', 'ON', 'PE', 'QC', 'SK', 'OTHER'];
 
@@ -65,15 +64,12 @@ export default function ProvinceField({disabled = false}: {disabled?: boolean}) 
   const field = formContexts.useFieldContext<string>();
 
   return (
-    <Field.Root
-      disabled={disabled}
+    <FieldLayout
       name={field.name}
-      dirty={field.state.meta.isDirty}
-      touched={field.state.meta.isTouched}
-      invalid={!field.state.meta.isValid}
-      {...stylex.props(fieldStyles.field)}
+      meta={field.state.meta}
+      label="Province"
+      disabled={disabled}
     >
-      <Field.Label {...stylex.props(fieldStyles.label)}>Province</Field.Label>
       <Combobox.Root
         disabled={disabled}
         items={provinces}
@@ -121,6 +117,6 @@ export default function ProvinceField({disabled = false}: {disabled?: boolean}) 
           </Combobox.Positioner>
         </Combobox.Portal>
       </Combobox.Root>
-    </Field.Root>
+    </FieldLayout>
   );
 }

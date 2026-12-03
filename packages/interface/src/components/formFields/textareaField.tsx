@@ -2,6 +2,7 @@ import {Field} from '@base-ui/react/field';
 import * as stylex from '@stylexjs/stylex';
 
 import formContexts from '../../forms/formContexts';
+import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
 type Props = {
@@ -14,14 +15,7 @@ type Props = {
 export default function TextareaField({label, style, disabled, readOnly}: Props) {
   const field = formContexts.useFieldContext<string>();
   return (
-    <Field.Root
-      name={field.name}
-      dirty={field.state.meta.isDirty}
-      touched={field.state.meta.isTouched}
-      invalid={!field.state.meta.isValid}
-      {...stylex.props(styles.field, style)}
-    >
-      <Field.Label {...stylex.props(styles.label)}>{label}</Field.Label>
+    <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>
       <Field.Control
         render={<textarea />}
         disabled={disabled}
@@ -32,6 +26,6 @@ export default function TextareaField({label, style, disabled, readOnly}: Props)
         onValueChange={field.handleChange}
         {...stylex.props(styles.textarea)}
       />
-    </Field.Root>
+    </FieldLayout>
   );
 }

@@ -4,6 +4,7 @@ import type {ComponentProps} from 'react';
 
 import formContexts from '../../forms/formContexts';
 import Input from '../input/input';
+import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
 type Props = {
@@ -17,14 +18,7 @@ type Props = {
 export default function TextField({label, inputMode, uppercase, style, readOnly}: Props) {
   const field = formContexts.useFieldContext<string>();
   return (
-    <Field.Root
-      name={field.name}
-      dirty={field.state.meta.isDirty}
-      touched={field.state.meta.isTouched}
-      invalid={!field.state.meta.isValid}
-      {...stylex.props(styles.field, style)}
-    >
-      <Field.Label {...stylex.props(styles.label)}>{label}</Field.Label>
+    <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>
       <Input
         readOnly={readOnly}
         name={field.name}
@@ -40,6 +34,6 @@ export default function TextField({label, inputMode, uppercase, style, readOnly}
           {[...new Set(field.state.meta.errors.map(error => error?.message))].join(' ')}
         </Field.Error>
       )}
-    </Field.Root>
+    </FieldLayout>
   );
 }
