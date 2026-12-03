@@ -1,6 +1,6 @@
 import type {CustomerRecord} from '@shop-things/contract';
 import * as stylex from '@stylexjs/stylex';
-import {isCancelledError, useQuery} from '@tanstack/react-query';
+import {isCancelledError, useQuery, type UseQueryResult} from '@tanstack/react-query';
 import {createFileRoute, Link} from '@tanstack/react-router';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 
@@ -71,16 +71,6 @@ function RouteComponent() {
     ...customerDetailOptions(application, session, id),
     enabled: !disabled,
   });
-  const missing =
-    record.error instanceof CustomerRequestError &&
-    record.error.error.code === 'CUSTOMER_DELETED';
-  const customer = record.data?.customer;
-  const back = (
-    <Link to="/customers" {...stylex.props(buttonStyles.base)}>
-      Back to customers
-    </Link>
-  );
-
   // Capture once so refreshes and outages cannot replace an active draft.
   if (!editing && record.data) {
     setEditing(structuredClone(record.data));
@@ -97,6 +87,36 @@ function RouteComponent() {
     );
   }
 
+  return (
+    <CustomerDetailFeedback
+      record={record}
+      available={available}
+      databaseError={state.error}
+      disabled={disabled}
+    />
+  );
+}
+
+function CustomerDetailFeedback({
+  record,
+  available,
+  databaseError,
+  disabled,
+}: {
+  record: UseQueryResult<CustomerRecord | null>;
+  available: boolean;
+  databaseError: string | null;
+  disabled: boolean;
+}) {
+  const missing =
+    record.error instanceof CustomerRequestError &&
+    record.error.error.code === 'CUSTOMER_DELETED';
+  const back = (
+    <Link to="/customers" {...stylex.props(buttonStyles.base)}>
+      Back to customers
+    </Link>
+  );
+
   if (missing) {
     return (
       <PageShell title="Customer Not Found" back={back}>
@@ -109,7 +129,7 @@ function RouteComponent() {
     return (
       <PageShell title="Customer" back={back}>
         <p role="alert">
-          {state.error ??
+          {databaseError ??
             'The database is unavailable. Open or retry the database to continue.'}
         </p>
       </PageShell>
@@ -119,7 +139,7 @@ function RouteComponent() {
   if (
     record.isPending ||
     isCancelledError(record.error) ||
-    (!customer && !record.isError)
+    (!record.data?.customer && !record.isError)
   ) {
     return (
       <PageShell title="Customer" back={back}>

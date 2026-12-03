@@ -87,8 +87,11 @@ export default function DeleteCustomer({
       'STALE_SESSION',
       'DATABASE_UNAVAILABLE',
     ].includes(error.code);
+  const reloadDisabled = disabled || reloading;
+  const deleteDisabled = disabled || mutation.isPending || blocked;
+  const deleteButtonDisabled = deleteDisabled || reloading;
   async function confirmDelete() {
-    if (!selected || disabled || mutation.isPending || blocked) {
+    if (!selected || deleteDisabled) {
       return;
     }
 
@@ -97,38 +100,28 @@ export default function DeleteCustomer({
     setSelected(null);
     try {
       await mutation.mutateAsync(reference);
-      if (!scope.isCurrent()) {
-        return;
+      if (scope.isCurrent() && mounted.current) {
+        onDeleted();
       }
-
-      if (!mounted.current) {
-        return;
-      }
-
-      onDeleted();
     } catch (failure) {
       if (
-        scope.isCurrent() &&
-        mounted.current &&
-        failure instanceof CustomerRequestError &&
-        failure.error.code === 'STALE_REVISION'
+        !scope.isCurrent() ||
+        !mounted.current ||
+        !(failure instanceof CustomerRequestError)
       ) {
-        onStale?.();
+        return;
       }
 
-      if (
-        scope.isCurrent() &&
-        mounted.current &&
-        failure instanceof CustomerRequestError &&
-        failure.error.code === 'CUSTOMER_DELETED'
-      ) {
+      if (failure.error.code === 'STALE_REVISION') {
+        onStale?.();
+      } else if (failure.error.code === 'CUSTOMER_DELETED') {
         onMissing?.();
       }
     }
   }
 
   async function reload() {
-    if (disabled || reloading) {
+    if (reloadDisabled) {
       return;
     }
 
@@ -166,7 +159,7 @@ export default function DeleteCustomer({
       <Button
         variant="danger"
         busy={busy}
-        disabled={disabled || reloading || mutation.isPending || blocked}
+        disabled={deleteButtonDisabled}
         onClick={() => setSelected(record)}
       >
         {mutation.isPending ? 'Deleting customer…' : 'Delete customer'}
@@ -176,7 +169,7 @@ export default function DeleteCustomer({
         <section>
           <p>The saved customer changed. Reload before deleting again.</p>
           <Button
-            disabled={disabled || reloading}
+            disabled={reloadDisabled}
             onClick={() => {
               void reload();
             }}
@@ -222,7 +215,7 @@ export default function DeleteCustomer({
               </Button>
               <Button
                 variant="danger"
-                disabled={disabled || reloading || mutation.isPending || blocked}
+                disabled={deleteButtonDisabled}
                 onClick={() => {
                   void confirmDelete();
                 }}

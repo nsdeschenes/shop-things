@@ -127,9 +127,11 @@ const styles = stylex.create({
   },
 });
 
+type MatchGroup = ImportReview['matchGroups'][number];
+
 type Props = {
   row: ImportRow;
-  groups: ReadonlyMap<string, ImportReview['matchGroups'][number]>;
+  groups: ReadonlyMap<string, MatchGroup>;
   recordsByNumber: ReadonlyMap<number, ImportRow>;
   disabled: boolean;
   onResolve: (
@@ -146,293 +148,325 @@ export default function CustomerImportRecord({
   onResolve,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const unresolved = row.choice === 'unresolved';
+  const hasMatches = row.matches.length > 0;
+  const showConfirmation =
+    hasMatches || Boolean(row.collisionFields?.length) || row.choice !== 'include';
   return (
     <details
-      {...stylex.props(
-        styles.row,
-        row.choice === 'unresolved' && [styles.attention, styles.reviewRow]
-      )}
+      {...stylex.props(styles.row, unresolved && [styles.attention, styles.reviewRow])}
       onToggle={event => {
         setOpen(event.currentTarget.open);
       }}
     >
-      <summary
-        {...stylex.props(
-          styles.summary,
-          row.choice === 'unresolved' && styles.reviewSummary
-        )}
-      >
-        <ChevronRightIcon
-          aria-hidden="true"
-          strokeWidth={2.5}
-          {...stylex.props(styles.chevron, open && styles.chevronOpen)}
-        />
-        <span {...stylex.props(styles.summaryContent)}>
-          <span {...stylex.props(styles.name)}>
-            Record {row.recordNumber}: {row.values.firstName} {row.values.lastName}
-          </span>
-          <span {...stylex.props(styles.rowMeta)}>
-            <span {...stylex.props(styles.number)}>
-              {row.proposedCustomerNumber !== undefined ? (
-                <>
-                  If added: customer #{row.proposedCustomerNumber}
-                  {row.proposedCustomerNumber === row.sourceCustomerNumber
-                    ? ' (same as CSV)'
-                    : ' (new number)'}
-                </>
-              ) : (
-                <>
-                  Source to assigned number: {row.sourceCustomerNumber ?? 'Blank'} →{' '}
-                  {row.assignedCustomerNumber ?? 'Not included'}
-                </>
-              )}
-            </span>
-            {row.choice === 'unresolved' && !row.matches.length && (
-              <span {...stylex.props(styles.badge, styles.positive)}>No collision</span>
-            )}
-            <span
-              {...stylex.props(
-                styles.badge,
-                row.choice === 'unresolved' && styles.reviewBadge,
-                (row.choice === 'include' || row.choice === 'add') && styles.positive
-              )}
-            >
-              {row.choice === 'unresolved'
-                ? row.matches.length > 0
-                  ? 'Needs review'
-                  : 'Awaiting confirmation'
-                : row.choice === 'skip'
-                  ? 'Skipped'
-                  : 'Ready to add'}
-            </span>
-          </span>
-        </span>
-      </summary>
+      <ImportRecordSummary row={row} open={open} />
       {open && (
         <div {...stylex.props(styles.body)}>
-          <p>Source customer number: {row.sourceCustomerNumber ?? 'Blank'}</p>
-          {row.proposedCustomerNumber !== undefined ? (
-            <div {...stylex.props(styles.numberNotice)}>
-              <strong>
-                If added, customer number {row.proposedCustomerNumber}
-                {row.proposedCustomerNumber === row.sourceCustomerNumber
-                  ? ' will be kept from the CSV.'
-                  : row.sourceCustomerNumber === null
-                    ? ' will be assigned.'
-                    : ' will replace the CSV number.'}
-              </strong>
-              <div>
-                This plan assumes the pending records are added. Numbers update if records
-                are skipped.
-              </div>
-            </div>
-          ) : (
-            <p>
-              <span>
-                Assigned customer number: {row.assignedCustomerNumber ?? 'Not included'}
-              </span>
-              {row.assignedCustomerNumber !== null &&
-                row.assignedCustomerNumber === row.sourceCustomerNumber && (
-                  <span> — same as CSV; this number will be kept.</span>
-                )}
-            </p>
-          )}
-          {row.matches.length > 0 ||
-          row.collisionFields?.length ||
-          row.choice !== 'include' ? (
-            <fieldset disabled={disabled} {...stylex.props(styles.matches)}>
-              <legend>
-                {row.matches.length > 0 ? 'Possible matches' : 'Confirm customer'} for
-                record {row.recordNumber}
-              </legend>
-              <p>
-                {row.matches.length > 0
-                  ? 'This record may be a duplicate. It shares the details below with another CSV record or a saved customer. Check the matches before deciding whether to add it.'
-                  : row.editedFields?.length
-                    ? 'No email or phone collision remains. Review the updated customer details below, then confirm that this is the correct record to import.'
-                    : 'No email or phone collision remains. The matching record was edited. Confirm whether to add this customer or skip it.'}
-              </p>
-              <ul {...stylex.props(styles.matchList)}>
-                {row.matches.map(id => {
-                  const group = groups.get(id)!;
-                  const incomingValue =
-                    group.reason === 'name'
-                      ? `${row.values.firstName} ${row.values.lastName}`.trim()
-                      : row.values[group.reason];
-                  return (
-                    <li key={id} {...stylex.props(styles.match)}>
-                      <div {...stylex.props(styles.matchTitle)}>
-                        Matching {group.reason}:
-                      </div>
-                      <div>
-                        Your CSV value: <strong>{incomingValue || 'Not provided'}</strong>
-                      </div>
-                      <p {...stylex.props(styles.matchHelp)}>
-                        {group.reason === 'phone'
-                          ? 'The phone digits match; spaces, brackets, and punctuation are ignored.'
-                          : group.reason === 'email'
-                            ? 'The email addresses match; capitalization and surrounding spaces are ignored.'
-                            : 'The first and last names match; capitalization and surrounding spaces are ignored.'}
-                      </p>
-                      <ul {...stylex.props(styles.matchTargets)}>
-                        {group.targets
-                          .filter(
-                            target =>
-                              target.kind !== 'csv' ||
-                              target.recordNumber !== row.recordNumber
-                          )
-                          .map(target => {
-                            const otherRow =
-                              target.kind === 'csv'
-                                ? recordsByNumber.get(target.recordNumber)
-                                : undefined;
-                            const otherValue = otherRow
-                              ? group.reason === 'name'
-                                ? `${otherRow.values.firstName} ${otherRow.values.lastName}`.trim()
-                                : otherRow.values[group.reason]
-                              : null;
-                            return (
-                              <li
-                                key={
-                                  target.kind === 'csv'
-                                    ? `csv:${target.recordNumber}`
-                                    : `customer:${target.id}`
-                                }
-                              >
-                                {target.kind === 'csv' ? (
-                                  <>
-                                    <span>CSV record {target.recordNumber}</span>
-                                    {otherRow && (
-                                      <span>
-                                        : {otherRow.values.firstName}{' '}
-                                        {otherRow.values.lastName}
-                                      </span>
-                                    )}
-                                    {otherValue && (
-                                      <span {...stylex.props(styles.matchValue)}>
-                                        {otherValue}
-                                      </span>
-                                    )}
-                                  </>
-                                ) : (
-                                  <>
-                                    <span>
-                                      Saved customer {target.customerNumber}:{' '}
-                                      {target.firstName} {target.lastName}
-                                    </span>
-                                    <span {...stylex.props(styles.matchValue)}>
-                                      Already in your database with a matching{' '}
-                                      {group.reason}.
-                                    </span>
-                                  </>
-                                )}
-                              </li>
-                            );
-                          })}
-                      </ul>
-                    </li>
-                  );
-                })}
-              </ul>
-              {Array.from(
-                new Set([
-                  ...(row.collisionFields ?? []),
-                  ...(row.editedFields ?? []),
-                  ...row.matches.flatMap(id => {
-                    const reason = groups.get(id)?.reason;
-                    return reason === 'email' || reason === 'phone' ? [reason] : [];
-                  }),
-                ]),
-                field => (
-                  <div key={field} {...stylex.props(styles.match)}>
-                    <form
-                      key={row.values[field]}
-                      {...stylex.props(styles.editForm)}
-                      onSubmit={event => {
-                        event.preventDefault();
-                        const value = new FormData(event.currentTarget).get('value');
-                        if (typeof value === 'string') {
-                          void onResolve(row.recordNumber, {field, value});
-                        }
-                      }}
-                    >
-                      <label {...stylex.props(styles.editLabel)}>
-                        New {field}
-                        <Input
-                          aria-label={`New ${field} for record ${row.recordNumber}`}
-                          name="value"
-                          defaultValue={row.values[field]}
-                          disabled={disabled}
-                        />
-                      </label>
-                      <Button type="submit" disabled={disabled}>
-                        Apply change
-                      </Button>
-                    </form>
-                    <p {...stylex.props(styles.matchHelp)}>
-                      Change this imported customer's {field} and check the matches again.
-                      Leave it blank to clear it. Review and confirm the updated record
-                      before importing.
-                    </p>
-                  </div>
-                )
-              )}
-              {(row.editedFields?.length || row.matches.length === 0) && (
-                <ImportCustomerDetails row={row} />
-              )}
-              <p {...stylex.props(styles.decisionHelp)}>
-                <strong>
-                  {row.matches.length > 0
-                    ? 'Add anyway'
-                    : row.editedFields?.length
-                      ? 'Confirm and add'
-                      : 'Add customer'}
-                </strong>{' '}
-                {row.matches.length > 0
-                  ? 'includes this record in the import.'
-                  : 'imports this record using the customer number shown above.'}{' '}
-                <strong>Skip</strong> leaves this record out of the import.
-              </p>
-              <button
-                type="button"
-                aria-pressed={row.choice === 'add'}
-                disabled={disabled}
-                {...stylex.props(buttonStyles.base, buttonStyles.primary, styles.choice)}
-                onClick={() => {
-                  void onResolve(row.recordNumber, 'add');
-                }}
-              >
-                {row.matches.length > 0
-                  ? 'Add anyway'
-                  : row.editedFields?.length
-                    ? 'Confirm and add'
-                    : 'Add customer'}
-              </button>
-              <button
-                type="button"
-                aria-pressed={row.choice === 'skip'}
-                disabled={disabled}
-                {...stylex.props(
-                  buttonStyles.base,
-                  row.choice === 'skip' && buttonStyles.primary,
-                  styles.choice
-                )}
-                onClick={() => {
-                  void onResolve(row.recordNumber, 'skip');
-                }}
-              >
-                Skip
-              </button>
-            </fieldset>
+          <ImportNumberPlan row={row} />
+          {showConfirmation ? (
+            <ImportRecordConfirmation
+              row={row}
+              groups={groups}
+              recordsByNumber={recordsByNumber}
+              disabled={disabled}
+              onResolve={onResolve}
+            />
           ) : (
             <p>Included automatically</p>
           )}
-          {(row.choice === 'include' ||
-            (row.matches.length > 0 && !row.editedFields?.length)) && (
+          {(row.choice === 'include' || (hasMatches && !row.editedFields?.length)) && (
             <ImportCustomerDetails row={row} />
           )}
         </div>
       )}
     </details>
+  );
+}
+
+function ImportRecordSummary({row, open}: {row: ImportRow; open: boolean}) {
+  const unresolved = row.choice === 'unresolved';
+  const hasMatches = row.matches.length > 0;
+  const status = {
+    unresolved: hasMatches ? 'Needs review' : 'Awaiting confirmation',
+    skip: 'Skipped',
+    include: 'Ready to add',
+    add: 'Ready to add',
+  }[row.choice];
+  return (
+    <summary {...stylex.props(styles.summary, unresolved && styles.reviewSummary)}>
+      <ChevronRightIcon
+        aria-hidden="true"
+        strokeWidth={2.5}
+        {...stylex.props(styles.chevron, open && styles.chevronOpen)}
+      />
+      <span {...stylex.props(styles.summaryContent)}>
+        <span {...stylex.props(styles.name)}>
+          Record {row.recordNumber}: {row.values.firstName} {row.values.lastName}
+        </span>
+        <span {...stylex.props(styles.rowMeta)}>
+          <span {...stylex.props(styles.number)}>
+            {row.proposedCustomerNumber !== undefined ? (
+              <>
+                If added: customer #{row.proposedCustomerNumber}
+                {row.proposedCustomerNumber === row.sourceCustomerNumber
+                  ? ' (same as CSV)'
+                  : ' (new number)'}
+              </>
+            ) : (
+              <>
+                Source to assigned number: {row.sourceCustomerNumber ?? 'Blank'} →{' '}
+                {row.assignedCustomerNumber ?? 'Not included'}
+              </>
+            )}
+          </span>
+          {unresolved && !hasMatches && (
+            <span {...stylex.props(styles.badge, styles.positive)}>No collision</span>
+          )}
+          <span
+            {...stylex.props(
+              styles.badge,
+              unresolved && styles.reviewBadge,
+              (row.choice === 'include' || row.choice === 'add') && styles.positive
+            )}
+          >
+            {status}
+          </span>
+        </span>
+      </span>
+    </summary>
+  );
+}
+
+function ImportNumberPlan({row}: {row: ImportRow}) {
+  return (
+    <>
+      <p>Source customer number: {row.sourceCustomerNumber ?? 'Blank'}</p>
+      {row.proposedCustomerNumber !== undefined ? (
+        <div {...stylex.props(styles.numberNotice)}>
+          <strong>
+            If added, customer number {row.proposedCustomerNumber}
+            {row.proposedCustomerNumber === row.sourceCustomerNumber
+              ? ' will be kept from the CSV.'
+              : row.sourceCustomerNumber === null
+                ? ' will be assigned.'
+                : ' will replace the CSV number.'}
+          </strong>
+          <div>
+            This plan assumes the pending records are added. Numbers update if records are
+            skipped.
+          </div>
+        </div>
+      ) : (
+        <p>
+          <span>
+            Assigned customer number: {row.assignedCustomerNumber ?? 'Not included'}
+          </span>
+          {row.assignedCustomerNumber !== null &&
+            row.assignedCustomerNumber === row.sourceCustomerNumber && (
+              <span> — same as CSV; this number will be kept.</span>
+            )}
+        </p>
+      )}
+    </>
+  );
+}
+
+const matchHelp: Record<MatchGroup['reason'], string> = {
+  phone: 'The phone digits match; spaces, brackets, and punctuation are ignored.',
+  email: 'The email addresses match; capitalization and surrounding spaces are ignored.',
+  name: 'The first and last names match; capitalization and surrounding spaces are ignored.',
+};
+
+function matchValue(row: ImportRow, reason: MatchGroup['reason']) {
+  return reason === 'name'
+    ? `${row.values.firstName} ${row.values.lastName}`.trim()
+    : row.values[reason];
+}
+
+function ImportMatchGroup({
+  group,
+  row,
+  recordsByNumber,
+}: Pick<Props, 'row' | 'recordsByNumber'> & {group: MatchGroup}) {
+  return (
+    <li {...stylex.props(styles.match)}>
+      <div {...stylex.props(styles.matchTitle)}>Matching {group.reason}:</div>
+      <div>
+        Your CSV value: <strong>{matchValue(row, group.reason) || 'Not provided'}</strong>
+      </div>
+      <p {...stylex.props(styles.matchHelp)}>{matchHelp[group.reason]}</p>
+      <ul {...stylex.props(styles.matchTargets)}>
+        {group.targets.map(target => {
+          if (target.kind === 'customer') {
+            return (
+              <li key={`customer:${target.id}`}>
+                <span>
+                  Saved customer {target.customerNumber}: {target.firstName}{' '}
+                  {target.lastName}
+                </span>
+                <span {...stylex.props(styles.matchValue)}>
+                  Already in your database with a matching {group.reason}.
+                </span>
+              </li>
+            );
+          }
+
+          if (target.recordNumber === row.recordNumber) {
+            return null;
+          }
+
+          const other = recordsByNumber.get(target.recordNumber);
+          const value = other ? matchValue(other, group.reason) : null;
+          return (
+            <li key={`csv:${target.recordNumber}`}>
+              <span>CSV record {target.recordNumber}</span>
+              {other && (
+                <span>
+                  : {other.values.firstName} {other.values.lastName}
+                </span>
+              )}
+              {value && <span {...stylex.props(styles.matchValue)}>{value}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </li>
+  );
+}
+
+function ImportContactEdits({
+  row,
+  groups,
+  disabled,
+  onResolve,
+}: Pick<Props, 'row' | 'groups' | 'disabled' | 'onResolve'>) {
+  return (
+    <>
+      {Array.from(
+        new Set([
+          ...(row.collisionFields ?? []),
+          ...(row.editedFields ?? []),
+          ...row.matches.flatMap(id => {
+            const reason = groups.get(id)?.reason;
+            return reason === 'email' || reason === 'phone' ? [reason] : [];
+          }),
+        ]),
+        field => (
+          <div key={field} {...stylex.props(styles.match)}>
+            <form
+              key={row.values[field]}
+              {...stylex.props(styles.editForm)}
+              onSubmit={event => {
+                event.preventDefault();
+                const value = new FormData(event.currentTarget).get('value');
+                if (typeof value === 'string') {
+                  void onResolve(row.recordNumber, {field, value});
+                }
+              }}
+            >
+              <label {...stylex.props(styles.editLabel)}>
+                New {field}
+                <Input
+                  aria-label={`New ${field} for record ${row.recordNumber}`}
+                  name="value"
+                  defaultValue={row.values[field]}
+                  disabled={disabled}
+                />
+              </label>
+              <Button type="submit" disabled={disabled}>
+                Apply change
+              </Button>
+            </form>
+            <p {...stylex.props(styles.matchHelp)}>
+              Change this imported customer's {field} and check the matches again. Leave
+              it blank to clear it. Review and confirm the updated record before
+              importing.
+            </p>
+          </div>
+        )
+      )}
+    </>
+  );
+}
+
+function ImportRecordConfirmation({
+  row,
+  groups,
+  recordsByNumber,
+  disabled,
+  onResolve,
+}: Props) {
+  const hasMatches = row.matches.length > 0;
+  const hasEdits = Boolean(row.editedFields?.length);
+  const addLabel = hasMatches
+    ? 'Add anyway'
+    : hasEdits
+      ? 'Confirm and add'
+      : 'Add customer';
+
+  return (
+    <fieldset disabled={disabled} {...stylex.props(styles.matches)}>
+      <legend>
+        {hasMatches ? 'Possible matches' : 'Confirm customer'} for record{' '}
+        {row.recordNumber}
+      </legend>
+      <p>
+        {hasMatches
+          ? 'This record may be a duplicate. It shares the details below with another CSV record or a saved customer. Check the matches before deciding whether to add it.'
+          : hasEdits
+            ? 'No email or phone collision remains. Review the updated customer details below, then confirm that this is the correct record to import.'
+            : 'No email or phone collision remains. The matching record was edited. Confirm whether to add this customer or skip it.'}
+      </p>
+      <ul {...stylex.props(styles.matchList)}>
+        {row.matches.map(id => (
+          <ImportMatchGroup
+            key={id}
+            group={groups.get(id)!}
+            row={row}
+            recordsByNumber={recordsByNumber}
+          />
+        ))}
+      </ul>
+      <ImportContactEdits
+        row={row}
+        groups={groups}
+        disabled={disabled}
+        onResolve={onResolve}
+      />
+      {(hasEdits || !hasMatches) && <ImportCustomerDetails row={row} />}
+      <p {...stylex.props(styles.decisionHelp)}>
+        <strong>{addLabel}</strong>{' '}
+        {hasMatches
+          ? 'includes this record in the import.'
+          : 'imports this record using the customer number shown above.'}{' '}
+        <strong>Skip</strong> leaves this record out of the import.
+      </p>
+      <button
+        type="button"
+        aria-pressed={row.choice === 'add'}
+        disabled={disabled}
+        {...stylex.props(buttonStyles.base, buttonStyles.primary, styles.choice)}
+        onClick={() => {
+          void onResolve(row.recordNumber, 'add');
+        }}
+      >
+        {addLabel}
+      </button>
+      <button
+        type="button"
+        aria-pressed={row.choice === 'skip'}
+        disabled={disabled}
+        {...stylex.props(
+          buttonStyles.base,
+          row.choice === 'skip' && buttonStyles.primary,
+          styles.choice
+        )}
+        onClick={() => {
+          void onResolve(row.recordNumber, 'skip');
+        }}
+      >
+        Skip
+      </button>
+    </fieldset>
   );
 }

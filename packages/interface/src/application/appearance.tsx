@@ -1,8 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
@@ -65,19 +67,19 @@ export function AppearanceProvider({
 
   useLayoutEffect(() => applyAppearance(preference), [preference]);
 
-  function selectPreference(next: AppearancePreference): void {
+  const selectPreference = useCallback((next: AppearancePreference) => {
     setPreference(next);
     applyAppearance(next);
     try {
       window.localStorage.setItem(storageKey, next);
     } catch {}
-  }
-
-  return (
-    <Appearance.Provider value={{preference, setPreference: selectPreference}}>
-      {children}
-    </Appearance.Provider>
+  }, []);
+  const appearance = useMemo(
+    () => ({preference, setPreference: selectPreference}),
+    [preference, selectPreference]
   );
+
+  return <Appearance.Provider value={appearance}>{children}</Appearance.Provider>;
 }
 
 export function useAppearance(): AppearanceContext {
