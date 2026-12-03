@@ -1,7 +1,8 @@
+import type {ImportReview as Review} from '@shop-things/contract';
 import * as stylex from '@stylexjs/stylex';
 import {queryOptions, useQuery} from '@tanstack/react-query';
 import {createFileRoute, redirect} from '@tanstack/react-router';
-import {useRef, useState, useSyncExternalStore} from 'react';
+import {useRef, useState, useSyncExternalStore, type ComponentProps} from 'react';
 import {z} from 'zod';
 
 import type {Application, RequestScope} from '../application/controller';
@@ -49,6 +50,19 @@ const styles = stylex.create({
   actions: {gap: 8, display: 'flex', flexWrap: 'wrap'},
   sectionHeading: {fontSize: typography.fontSizeLarge, marginBottom: 12, marginTop: 24},
 });
+
+type CommittedImport = {session: string; addedCount: number; skippedCount: number};
+
+function importAvailability(
+  database: ReturnType<Application['getState']>['database'],
+  session: string
+) {
+  if (!database?.available) {
+    return 'unavailable';
+  }
+
+  return database.session === session ? 'current' : 'expired';
+}
 
 function importReviewOptions(
   application: Application,
@@ -110,14 +124,10 @@ function ImportReview() {
   const submitting = useRef(false);
   const refreshingRequest = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [committed, setCommitted] = useState<{
-    session: string;
-    addedCount: number;
-    skippedCount: number;
-  } | null>(null);
+  const [committed, setCommitted] = useState<CommittedImport | null>(null);
   const [refreshError, setRefreshError] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  async function refresh(session: string, addedCount: number, skippedCount: number) {
+  async function refresh({session, addedCount, skippedCount}: CommittedImport) {
     if (refreshingRequest.current) {
       return;
     }
@@ -180,7 +190,7 @@ function ImportReview() {
           const actual = result.value;
           setCommitted(actual);
           setSaving(false);
-          await refresh(actual.session, actual.addedCount, actual.skippedCount);
+          await refresh(actual);
         }
       } else if (result.status === 'error') {
         setFeedback(result.error.message);
@@ -231,29 +241,19 @@ function ImportReview() {
 
   const state = useSyncExternalStore(application.subscribe, application.getState);
   const navigate = Route.useNavigate();
-  const expired =
-    state.database?.available === true && state.database.session !== review.session;
-  const disabled =
-    updating ||
-    saving ||
-    refreshing ||
-    Boolean(committed) ||
-    Boolean(state.pendingFile) ||
-    state.pendingTransition ||
-    state.reconciling ||
-    !state.database?.available ||
-    expired;
-  const orderedRows = review.rows.toSorted(
-    (a, b) => Number(b.choice === 'unresolved') - Number(a.choice === 'unresolved')
-  );
-  const groups = new Map(review.matchGroups.map(group => [group.id, group]));
-  const recordsByNumber = new Map(review.rows.map(row => [row.recordNumber, row]));
+  const availability = importAvailability(state.database, review.session);
+  const operationPending = refreshing || Boolean(state.pendingFile);
+  const databaseBlocked =
+    availability !== 'current' || state.pendingTransition || state.reconciling;
+  const cancelDisabled = saving || operationPending;
+  const disabled = updating || Boolean(committed) || cancelDisabled || databaseBlocked;
+  const showReview = review.status === 'ready' && !committed;
   return (
     <PageShell
       title="Import Customers"
       actions={
         <Button
-          disabled={saving || refreshing || Boolean(state.pendingFile)}
+          disabled={cancelDisabled}
           onClick={() => {
             void navigate({to: '/customers'});
           }}
@@ -287,7 +287,7 @@ function ImportReview() {
           >
             Choose another file
           </Button>
-          {review.status === 'ready' && !committed && (
+          {showReview && (
             <Button
               variant="primary"
               disabled={disabled || !review.choicesResolved || review.includedCount === 0}
@@ -301,6 +301,42 @@ function ImportReview() {
         </div>
       </section>
       {feedback && <p role="alert">{feedback}</p>}
+      <ImportCommitStatus
+        saving={saving}
+        refreshing={refreshing}
+        committed={committed}
+        refreshError={refreshError}
+        retryDisabled={operationPending || databaseBlocked}
+        onRetry={refresh}
+      />
+      <ImportReviewContent
+        review={review}
+        availability={availability}
+        showReview={showReview}
+        disabled={disabled}
+        onResolve={resolve}
+      />
+    </PageShell>
+  );
+}
+
+function ImportCommitStatus({
+  saving,
+  refreshing,
+  committed,
+  refreshError,
+  retryDisabled,
+  onRetry,
+}: {
+  saving: boolean;
+  refreshing: boolean;
+  committed: CommittedImport | null;
+  refreshError: boolean;
+  retryDisabled: boolean;
+  onRetry: (committed: CommittedImport) => Promise<void>;
+}) {
+  return (
+    <>
       {saving && <p role="status">Backing up and adding customers...</p>}
       {refreshing && <p role="status">Refreshing saved customers...</p>}
       {committed && (
@@ -314,21 +350,10 @@ function ImportReview() {
             Customers were added, but the customer list could not be refreshed.
           </p>
           <Button
-            disabled={
-              refreshing ||
-              !state.database?.available ||
-              expired ||
-              Boolean(state.pendingFile) ||
-              state.pendingTransition ||
-              state.reconciling
-            }
+            disabled={retryDisabled}
             onClick={() => {
               if (committed) {
-                void refresh(
-                  committed.session,
-                  committed.addedCount,
-                  committed.skippedCount
-                );
+                void onRetry(committed);
               }
             }}
           >
@@ -336,29 +361,57 @@ function ImportReview() {
           </Button>
         </>
       )}
-      {expired ? (
-        <p role="alert">This import expired. Choose the file again.</p>
-      ) : !state.database?.available ? (
-        <p role="alert">The database is unavailable. Your review is retained.</p>
-      ) : null}
-      {review.status === 'empty' && <p role="status">No customers to import</p>}
-      {review.status === 'rejected' && <CustomerImportDiagnostics review={review} />}
-      {review.status === 'ready' && !committed && (
-        <>
-          <CustomerImportSummary review={review} />
-          <h2 {...stylex.props(styles.sectionHeading)}>Customer review</h2>
-          {orderedRows.map(row => (
-            <CustomerImportRecord
-              key={row.recordNumber}
-              row={row}
-              groups={groups}
-              recordsByNumber={recordsByNumber}
-              disabled={disabled}
-              onResolve={resolve}
-            />
-          ))}
-        </>
-      )}
-    </PageShell>
+    </>
+  );
+}
+
+function ImportReviewContent({
+  review,
+  availability,
+  showReview,
+  disabled,
+  onResolve,
+}: Pick<ComponentProps<typeof CustomerImportRecord>, 'disabled' | 'onResolve'> & {
+  review: Review;
+  availability: ReturnType<typeof importAvailability>;
+  showReview: boolean;
+}) {
+  const notice =
+    availability === 'expired' ? (
+      <p role="alert">This import expired. Choose the file again.</p>
+    ) : availability === 'unavailable' ? (
+      <p role="alert">The database is unavailable. Your review is retained.</p>
+    ) : null;
+  if (!showReview) {
+    return (
+      <>
+        {notice}
+        {review.status === 'empty' && <p role="status">No customers to import</p>}
+        {review.status === 'rejected' && <CustomerImportDiagnostics review={review} />}
+      </>
+    );
+  }
+
+  const orderedRows = review.rows.toSorted(
+    (a, b) => Number(b.choice === 'unresolved') - Number(a.choice === 'unresolved')
+  );
+  const groups = new Map(review.matchGroups.map(group => [group.id, group]));
+  const recordsByNumber = new Map(review.rows.map(row => [row.recordNumber, row]));
+  return (
+    <>
+      {notice}
+      <CustomerImportSummary review={review} />
+      <h2 {...stylex.props(styles.sectionHeading)}>Customer review</h2>
+      {orderedRows.map(row => (
+        <CustomerImportRecord
+          key={row.recordNumber}
+          row={row}
+          groups={groups}
+          recordsByNumber={recordsByNumber}
+          disabled={disabled}
+          onResolve={onResolve}
+        />
+      ))}
+    </>
   );
 }

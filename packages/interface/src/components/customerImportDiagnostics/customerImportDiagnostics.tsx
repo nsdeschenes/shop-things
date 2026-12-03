@@ -36,8 +36,8 @@ export default function CustomerImportDiagnostics({review}: Props) {
           `${review.invalidRecordCount} invalid customer records.`}
       </p>
       <ul>
-        {review.diagnostics.map((detail, index) => (
-          <li key={index}>
+        {review.diagnostics.map(detail => (
+          <li key={`${detail.recordNumber}:${detail.column}`}>
             {detail.recordNumber === null ? '' : `Record ${detail.recordNumber}, `}
             {detail.column}: {detail.reason}
           </li>
