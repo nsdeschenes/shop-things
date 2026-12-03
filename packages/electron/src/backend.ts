@@ -32,12 +32,13 @@ import {
 } from './files.js';
 import {matchCustomerImportRows, summarizeCustomerImport} from './importMatches.js';
 
-type EffectHandlers = {
+export type BackendEffectHandlers = {
   [K in Exclude<keyof ActionHandlers, `telemetry.${string}` | `square.${string}`>]: (
     ...args: Parameters<ActionHandlers[K]>
   ) => Effect.Effect<Awaited<ReturnType<ActionHandlers[K]>>>;
 };
-type BackendFailure = ActionError | NativeFailure | DatabaseFailure;
+export type BackendFailure = ActionError | NativeFailure | DatabaseFailure;
+export type {ActionError};
 
 type DatabasePort = {
   [K in keyof typeof nativeDatabase & keyof DatabaseOperations]: (
@@ -70,7 +71,7 @@ function databasePort(injected?: DatabaseOperations): DatabasePort {
   ) as DatabasePort;
 }
 
-type Outcome<T> =
+export type BackendOutcome<T> =
   | {status: 'success'; value: T}
   | Exclude<ActionResults['database.status'], {status: 'success'}>;
 
@@ -111,7 +112,7 @@ function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
 }
 
 export class Backend {
-  readonly handlers: EffectHandlers;
+  readonly handlers: BackendEffectHandlers;
   private readonly database: DatabasePort;
   private readonly owned: OwnedState = {
     active: null,
@@ -673,7 +674,7 @@ export class Backend {
     return this.owned.lifecycle !== 'open';
   }
 
-  requestClose(): Effect.Effect<Outcome<{closed: true}>> {
+  requestClose(): Effect.Effect<BackendOutcome<{closed: true}>> {
     return this.lifecycle('closing', () =>
       this.transition(
         lease =>
@@ -689,7 +690,7 @@ export class Backend {
 
   requestReload(
     scheduleReload: () => void | Promise<void>
-  ): Effect.Effect<Outcome<{reloaded: true}>> {
+  ): Effect.Effect<BackendOutcome<{reloaded: true}>> {
     return this.lifecycle('reloading', () =>
       this.transition(
         lease =>
@@ -719,9 +720,9 @@ export class Backend {
   private lifecycle<T>(
     kind: Lifecycle,
     work: () => Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return Effect.uninterruptibleMask(restore =>
-      Effect.suspend((): Effect.Effect<Outcome<T>> => {
+      Effect.suspend((): Effect.Effect<BackendOutcome<T>> => {
         if (this.owned.lifecycle !== 'open') {
           return Effect.succeed({
             status: 'error' as const,
@@ -746,9 +747,9 @@ export class Backend {
 
   private ordinary<T>(
     work: () => Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return Effect.uninterruptibleMask(restore =>
-      Effect.suspend((): Effect.Effect<Outcome<T>> => {
+      Effect.suspend((): Effect.Effect<BackendOutcome<T>> => {
         if (this.owned.admission || this.owned.lifecycle !== 'open') {
           return Effect.succeed({
             status: 'error' as const,
@@ -780,7 +781,7 @@ export class Backend {
 
   private outcome<T>(
     work: Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return work.pipe(
       Effect.map(value =>
         value === null

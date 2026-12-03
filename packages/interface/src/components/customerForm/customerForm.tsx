@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-query';
 import {Link, useNavigate} from '@tanstack/react-router';
 import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import type {ReactNode} from 'react';
 
 import type {Application, ApplicationState} from '../../application/controller';
 import {
@@ -121,7 +122,7 @@ function focusInvalidField() {
   );
 }
 
-type CustomerFormProps = {
+export type CustomerFormProps = {
   application: Application;
   session: string;
   initialRecord?: CustomerRecord;
@@ -385,6 +386,26 @@ function customerFormAvailability(
   return {unavailable, recoveryDisabled, disabled};
 }
 
+function CustomerFieldset({
+  legend,
+  disabled,
+  help,
+  children,
+}: {
+  legend: string;
+  disabled: boolean;
+  help?: string;
+  children: ReactNode;
+}) {
+  return (
+    <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
+      <legend {...stylex.props(styles.legend)}>{legend}</legend>
+      <div {...stylex.props(styles.grid)}>{children}</div>
+      {help && <p {...stylex.props(styles.help)}>{help}</p>}
+    </fieldset>
+  );
+}
+
 function CustomerFormFields({
   form,
   disabled,
@@ -402,95 +423,87 @@ function CustomerFormFields({
   return (
     <div {...stylex.props(styles.topSections)}>
       <div {...stylex.props(styles.column)}>
-        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Contact details</legend>
-          <div {...stylex.props(styles.grid)}>
-            {identityFields.map(config => (
-              <form.AppField key={config.name} name={config.name}>
-                {field =>
-                  config.name === 'province' ? (
-                    <field.ProvinceField disabled={writeDisabled} />
-                  ) : (
-                    <field.TextField
-                      readOnly={readOnly}
-                      label={config.label}
-                      inputMode={config.inputMode}
-                      uppercase={config.name === 'postalCode'}
-                      style={
-                        config.name === 'address' || config.name === 'postalCode'
-                          ? styles.wide
-                          : undefined
-                      }
-                    />
-                  )
-                }
-              </form.AppField>
-            ))}
-          </div>
-          <p {...stylex.props(styles.help)}>
-            Enter a first name, a last name, or both for a customer.
-          </p>
-        </fieldset>
-      </div>
-      <div {...stylex.props(styles.column)}>
-        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Account details</legend>
-          <div {...stylex.props(styles.grid)}>
-            {editing ? (
-              <form.AppField name="customerNumber">
-                {field => (
-                  <field.TextField
-                    readOnly={readOnly}
-                    label="Customer number"
-                    inputMode="numeric"
-                  />
-                )}
-              </form.AppField>
-            ) : (
-              <Field.Root disabled {...stylex.props(fieldStyles.field)}>
-                <Field.Label {...stylex.props(fieldStyles.label)}>
-                  Customer number
-                </Field.Label>
-                <Input disabled value={customerNumber} />
-                <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
-                  Automatically assigned when you save.
-                </Field.Description>
-              </Field.Root>
-            )}
-            {balanceFields.map(config => (
-              <form.AppField key={config.name} name={config.name}>
-                {field => (
+        <CustomerFieldset
+          legend="Contact details"
+          disabled={disabled}
+          help="Enter a first name, a last name, or both for a customer."
+        >
+          {identityFields.map(config => (
+            <form.AppField key={config.name} name={config.name}>
+              {field =>
+                config.name === 'province' ? (
+                  <field.ProvinceField disabled={writeDisabled} />
+                ) : (
                   <field.TextField
                     readOnly={readOnly}
                     label={config.label}
                     inputMode={config.inputMode}
+                    uppercase={config.name === 'postalCode'}
+                    style={
+                      config.name === 'address' || config.name === 'postalCode'
+                        ? styles.wide
+                        : undefined
+                    }
                   />
-                )}
-              </form.AppField>
-            ))}
-          </div>
-          <p {...stylex.props(styles.help)}>
-            Enter balances manually. Negative amounts are allowed; use at most two decimal
-            places for new values.
-          </p>
-        </fieldset>
-
-        <fieldset disabled={writeDisabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Pickup and donation</legend>
-          <div {...stylex.props(styles.grid)}>
-            <form.AppField name="donate">
-              {field => <field.CheckboxField disabled={writeDisabled} label="Donate" />}
+                )
+              }
             </form.AppField>
-            <form.AppField name="hasPickup">
+          ))}
+        </CustomerFieldset>
+      </div>
+      <div {...stylex.props(styles.column)}>
+        <CustomerFieldset
+          legend="Account details"
+          disabled={disabled}
+          help="Enter balances manually. Negative amounts are allowed; use at most two decimal places for new values."
+        >
+          {editing ? (
+            <form.AppField name="customerNumber">
               {field => (
-                <field.CheckboxField
-                  disabled={writeDisabled}
-                  label="Has items to pick up"
+                <field.TextField
+                  readOnly={readOnly}
+                  label="Customer number"
+                  inputMode="numeric"
                 />
               )}
             </form.AppField>
-          </div>
-        </fieldset>
+          ) : (
+            <Field.Root disabled {...stylex.props(fieldStyles.field)}>
+              <Field.Label {...stylex.props(fieldStyles.label)}>
+                Customer number
+              </Field.Label>
+              <Input disabled value={customerNumber} />
+              <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
+                Automatically assigned when you save.
+              </Field.Description>
+            </Field.Root>
+          )}
+          {balanceFields.map(config => (
+            <form.AppField key={config.name} name={config.name}>
+              {field => (
+                <field.TextField
+                  readOnly={readOnly}
+                  label={config.label}
+                  inputMode={config.inputMode}
+                />
+              )}
+            </form.AppField>
+          ))}
+        </CustomerFieldset>
+
+        <CustomerFieldset legend="Pickup and donation" disabled={writeDisabled}>
+          <form.AppField name="donate">
+            {field => <field.CheckboxField disabled={writeDisabled} label="Donate" />}
+          </form.AppField>
+          <form.AppField name="hasPickup">
+            {field => (
+              <field.CheckboxField
+                disabled={writeDisabled}
+                label="Has items to pick up"
+              />
+            )}
+          </form.AppField>
+        </CustomerFieldset>
 
         <form.AppField name="comments">
           {field => (

@@ -2,10 +2,10 @@ import type {CustomerRecord} from '@shop-things/contract';
 import * as stylex from '@stylexjs/stylex';
 import {isCancelledError, useQuery, type UseQueryResult} from '@tanstack/react-query';
 import {createFileRoute, Link} from '@tanstack/react-router';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useState} from 'react';
 
 import {CustomerRequestError, customerDetailOptions} from '../application/customers';
-import {admitCustomerRoute} from '../application/routing';
+import {admitCustomerRoute, useCustomerRouteState} from '../application/routing';
 import Button from '../components/button/button';
 import buttonStyles from '../components/button/buttonStyles';
 import CustomerForm from '../components/customerForm/customerForm';
@@ -48,11 +48,7 @@ export const Route = createFileRoute('/customers_/$customerId')({
 
 function RouteComponent() {
   const {application} = Route.useRouteContext();
-  const state = useSyncExternalStore(application.subscribe, application.getState);
-  const protection = useSyncExternalStore(
-    application.protection.subscribe,
-    application.protection.getState
-  );
+  const {state, session, available, disabled} = useCustomerRouteState(application);
   const [editing, setEditing] = useState<CustomerRecord | null>(null);
   useEffect(
     () =>
@@ -63,10 +59,6 @@ function RouteComponent() {
   );
   const {customerId} = Route.useParams();
   const id = Number(customerId);
-  const session = state.database?.session ?? '';
-  const available = state.database?.available === true && !state.recoveryRequired;
-  const disabled =
-    !available || state.pendingTransition || state.reconciling || protection.frozen;
   const record = useQuery({
     ...customerDetailOptions(application, session, id),
     enabled: !disabled,

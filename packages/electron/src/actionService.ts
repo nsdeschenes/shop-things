@@ -64,7 +64,7 @@ export interface ActionServiceOptions {
   ) => Effect.Effect<A, E, R>;
 }
 
-type CloseOutcome = Effect.Success<ReturnType<Backend['requestClose']>>;
+export type CloseOutcome = Effect.Success<ReturnType<Backend['requestClose']>>;
 
 export class ActionService {
   readonly handlers: Omit<ActionHandlers, `telemetry.${string}` | `square.${string}`>;

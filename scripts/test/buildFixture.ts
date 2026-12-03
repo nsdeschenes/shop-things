@@ -34,9 +34,9 @@ type Entry = {path: string; stamp: string; mode: number} & (
   | {kind: 'file'; bytes: Buffer}
   | {kind: 'link'; target: string}
 );
-type CommandResult = {stdout: string; stderr: string};
-type CommandOptions = {cwd?: string};
-type BuildFixture = {
+export type CommandResult = {stdout: string; stderr: string};
+export type CommandOptions = {cwd?: string};
+export type BuildFixture = {
   path: (path: string) => string;
   pnpm: (args: readonly string[], options?: CommandOptions) => Promise<CommandResult>;
   nodeFile: (
@@ -45,7 +45,7 @@ type BuildFixture = {
     options?: CommandOptions
   ) => Promise<CommandResult>;
 };
-type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
+export type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
 
 const execute = promisify(execFile);
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');

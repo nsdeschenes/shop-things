@@ -7,7 +7,7 @@ import type {QueryObserver, QueryCompletion, SafeQueryDetails} from '@shop-thing
 const traceIdPattern = /^[a-f0-9]{32}$/;
 const spanIdPattern = /^[a-f0-9]{16}$/;
 
-type SpanJSON = ReturnType<typeof Sentry.spanToJSON>;
+export type SpanJSON = ReturnType<typeof Sentry.spanToJSON>;
 interface OwnedQuery {
   details: SafeQueryDetails;
   action: Record<string, string | number | boolean>;

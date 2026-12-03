@@ -5,14 +5,19 @@ import formContexts from '../../forms/formContexts';
 import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
-type Props = {
+export type TextareaFieldProps = {
   disabled?: boolean;
   readOnly?: boolean;
   label: string;
   style?: stylex.StyleXStyles;
 };
 
-export default function TextareaField({label, style, disabled, readOnly}: Props) {
+export default function TextareaField({
+  label,
+  style,
+  disabled,
+  readOnly,
+}: TextareaFieldProps) {
   const field = formContexts.useFieldContext<string>();
   return (
     <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>

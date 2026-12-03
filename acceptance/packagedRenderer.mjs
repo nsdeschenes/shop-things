@@ -206,6 +206,20 @@ async function status() {
   return page.evaluate(() => Reflect.get(window, 'shopThings').database.status());
 }
 
+function reload() {
+  return application.evaluate(({Menu}) =>
+    Menu.getApplicationMenu()
+      .items.find(item => item.label === 'View')
+      .submenu.items.find(item => item.label === 'Reload')
+      .click()
+  );
+}
+
+async function expectCustomerCity(name, city) {
+  await page.getByRole('link', {name, exact: true}).click();
+  await expect(page.getByRole('textbox', {name: 'City', exact: true})).toHaveValue(city);
+}
+
 async function closeNormally(discard = false) {
   await application.evaluate(
     (_electron, discard) => Reflect.set(globalThis, 'packagedDiscard', discard),
@@ -405,10 +419,7 @@ try {
   await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
   await page.getByRole('textbox', {name: 'City', exact: true}).fill('Saved city');
   await page.getByRole('button', {name: 'Save', exact: true}).click();
-  await page.getByRole('link', {name: 'Packaged Saved', exact: true}).click();
-  await expect(page.getByRole('textbox', {name: 'City', exact: true})).toHaveValue(
-    'Saved city'
-  );
+  await expectCustomerCity('Packaged Saved', 'Saved city');
   await page.getByRole('link', {name: 'Back to customers', exact: true}).click();
   await page.getByRole('link', {name: 'Add customer', exact: true}).click();
   await page.getByRole('textbox', {name: 'First name', exact: true}).fill('Other');
@@ -453,12 +464,7 @@ try {
   await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
   await page.getByRole('textbox', {name: 'Balance ($)', exact: true}).fill('-');
   const route = page.url();
-  await application.evaluate(({Menu}) =>
-    Menu.getApplicationMenu()
-      .items.find(item => item.label === 'View')
-      .submenu.items.find(item => item.label === 'Reload')
-      .click()
-  );
+  await reload();
   await expect
     .poll(() =>
       application.evaluate(() => Reflect.get(globalThis, 'packagedDialogs').length)
@@ -492,12 +498,7 @@ try {
   report.protectionDialogs = protections;
   await application.evaluate(() => Reflect.set(globalThis, 'packagedDiscard', true));
   const navigated = page.waitForEvent('load');
-  await application.evaluate(({Menu}) =>
-    Menu.getApplicationMenu()
-      .items.find(item => item.label === 'View')
-      .submenu.items.find(item => item.label === 'Reload')
-      .click()
-  );
+  await reload();
   await navigated;
   await expect(
     page.getByRole('heading', {name: 'Packaged Saved', exact: true})
@@ -518,10 +519,7 @@ try {
   const reopened = await status();
   assert.equal(reopened.value.selectedPath, working);
   assert.notEqual(reopened.value.session, before.value.session);
-  await page.getByRole('link', {name: 'Packaged Saved', exact: true}).click();
-  await expect(page.getByRole('textbox', {name: 'City', exact: true})).toHaveValue(
-    'Saved city'
-  );
+  await expectCustomerCity('Packaged Saved', 'Saved city');
   await page.getByRole('button', {name: 'Delete customer', exact: true}).click();
   const deletion = page.getByRole('dialog', {name: 'Delete Customer?', exact: true});
   await expect(deletion.getByRole('button', {name: 'Cancel', exact: true})).toBeFocused();

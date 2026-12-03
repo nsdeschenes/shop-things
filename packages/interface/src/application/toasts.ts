@@ -1,7 +1,7 @@
 import {Toast} from '@base-ui/react/toast';
 import type {ToastManager, ToastManagerAddOptions} from '@base-ui/react/toast';
 
-type ToastOptions = Omit<ToastManagerAddOptions<object>, 'type'>;
+export type ToastOptions = Omit<ToastManagerAddOptions<object>, 'type'>;
 
 const toastManager = Toast.createToastManager();
 

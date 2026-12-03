@@ -214,11 +214,11 @@ export const logMessages = new Set([
   'Application lifecycle completed',
 ]);
 
-interface Stacktrace {
+export interface TelemetryStacktrace {
   frames?: {filename?: string; abs_path?: string}[];
 }
 
-interface ErrorEvent {
+export interface TelemetryErrorEvent {
   sdk?: {settings?: {infer_ip?: 'auto' | 'never'}};
   environment?: string;
   tags?: Record<string, unknown>;
@@ -226,17 +226,17 @@ interface ErrorEvent {
   contexts?: Record<string, unknown>;
   debug_meta?: {images?: object[]};
   modules?: Record<string, string>;
-  threads?: {values?: {stacktrace?: Stacktrace}[]};
+  threads?: {values?: {stacktrace?: TelemetryStacktrace}[]};
   exception?: {
     values?: {
       value?: string;
       mechanism?: object;
-      stacktrace?: Stacktrace;
+      stacktrace?: TelemetryStacktrace;
     }[];
   };
 }
 
-function scrubStacktrace(stacktrace: Stacktrace | undefined): void {
+function scrubStacktrace(stacktrace: TelemetryStacktrace | undefined): void {
   for (const frame of stacktrace?.frames ?? []) {
     if (frame.filename !== undefined) {
       frame.filename = scrubCodeLocation(frame.filename);
@@ -250,7 +250,59 @@ function scrubStacktrace(stacktrace: Stacktrace | undefined): void {
   }
 }
 
-export function sanitizeErrorEvent<T extends ErrorEvent>(
+const privateErrorContexts = new Set(['customer', 'user', 'request']);
+
+function isMetadataRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function scrubErrorContexts(contexts: TelemetryErrorEvent['contexts']): void {
+  if (!contexts) {
+    return;
+  }
+
+  for (const [name, context] of Object.entries(contexts)) {
+    if (privateErrorContexts.has(name)) {
+      delete contexts[name];
+      continue;
+    }
+
+    if (!isMetadataRecord(context)) {
+      continue;
+    }
+
+    scrubPrivateAttributes(context);
+    if (name === 'trace' && 'data' in context && isMetadataRecord(context.data)) {
+      scrubPrivateAttributes(context.data);
+    }
+  }
+}
+
+function scrubErrorSourceMetadata(event: TelemetryErrorEvent): void {
+  for (const image of event.debug_meta?.images ?? []) {
+    for (const key of ['code_file', 'debug_file']) {
+      const value = Reflect.get(image, key);
+      if (typeof value === 'string') {
+        Reflect.set(image, key, scrubCodeLocation(value));
+      }
+    }
+  }
+
+  const modules = event.modules;
+  if (!modules) {
+    return;
+  }
+
+  for (const name of Object.keys(modules)) {
+    const redacted = scrubCodeLocation(name);
+    if (redacted !== name) {
+      modules[redacted] = modules[name]!;
+      delete modules[name];
+    }
+  }
+}
+
+export function sanitizeErrorEvent<T extends TelemetryErrorEvent>(
   event: T,
   process: 'main' | 'renderer',
   environment: TelemetryEnvironment,
@@ -279,21 +331,7 @@ export function sanitizeErrorEvent<T extends ErrorEvent>(
     event[field] = values;
   }
 
-  for (const [name, context] of Object.entries(event.contexts ?? {})) {
-    if (name === 'customer' || name === 'user' || name === 'request') {
-      delete event.contexts?.[name];
-    } else if (typeof context === 'object' && context !== null) {
-      scrubPrivateAttributes(context as Record<string, unknown>);
-      if (
-        name === 'trace' &&
-        'data' in context &&
-        typeof context.data === 'object' &&
-        context.data !== null
-      ) {
-        scrubPrivateAttributes(context.data as Record<string, unknown>);
-      }
-    }
-  }
+  scrubErrorContexts(event.contexts);
 
   for (const exception of event.exception?.values ?? []) {
     exception.value = 'Unexpected application failure.';
@@ -304,23 +342,7 @@ export function sanitizeErrorEvent<T extends ErrorEvent>(
     scrubStacktrace(thread.stacktrace);
   }
 
-  for (const image of event.debug_meta?.images ?? []) {
-    for (const key of ['code_file', 'debug_file']) {
-      const value = Reflect.get(image, key);
-      if (typeof value === 'string') {
-        Reflect.set(image, key, scrubCodeLocation(value));
-      }
-    }
-  }
-
-  for (const name of Object.keys(event.modules ?? {})) {
-    const redacted = scrubCodeLocation(name);
-    if (event.modules && redacted !== name) {
-      event.modules[redacted] = event.modules[name]!;
-      delete event.modules[name];
-    }
-  }
-
+  scrubErrorSourceMetadata(event);
   return event;
 }
 
@@ -351,17 +373,20 @@ const privateAttributes = new Set([
   'db.query.text',
   'db.statement',
 ]);
+const privateAttributePrefixes = [
+  'user.',
+  'params.',
+  'db.query.parameter.',
+  'ui.element.',
+];
 
 function scrubPrivateAttributes(attributes: Record<string, unknown>): void {
   for (const key of Object.keys(attributes)) {
     if (
       privateAttributes.has(key) ||
-      key.startsWith('user.') ||
-      key.startsWith('params.') ||
-      key.startsWith('db.query.parameter.') ||
+      privateAttributePrefixes.some(prefix => key.startsWith(prefix)) ||
       privateUrlAttribute.test(key) ||
-      privateVitalAttribute.test(key) ||
-      key.startsWith('ui.element.')
+      privateVitalAttribute.test(key)
     ) {
       delete attributes[key];
     }
@@ -413,6 +438,31 @@ export function shouldSampleTelemetry(percentage: number, random = Math.random):
   return percentage === 100 || (percentage > 0 && random() < percentage / 100);
 }
 
+const appMetricAttributes = new Set<string>([
+  ...customerAttributeNames,
+  'sentry.environment',
+  'process',
+]);
+
+function readMetricAttributeValues(attributes: object): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const [key, attribute] of Object.entries(attributes)) {
+    if (isMetadataRecord(attribute) && 'value' in attribute) {
+      values[key] = attribute.value;
+    }
+  }
+
+  return values;
+}
+
+function metricAttributeType(value: unknown): string {
+  if (typeof value !== 'number') {
+    return typeof value;
+  }
+
+  return Number.isInteger(value) ? 'integer' : 'double';
+}
+
 export function sanitizeLogMetricPayload(
   payload: unknown,
   environment: TelemetryEnvironment,
@@ -433,36 +483,18 @@ export function sanitizeLogMetricPayload(
       continue;
     }
 
-    const raw: Record<string, unknown> = {};
-    if (typeof item.attributes === 'object' && item.attributes !== null) {
-      for (const [key, attribute] of Object.entries(item.attributes)) {
-        if (typeof attribute === 'object' && attribute !== null && 'value' in attribute) {
-          raw[key] = attribute.value;
-        }
-      }
-    }
-
-    scrubPrivateAttributes(raw);
+    const original = item.attributes;
+    const attributes: object = isMetadataRecord(original) ? original : {};
+    const values = readMetricAttributeValues(attributes);
+    scrubPrivateAttributes(values);
 
     item.attributes = Object.fromEntries(
-      Object.entries({...raw, process, 'sentry.environment': environment}).map(
+      Object.entries({...values, process, 'sentry.environment': environment}).map(
         ([key, value]) => [
           key,
-          !customerAttributeNames.some(name => name === key) &&
-          key !== 'sentry.environment' &&
-          key !== 'process' &&
-          typeof item.attributes === 'object' &&
-          item.attributes !== null
-            ? {...Reflect.get(item.attributes, key), value}
-            : {
-                type:
-                  typeof value === 'number'
-                    ? Number.isInteger(value)
-                      ? 'integer'
-                      : 'double'
-                    : typeof value,
-                value,
-              },
+          appMetricAttributes.has(key)
+            ? {type: metricAttributeType(value), value}
+            : {...Reflect.get(attributes, key), value},
         ]
       )
     );

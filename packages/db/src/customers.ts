@@ -59,7 +59,7 @@ export interface CustomerChanges extends CustomerValues {
 type Row = typeof customers.$inferSelect;
 
 export type CustomerData = Omit<
-  Row,
+  typeof customers.$inferSelect,
   | 'revision'
   | 'balance'
   | 'previousBalance'

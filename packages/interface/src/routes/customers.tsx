@@ -9,11 +9,11 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {z} from 'zod';
 
 import {customerListOptions} from '../application/customers';
-import {admitCustomerRoute} from '../application/routing';
+import {admitCustomerRoute, useCustomerRouteState} from '../application/routing';
 import Button from '../components/button/button';
 import buttonStyles from '../components/button/buttonStyles';
 import {
@@ -203,11 +203,12 @@ function useCustomerSearch(routeSearch: CustomerSearch, disabled: boolean) {
 
 function RouteComponent() {
   const {application} = Route.useRouteContext();
-  const state = useSyncExternalStore(application.subscribe, application.getState);
-  const protection = useSyncExternalStore(
-    application.protection.subscribe,
-    application.protection.getState
-  );
+  const {
+    state,
+    session,
+    available,
+    disabled: customerActionsDisabled,
+  } = useCustomerRouteState(application);
   const routeSearch = Route.useSearch();
   const {q = ''} = routeSearch;
   const searching = useRouterState({
@@ -215,15 +216,8 @@ function RouteComponent() {
   });
   const location = useLocation();
   const notice = Reflect.get(location.state, 'customerNotice');
-  const session = state.database?.session ?? '';
-  const available = state.database?.available === true && !state.recoveryRequired;
   const fileOperationPending = Boolean(state.pendingFile);
-  const disabled =
-    !available ||
-    fileOperationPending ||
-    state.pendingTransition ||
-    state.reconciling ||
-    protection.frozen;
+  const disabled = customerActionsDisabled || fileOperationPending;
   const customers = useQuery({
     ...customerListOptions(application, session, q),
     enabled: !disabled,

@@ -17,7 +17,7 @@ import CustomerLookup from '../customerLookup/customerLookup';
 import DatabaseActions from '../databaseActions/databaseActions';
 import LoadingOverlay from '../loadingOverlay/loadingOverlay';
 
-interface ApplicationShellProps {
+export interface ApplicationShellProps {
   application: Application;
   children: ReactNode;
 }

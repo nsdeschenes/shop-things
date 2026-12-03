@@ -70,8 +70,7 @@
   /*
   10. Create a root stacking context
 */
-  #root,
-  #__next {
+  :where(#root) {
     isolation: isolate;
   }
 }

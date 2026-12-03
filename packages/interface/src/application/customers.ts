@@ -55,60 +55,51 @@ function unwrap<T>(result: CustomerResult<T>): T {
   throw new CancelledError({silent: true, revert: true});
 }
 
-function customerReadOptions<T>(
-  application: Application,
-  session: string,
-  options: {
-    operation: (client: Client) => Promise<CustomerResult<T>>;
-    scope: RequestScope;
-    defaultCoalesceKey?: string;
-  }
-) {
-  return {
-    ...readOptions,
-    // Scope controls request lifetime, not saved customer cache identity.
-    meta: {requestScope: options.scope},
-    queryFn: async ({signal, meta}: QueryFunctionContext) =>
-      unwrap(
-        await application.read(session, options.operation, {
-          ...meta?.requestScope,
-          signal,
-          coalesceKey: meta?.requestScope?.coalesceKey ?? options.defaultCoalesceKey,
-        })
-      ),
-  };
+function defineCustomerRead<Input, Result, const Key extends readonly unknown[]>(read: {
+  key: (session: string, input: Input) => Key;
+  operation: (
+    client: Client,
+    session: string,
+    input: Input
+  ) => Promise<CustomerResult<Result>>;
+  defaultCoalesceKey?: string;
+}) {
+  return (
+    application: Application,
+    session: string,
+    input: Input,
+    scope: RequestScope = {}
+  ) =>
+    queryOptions({
+      ...readOptions,
+      queryKey: read.key(session, input),
+      // Scope controls request lifetime, not saved customer cache identity.
+      meta: {requestScope: scope},
+      queryFn: async ({signal, meta}: QueryFunctionContext) =>
+        unwrap(
+          await application.read(
+            session,
+            client => read.operation(client, session, input),
+            {
+              ...meta?.requestScope,
+              signal,
+              coalesceKey: meta?.requestScope?.coalesceKey ?? read.defaultCoalesceKey,
+            }
+          )
+        ),
+    });
 }
 
-export function customerListOptions(
-  application: Application,
-  session: string,
-  query: string,
-  scope: RequestScope = {}
-) {
-  return queryOptions({
-    queryKey: customerKeys.list(session, query),
-    ...customerReadOptions(application, session, {
-      operation: client => client.customers.list({session, query}),
-      scope,
-      defaultCoalesceKey: 'customers:list',
-    }),
-  });
-}
+export const customerListOptions = defineCustomerRead({
+  key: customerKeys.list,
+  operation: (client, session, query) => client.customers.list({session, query}),
+  defaultCoalesceKey: 'customers:list',
+});
 
-export function customerDetailOptions(
-  application: Application,
-  session: string,
-  id: number,
-  scope: RequestScope = {}
-) {
-  return queryOptions({
-    queryKey: customerKeys.detail(session, id),
-    ...customerReadOptions(application, session, {
-      operation: client => client.customers.get({session, id}),
-      scope,
-    }),
-  });
-}
+export const customerDetailOptions = defineCustomerRead({
+  key: customerKeys.detail,
+  operation: (client, session, id) => client.customers.get({session, id}),
+});
 
 // Invalidate only saved data; editor drafts remain owned by draft protection.
 export async function refreshSavedCustomers(application: Application, session: string) {

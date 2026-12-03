@@ -7,7 +7,7 @@ import Input from '../input/input';
 import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
-type Props = {
+export type TextFieldProps = {
   label: string;
   inputMode?: ComponentProps<typeof Input>['inputMode'];
   uppercase?: boolean;
@@ -15,7 +15,13 @@ type Props = {
   style?: stylex.StyleXStyles;
 };
 
-export default function TextField({label, inputMode, uppercase, style, readOnly}: Props) {
+export default function TextField({
+  label,
+  inputMode,
+  uppercase,
+  style,
+  readOnly,
+}: TextFieldProps) {
   const field = formContexts.useFieldContext<string>();
   return (
     <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>

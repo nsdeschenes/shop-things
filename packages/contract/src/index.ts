@@ -53,7 +53,7 @@ export type ActionMethod<K extends ActionName> = undefined extends ActionArgumen
   : (args: ActionArguments[K]) => Promise<ActionResults[K]>;
 export type ActionHandlers = {[K in ActionName]: ActionMethod<K>};
 
-type Group<G extends string> = {
+export type BridgeActionGroup<G extends string> = {
   [K in ActionName as K extends `${G}.${infer M}` ? M : never]: ActionMethod<K>;
 };
 
@@ -63,15 +63,15 @@ export type DraftProtection = {
 };
 
 export type ShopThingsBridge = {
-  telemetry: Group<'telemetry'>;
-  square: Group<'square'>;
-  customers: Group<'customers'>;
-  database: Group<'database'> & {
+  telemetry: BridgeActionGroup<'telemetry'>;
+  square: BridgeActionGroup<'square'>;
+  customers: BridgeActionGroup<'customers'>;
+  database: BridgeActionGroup<'database'> & {
     onStateChanged: (callback: (state: DatabaseState) => void) => () => void;
   };
-  imports: Group<'imports'>;
-  exports: Group<'exports'>;
-  drafts: Group<'drafts'> & {
+  imports: BridgeActionGroup<'imports'>;
+  exports: BridgeActionGroup<'exports'>;
+  drafts: BridgeActionGroup<'drafts'> & {
     registerProtection: (protection: DraftProtection) => () => void;
   };
 };

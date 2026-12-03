@@ -49,7 +49,7 @@ export function requestOrderlyExit(child: ChildProcess, timeoutMs = 10_000) {
   });
 }
 
-type SupervisorOptions = {
+export type SupervisorOptions = {
   version: () => string | Promise<string>;
   stop: () => boolean | Promise<boolean>;
   build: () => void | Promise<unknown>;

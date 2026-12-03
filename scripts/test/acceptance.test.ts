@@ -76,6 +76,117 @@ afterEach(async () => {
   await rm(directory, {recursive: true, force: true});
 });
 
+async function prepareSourceChecks(scenario: string) {
+  execFileSync(process.execPath, [fixture, 'test'], {
+    encoding: 'utf8',
+    env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
+  });
+  await writeFile(
+    join(reports, 'source-checks.commit'),
+    scenario === 'stale source checks' ? 'another-commit' : git(['rev-parse', 'HEAD'])
+  );
+  if (scenario === 'skipped source test') {
+    const path = join(reports, 'contract-tests.json');
+    const sourceReport = JSON.parse(await readFile(path, 'utf8'));
+    sourceReport.numPendingTests = 1;
+    await writeFile(path, JSON.stringify(sourceReport));
+  }
+}
+
+async function prepareRendererChecks(scenario: string) {
+  execFileSync(process.execPath, [fixture, 'test:renderer'], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
+  });
+  await cp(join(reports, 'renderer'), join(reports, 'renderer-artifacts'), {
+    recursive: true,
+  });
+  await cp(
+    join(reports, 'renderer/results.json'),
+    join(reports, 'renderer-results.json')
+  );
+  if (scenario !== 'missing renderer checks') {
+    await writeFile(
+      join(reports, 'renderer-checks.commit'),
+      scenario === 'stale renderer checks' ? 'another-commit' : git(['rev-parse', 'HEAD'])
+    );
+  }
+
+  await writeFile(
+    join(reports, 'watcher.json'),
+    JSON.stringify({
+      status: scenario === 'failed watcher checks' ? 'failed' : 'passed',
+      commit:
+        scenario === 'stale watcher checks'
+          ? 'another-commit'
+          : git(['rev-parse', 'HEAD']),
+    })
+  );
+  if (scenario === 'flaky renderer checks') {
+    await writeFile(
+      join(reports, 'renderer-results.json'),
+      JSON.stringify({stats: {expected: 1, unexpected: 0, skipped: 0, flaky: 1}})
+    );
+  }
+}
+
+async function preparePackageProof(scenario: string) {
+  const packaged = spawnSync(
+    process.execPath,
+    ['scripts/acceptance.ts', '--package-only'],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ACCEPTANCE_REPORT_DIR: reports,
+        BUILD_COMMIT_FILE: join(reports, 'shared-build.commit'),
+        FIXTURE_FAIL_COMMAND: '',
+        PATH: join(directory, 'bin') + ':' + process.env.PATH,
+      },
+    }
+  );
+  expect(packaged.status).toBe(0);
+  const filename = join(reports, 'package-acceptance.json');
+  const proof = JSON.parse(await readFile(filename, 'utf8'));
+  if (scenario === 'missing finalize package') {
+    await rm(filename);
+  } else {
+    if (scenario === 'stale finalize package') {
+      proof.commit = 'another-commit';
+    }
+
+    if (scenario === 'failed finalize package') {
+      proof.status = 'failed';
+    }
+
+    if (scenario === 'incomplete finalize package') {
+      proof.steps = [];
+    }
+
+    if (scenario === 'wrong-target finalize package') {
+      proof.environment.target = 'linux-foreign-glibc';
+    }
+
+    await writeFile(filename, JSON.stringify(proof));
+  }
+
+  if (scenario === 'altered finalize smoke') {
+    const smokeFile = join(reports, 'package-smoke.json');
+    const smoke = JSON.parse(await readFile(smokeFile, 'utf8'));
+    smoke.artifacts[0].sha256 = 'wrong-hash';
+    await writeFile(smokeFile, JSON.stringify(smoke));
+  }
+
+  if (scenario === 'altered finalize installer') {
+    await writeFile(
+      join(directory, 'release', proof.installer.filename),
+      'altered installer'
+    );
+  }
+}
+
 async function runScenario(scenario: string) {
   if (scenario !== 'missing revision') {
     git(['add', '.']);
@@ -103,60 +214,11 @@ async function runScenario(scenario: string) {
       'skipped source test',
     ].includes(scenario);
   if (reuseSourceChecks && scenario !== 'missing source checks') {
-    execFileSync(process.execPath, [fixture, 'test'], {
-      encoding: 'utf8',
-      env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
-    });
-    await writeFile(
-      join(reports, 'source-checks.commit'),
-      scenario === 'stale source checks' ? 'another-commit' : git(['rev-parse', 'HEAD'])
-    );
-    if (scenario === 'skipped source test') {
-      const path = join(reports, 'contract-tests.json');
-      const sourceReport = JSON.parse(await readFile(path, 'utf8'));
-      sourceReport.numPendingTests = 1;
-      await writeFile(path, JSON.stringify(sourceReport));
-    }
+    await prepareSourceChecks(scenario);
   }
 
   if (reuseRendererChecks) {
-    execFileSync(process.execPath, [fixture, 'test:renderer'], {
-      cwd: directory,
-      encoding: 'utf8',
-      env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
-    });
-    await cp(join(reports, 'renderer'), join(reports, 'renderer-artifacts'), {
-      recursive: true,
-    });
-    await cp(
-      join(reports, 'renderer/results.json'),
-      join(reports, 'renderer-results.json')
-    );
-    if (scenario !== 'missing renderer checks') {
-      await writeFile(
-        join(reports, 'renderer-checks.commit'),
-        scenario === 'stale renderer checks'
-          ? 'another-commit'
-          : git(['rev-parse', 'HEAD'])
-      );
-    }
-
-    await writeFile(
-      join(reports, 'watcher.json'),
-      JSON.stringify({
-        status: scenario === 'failed watcher checks' ? 'failed' : 'passed',
-        commit:
-          scenario === 'stale watcher checks'
-            ? 'another-commit'
-            : git(['rev-parse', 'HEAD']),
-      })
-    );
-    if (scenario === 'flaky renderer checks') {
-      await writeFile(
-        join(reports, 'renderer-results.json'),
-        JSON.stringify({stats: {expected: 1, unexpected: 0, skipped: 0, flaky: 1}})
-      );
-    }
+    await prepareRendererChecks(scenario);
   }
 
   if (packageOnly || finalize) {
@@ -172,59 +234,7 @@ async function runScenario(scenario: string) {
   }
 
   if (finalize) {
-    const packaged = spawnSync(
-      process.execPath,
-      ['scripts/acceptance.ts', '--package-only'],
-      {
-        cwd: directory,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          ACCEPTANCE_REPORT_DIR: reports,
-          BUILD_COMMIT_FILE: join(reports, 'shared-build.commit'),
-          FIXTURE_FAIL_COMMAND: '',
-          PATH: join(directory, 'bin') + ':' + process.env.PATH,
-        },
-      }
-    );
-    expect(packaged.status).toBe(0);
-    const filename = join(reports, 'package-acceptance.json');
-    const proof = JSON.parse(await readFile(filename, 'utf8'));
-    if (scenario === 'missing finalize package') {
-      await rm(filename);
-    } else {
-      if (scenario === 'stale finalize package') {
-        proof.commit = 'another-commit';
-      }
-
-      if (scenario === 'failed finalize package') {
-        proof.status = 'failed';
-      }
-
-      if (scenario === 'incomplete finalize package') {
-        proof.steps = [];
-      }
-
-      if (scenario === 'wrong-target finalize package') {
-        proof.environment.target = 'linux-foreign-glibc';
-      }
-
-      await writeFile(filename, JSON.stringify(proof));
-    }
-
-    if (scenario === 'altered finalize smoke') {
-      const smokeFile = join(reports, 'package-smoke.json');
-      const smoke = JSON.parse(await readFile(smokeFile, 'utf8'));
-      smoke.artifacts[0].sha256 = 'wrong-hash';
-      await writeFile(smokeFile, JSON.stringify(smoke));
-    }
-
-    if (scenario === 'altered finalize installer') {
-      await writeFile(
-        join(directory, 'release', proof.installer.filename),
-        'altered installer'
-      );
-    }
+    await preparePackageProof(scenario);
   }
 
   if (scenario.includes('extra installer')) {

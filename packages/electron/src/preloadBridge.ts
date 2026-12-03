@@ -51,18 +51,31 @@ export function createPreloadBridge(
 
   function register(
     channel: string,
+    unregisterChannel: string,
     payload: Record<string, string>,
-    active: () => boolean
+    removeListeners: () => void
   ) {
     const ready = getDocument().then(async documentId => {
-      if (active() && (await ipc.invoke(channel, {documentId, ...payload})) !== true) {
+      if (
+        registrations.has(ready) &&
+        (await ipc.invoke(channel, {documentId, ...payload})) !== true
+      ) {
         throw new Error('The renderer registration is unavailable.');
       }
     });
     registrations.add(ready);
     // Retain failures until the owner disposes this registration and retries.
     void ready.catch(() => {});
-    return () => registrations.delete(ready);
+    return () => {
+      if (!registrations.delete(ready)) {
+        return;
+      }
+
+      removeListeners();
+      void getDocument()
+        .then(documentId => ipc.send(unregisterChannel, {documentId, ...payload}))
+        .catch(() => {});
+    };
   }
 
   function call<A, R>(
@@ -138,25 +151,15 @@ export function createPreloadBridge(
         }
 
         ipc.on(controls.stateChanged, listener);
-        const stopRegistration = register(
+        return register(
           controls.stateSubscribe,
+          controls.stateUnsubscribe,
           {subscriptionId},
-          () => active
-        );
-        return () => {
-          if (!active) {
-            return;
+          () => {
+            active = false;
+            ipc.removeListener(controls.stateChanged, listener);
           }
-
-          active = false;
-          stopRegistration();
-          ipc.removeListener(controls.stateChanged, listener);
-          void getDocument()
-            .then(documentId =>
-              ipc.send(controls.stateUnsubscribe, {documentId, subscriptionId})
-            )
-            .catch(() => {});
-        };
+        );
       },
     },
     imports: {
@@ -244,26 +247,16 @@ export function createPreloadBridge(
 
         ipc.on(controls.draftPrepare, prepare);
         ipc.on(controls.draftResolve, resolve);
-        const stopRegistration = register(
+        return register(
           controls.draftRegister,
+          controls.draftUnregister,
           {registrationId},
-          () => active
-        );
-        return () => {
-          if (!active) {
-            return;
+          () => {
+            active = false;
+            ipc.removeListener(controls.draftPrepare, prepare);
+            ipc.removeListener(controls.draftResolve, resolve);
           }
-
-          active = false;
-          stopRegistration();
-          ipc.removeListener(controls.draftPrepare, prepare);
-          ipc.removeListener(controls.draftResolve, resolve);
-          void getDocument()
-            .then(documentId =>
-              ipc.send(controls.draftUnregister, {documentId, registrationId})
-            )
-            .catch(() => {});
-        };
+        );
       },
     },
   };

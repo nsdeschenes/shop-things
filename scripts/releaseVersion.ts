@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {globSync, readFileSync} from 'node:fs';
 
-type ReleaseManifest = {path: string; contents: {version: string}};
+export type ReleaseManifest = {path: string; contents: {version: string}};
 const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 export function readReleaseManifests(): ReleaseManifest[] {

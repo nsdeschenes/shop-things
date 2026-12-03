@@ -42,7 +42,7 @@ const styles = stylex.create({
   },
 });
 
-interface Props {
+export interface DeleteCustomerProps {
   application: Application;
   record: CustomerRecord;
   disabled: boolean;
@@ -64,7 +64,7 @@ export default function DeleteCustomer({
   onStale,
   onReloaded,
   showReload = true,
-}: Props) {
+}: DeleteCustomerProps) {
   const [selected, setSelected] = useState<CustomerRecord | null>(null);
   const mounted = useRef(false);
   const [reloadError, setReloadError] = useState<string | null>(null);

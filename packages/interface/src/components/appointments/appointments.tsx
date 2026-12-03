@@ -24,7 +24,7 @@ import {
 } from './appointmentsModel';
 
 export type LinkedCustomer = {id: number; customerNumber: number};
-type Props = {
+export type AppointmentsProps = {
   date: string;
   view: 'week' | 'day';
   onChange: (next: {date: string; view: 'week' | 'day'}) => void;
@@ -211,7 +211,7 @@ function AppointmentRow({
   customers,
 }: {
   appointment: Appointment;
-  customers: Props['customers'];
+  customers: AppointmentsProps['customers'];
 }) {
   const customer = appointment.customerEmail
     ? customers.get(appointment.customerEmail.trim().toLowerCase())
@@ -250,7 +250,7 @@ function AppointmentRow({
 type ScheduleProps = {
   date: string;
   appointments: readonly Appointment[];
-  customers: Props['customers'];
+  customers: AppointmentsProps['customers'];
   onChooseDay: (day: string) => void;
 };
 
@@ -427,7 +427,7 @@ export default function Appointments({
   refreshing,
   lastRefreshedAt,
   onRefresh,
-}: Props) {
+}: AppointmentsProps) {
   const [selectedId, setSelectedId] = useState<string>();
   if (needsSetup) {
     return (
@@ -456,6 +456,8 @@ export default function Appointments({
     onChange({date: next, view});
   }
 
+  const dateStep = view === 'week' ? 7 : 1;
+
   return (
     <PageShell
       title="Appointments"
@@ -483,14 +485,14 @@ export default function Appointments({
     >
       <div {...stylex.props(styles.toolbar)}>
         <Button
-          aria-label={view === 'week' ? 'Previous week' : 'Previous day'}
-          onClick={() => changeDate(addDays(date, view === 'week' ? -7 : -1))}
+          aria-label={`Previous ${view}`}
+          onClick={() => changeDate(addDays(date, -dateStep))}
         >
           ←
         </Button>
         <Button
-          aria-label={view === 'week' ? 'Next week' : 'Next day'}
-          onClick={() => changeDate(addDays(date, view === 'week' ? 7 : 1))}
+          aria-label={`Next ${view}`}
+          onClick={() => changeDate(addDays(date, dateStep))}
         >
           →
         </Button>

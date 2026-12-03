@@ -129,9 +129,9 @@ const styles = stylex.create({
 
 type MatchGroup = ImportReview['matchGroups'][number];
 
-type Props = {
+export type CustomerImportRecordProps = {
   row: ImportRow;
-  groups: ReadonlyMap<string, MatchGroup>;
+  groups: ReadonlyMap<string, ImportReview['matchGroups'][number]>;
   recordsByNumber: ReadonlyMap<number, ImportRow>;
   disabled: boolean;
   onResolve: (
@@ -146,7 +146,7 @@ export default function CustomerImportRecord({
   recordsByNumber,
   disabled,
   onResolve,
-}: Props) {
+}: CustomerImportRecordProps) {
   const [open, setOpen] = useState(false);
   const unresolved = row.choice === 'unresolved';
   const hasMatches = row.matches.length > 0;
@@ -287,7 +287,7 @@ function ImportMatchGroup({
   group,
   row,
   recordsByNumber,
-}: Pick<Props, 'row' | 'recordsByNumber'> & {group: MatchGroup}) {
+}: Pick<CustomerImportRecordProps, 'row' | 'recordsByNumber'> & {group: MatchGroup}) {
   return (
     <li {...stylex.props(styles.match)}>
       <div {...stylex.props(styles.matchTitle)}>Matching {group.reason}:</div>
@@ -339,7 +339,7 @@ function ImportContactEdits({
   groups,
   disabled,
   onResolve,
-}: Pick<Props, 'row' | 'groups' | 'disabled' | 'onResolve'>) {
+}: Pick<CustomerImportRecordProps, 'row' | 'groups' | 'disabled' | 'onResolve'>) {
   return (
     <>
       {Array.from(
@@ -395,7 +395,7 @@ function ImportRecordConfirmation({
   recordsByNumber,
   disabled,
   onResolve,
-}: Props) {
+}: CustomerImportRecordProps) {
   const hasMatches = row.matches.length > 0;
   const hasEdits = Boolean(row.editedFields?.length);
   const addLabel = hasMatches
