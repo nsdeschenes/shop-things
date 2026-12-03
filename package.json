@@ -27,7 +27,7 @@
     "prepare:backend": "node --experimental-strip-types scripts/prepare.ts",
     "test:renderer": "pnpm build && node acceptance/buildHarness.mjs && playwright test --config acceptance/playwright.config.ts",
     "doctor": "pnpm --filter @shop-things/interface run doctor",
-    "fallow:coverage": "pnpm --filter electron build:main && pnpm --workspace-concurrency=1 --filter \"./packages/*\" exec vitest run --testTimeout=20000 --coverage --coverage.reporter=json --coverage.include=\"src/**/*.{ts,tsx}\" --coverage.exclude=\"**/*.test.*\" --coverage.exclude=\"**/routeTree.gen.ts\""
+    "fallow:coverage": "node --experimental-strip-types scripts/fallow-coverage.ts"
   },
   "devDependencies": {
     "@e18e/eslint-plugin": "^0.8.1",
