@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  "minimumVersion": "3.52.0",
+  "ignorePatterns": ["repos/**", "release/**", "acceptance-reports/**"],
+  "entry": ["packages/electron/src/preload.ts"],
+  "supportEntry": [
+    "acceptance/controlled-editor.ts",
+    "acceptance/packagedIsolation.cjs",
+    "acceptance/packagedRenderer.mjs",
+    "acceptance/telemetry-client.ts",
+    "acceptance/telemetry-errors.ts",
+    "acceptance/watcherEntry.mjs",
+    "acceptance/watcherIsolation.cjs",
+    "acceptance/watcherLauncher.mjs",
+    "packages/contract/test/conformance.ts",
+    "packages/electron/scripts/buildPreload.mjs",
+    "packages/electron/vitest.smoke.config.ts",
+    "scripts/bump-version.ts",
+    "scripts/test/fixtures/acceptance-command.mjs",
+    "scripts/test/inspectBuildFixture.ts"
+  ],
+  "includeEntryExports": true,
+  "ignoreDependencies": ["fallow-similar-code"],
+  "duplicates": {
+    "near": true,
+    "crossLanguage": true,
+    "ignore": ["packages/interface/src/routeTree.gen.ts"]
+  },
+  "health": {
+    "ignore": ["packages/interface/src/routeTree.gen.ts"]
+  },
+  "boundaries": {
+    "zones": [
+      {"name": "renderer", "patterns": ["packages/interface/src/**"]},
+      {"name": "contract", "patterns": ["packages/contract/src/**"]},
+      {"name": "electron", "patterns": ["packages/electron/src/**"]},
+      {"name": "database", "patterns": ["packages/db/src/**"]}
+    ],
+    "rules": [
+      {"from": "renderer", "allow": ["contract"]},
+      {"from": "contract", "allow": []},
+      {"from": "database", "allow": []},
+      {"from": "electron", "allow": ["contract", "database"]}
+    ]
+  },
+  "rulePacks": ["fallow-rules.json"],
+  "rules": {
+    "require-suppression-reason": "error"
+  },
+  "typeAware": {
+    "enabled": true,
+    "projects": [
+      "packages/contract/tsconfig.typecheck.json",
+      "packages/db/tsconfig.typecheck.json",
+      "packages/electron/tsconfig.typecheck.json",
+      "packages/interface/tsconfig.typecheck.json",
+      "scripts/tsconfig.json"
+    ]
+  }
+}

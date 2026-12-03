@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/fallow/rule-pack-schema.json",
+  "version": 1,
+  "name": "browser-imports",
+  "rules": [
+    {
+      "id": "no-desktop-dependencies",
+      "kind": "banned-import",
+      "zones": ["renderer", "contract"],
+      "specifiers": [
+        "electron",
+        "@sentry/electron",
+        "@tursodatabase/database",
+        "drizzle-orm"
+      ],
+      "severity": "error",
+      "message": "Access desktop services through the contract and preload bridge."
+    }
+  ]
+}

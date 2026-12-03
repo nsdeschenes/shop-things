@@ -108,3 +108,10 @@ steps before the sequential test, build and packaged application acceptance run.
 It runs for Electron, its shipped interface/database/contract packages, acceptance
 code, or shared build configuration changes. Root script-test-only changes and
 root documentation changes skip the desktop workflow.
+
+## Code hygiene
+
+Run `pnpm fallow` from the workspace root for dead code, dependency hygiene,
+duplication, complexity, and import boundaries. Run `pnpm doctor` for React
+Doctor's renderer checks. See the [Fallow guide](docs/fallow.md) for changed-code
+audits, StyleX, coverage, mutation testing, and local analysis.

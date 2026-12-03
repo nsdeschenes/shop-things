@@ -10,3 +10,5 @@ packages/contract/dist
 packages/db/dist
 
 acceptance-reports
+coverage/
+/fallow-viz.html
