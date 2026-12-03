@@ -1,9 +1,10 @@
+import type {CustomerRecord} from '@shop-things/contract';
 import {queryOptions, useQuery} from '@tanstack/react-query';
 import {createFileRoute, Link} from '@tanstack/react-router';
 import {useSyncExternalStore} from 'react';
 import {z} from 'zod';
 
-import type {Application} from '../application/controller';
+import type {Application, ApplicationState} from '../application/controller';
 import {customerListOptions} from '../application/customers';
 import {squareAppointmentsKey, squareStatusOptions} from '../application/square';
 import Appointments, {type LinkedCustomer} from '../components/appointments/appointments';
@@ -69,6 +70,53 @@ export const Route = createFileRoute('/appointments')({
   component: AppointmentsRoute,
 });
 
+function linkedCustomers(records: readonly CustomerRecord[] = []) {
+  const customers = new Map<string, LinkedCustomer>();
+  const duplicates = new Set<string>();
+  for (const {customer} of records) {
+    const email = customer.email.trim().toLowerCase();
+    if (!email) {
+      continue;
+    }
+
+    if (customers.has(email)) {
+      duplicates.add(email);
+    }
+
+    customers.set(email, {
+      id: customer.id,
+      customerNumber: customer.customerNumber,
+    });
+  }
+
+  for (const email of duplicates) {
+    customers.delete(email);
+  }
+
+  return customers;
+}
+
+function useLinkedCustomers(
+  application: Application,
+  state: ApplicationState,
+  frozen: boolean
+) {
+  const session = state.database?.session ?? '';
+  const canLink =
+    state.database?.available === true &&
+    !state.recoveryRequired &&
+    !state.pendingFile &&
+    !state.pendingTransition &&
+    !state.reconciling &&
+    !frozen;
+  const query = useQuery({
+    ...customerListOptions(application, session, ''),
+    enabled: canLink,
+  });
+
+  return linkedCustomers(canLink ? query.data : undefined);
+}
+
 function AppointmentsRoute() {
   const {application} = Route.useRouteContext();
   const state = useSyncExternalStore(application.subscribe, application.getState);
@@ -89,41 +137,7 @@ function AppointmentsRoute() {
     ...appointmentsOptions(application, weekDates(date)[0]!, preview),
     enabled: connected,
   });
-  const session = state.database?.session ?? '';
-  const canLink =
-    state.database?.available === true &&
-    !state.recoveryRequired &&
-    !state.pendingFile &&
-    !state.pendingTransition &&
-    !state.reconciling &&
-    !protection.frozen;
-  const query = useQuery({
-    ...customerListOptions(application, session, ''),
-    enabled: canLink,
-  });
-  const customers = new Map<string, LinkedCustomer>();
-  const duplicates = new Set<string>();
-  if (canLink && query.data) {
-    for (const {customer} of query.data) {
-      const email = customer.email.trim().toLowerCase();
-      if (!email) {
-        continue;
-      }
-
-      if (customers.has(email)) {
-        duplicates.add(email);
-      }
-
-      customers.set(email, {
-        id: customer.id,
-        customerNumber: customer.customerNumber,
-      });
-    }
-
-    for (const email of duplicates) {
-      customers.delete(email);
-    }
-  }
+  const customers = useLinkedCustomers(application, state, protection.frozen);
 
   return (
     <Appointments

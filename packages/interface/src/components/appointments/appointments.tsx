@@ -245,6 +245,167 @@ function AppointmentRow({
   );
 }
 
+type ScheduleProps = {
+  date: string;
+  appointments: readonly Appointment[];
+  customers: Props['customers'];
+  onChooseDay: (day: string) => void;
+};
+
+function WeekSchedule({
+  date,
+  appointments,
+  customers,
+  selectedId,
+  onChooseDay,
+  onSelect,
+}: ScheduleProps & {
+  selectedId: string | undefined;
+  onSelect: (appointmentId: string, day: string) => void;
+}) {
+  const days = weekDates(date);
+  const byDate = new Map<string, Appointment[]>(days.map(day => [day, []]));
+  const visible: Appointment[] = [];
+  for (const appointment of appointments) {
+    const bookings = byDate.get(appointment.localStart.slice(0, 10));
+    if (bookings) {
+      bookings.push(appointment);
+      visible.push(appointment);
+    }
+  }
+
+  const selected =
+    visible.find(appointment => appointment.id === selectedId) ??
+    byDate.get(date)?.[0] ??
+    visible[0];
+
+  return (
+    <>
+      <h2 {...stylex.props(styles.range)}>
+        {`${dateLabel(days[0]!, {month: 'long', day: 'numeric'})} – ${dateLabel(days[6]!, {month: 'long', day: 'numeric', year: 'numeric'})}`}
+      </h2>
+      <div {...stylex.props(styles.scroll)}>
+        <div {...stylex.props(styles.week)}>
+          {days.map(day => {
+            const bookings = byDate.get(day) ?? [];
+            return (
+              <section key={day} {...stylex.props(styles.day)}>
+                <h3 {...stylex.props(styles.dayTitle)}>
+                  <button
+                    type="button"
+                    aria-label={`View ${dateLabel(day, {weekday: 'long', month: 'long', day: 'numeric'})}`}
+                    {...stylex.props(
+                      styles.dayButton,
+                      day === date && styles.selectedDay
+                    )}
+                    onClick={() => onChooseDay(day)}
+                  >
+                    {dateLabel(day, {weekday: 'short', day: 'numeric'})}
+                  </button>
+                </h3>
+                {bookings.length === 0 ? (
+                  <p {...stylex.props(styles.empty)}>No bookings</p>
+                ) : (
+                  bookings.map(appointment => (
+                    <button
+                      type="button"
+                      key={appointment.id}
+                      aria-pressed={selected?.id === appointment.id}
+                      {...stylex.props(
+                        styles.booking,
+                        selected?.id === appointment.id && styles.selectedBooking
+                      )}
+                      onClick={() => onSelect(appointment.id, day)}
+                    >
+                      <span {...stylex.props(styles.time)}>
+                        {clockTime(startMinutes(appointment))}
+                      </span>
+                      <strong>{appointment.name}</strong>
+                      <span>{appointment.service}</span>
+                    </button>
+                  ))
+                )}
+              </section>
+            );
+          })}
+        </div>
+      </div>
+      <section {...stylex.props(styles.panel)} aria-label="Selected appointment">
+        <h3 {...stylex.props(styles.panelTitle)}>
+          {selected
+            ? dateLabel(selected.localStart.slice(0, 10), {
+                weekday: 'long',
+                month: 'long',
+                day: 'numeric',
+              })
+            : 'Booked appointments'}
+        </h3>
+        {selected ? (
+          <AppointmentRow appointment={selected} customers={customers} />
+        ) : (
+          <p {...stylex.props(styles.empty)}>No appointments booked this week.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+function DaySchedule({date, appointments, customers, onChooseDay}: ScheduleProps) {
+  const days = weekDates(date);
+  const entries = dayEntries(appointments, date);
+
+  return (
+    <>
+      <h2 {...stylex.props(styles.range)}>
+        {dateLabel(date, {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        })}
+      </h2>
+      <nav aria-label="Choose day" {...stylex.props(styles.picker)}>
+        {days.map(day => (
+          <Button
+            key={day}
+            aria-pressed={day === date}
+            variant={day === date ? 'primary' : 'secondary'}
+            onClick={() => onChooseDay(day)}
+          >
+            {dateLabel(day, {weekday: 'short', day: 'numeric'})}
+          </Button>
+        ))}
+      </nav>
+      <section {...stylex.props(styles.panel)} aria-label="Booked appointments">
+        <h3 {...stylex.props(styles.panelTitle)}>Booked appointments</h3>
+        {entries.length === 0 ? (
+          <p {...stylex.props(styles.empty)}>No appointments booked this day.</p>
+        ) : (
+          entries.map(entry =>
+            entry.kind === 'appointment' ? (
+              <AppointmentRow
+                key={entry.appointment.id}
+                appointment={entry.appointment}
+                customers={customers}
+              />
+            ) : (
+              <div key={`gap-${entry.start}`} {...stylex.props(styles.gap)}>
+                <span>
+                  {clockTime(entry.start)} to {clockTime(entry.end)}
+                </span>
+                <strong>{durationLabel(entry.end - entry.start)} between bookings</strong>
+              </div>
+            )
+          )
+        )}
+      </section>
+      <p {...stylex.props(styles.note)}>
+        Gaps reflect the bookings shown. They may include time blocked in Square.
+      </p>
+    </>
+  );
+}
+
 export default function Appointments({
   date,
   view,
@@ -261,7 +422,6 @@ export default function Appointments({
   lastRefreshedAt,
   onRefresh,
 }: Props) {
-  const days = weekDates(date);
   const [selectedId, setSelectedId] = useState<string>();
   if (needsSetup) {
     return (
@@ -286,14 +446,6 @@ export default function Appointments({
     );
   }
 
-  const visible = (appointments ?? []).filter(appointment =>
-    days.includes(appointment.localStart.slice(0, 10))
-  );
-  const selected =
-    visible.find(appointment => appointment.id === selectedId) ??
-    visible.find(appointment => appointment.localStart.startsWith(date)) ??
-    visible[0];
-  const entries = dayEntries(appointments ?? [], date);
   function changeDate(next: string) {
     onChange({date: next, view});
   }
@@ -360,134 +512,27 @@ export default function Appointments({
       {connectionLink}
       {error && <p role="alert">{error}</p>}
       {loading && !appointments && <p role="status">Loading appointments…</p>}
-      {appointments && (
-        <>
-          <h2 {...stylex.props(styles.range)}>
-            {view === 'week'
-              ? `${dateLabel(days[0]!, {month: 'long', day: 'numeric'})} – ${dateLabel(days[6]!, {month: 'long', day: 'numeric', year: 'numeric'})}`
-              : dateLabel(date, {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric',
-                  year: 'numeric',
-                })}
-          </h2>
-          {view === 'week' ? (
-            <>
-              <div {...stylex.props(styles.scroll)}>
-                <div {...stylex.props(styles.week)}>
-                  {days.map(day => {
-                    const bookings = visible.filter(appointment =>
-                      appointment.localStart.startsWith(day)
-                    );
-                    return (
-                      <section key={day} {...stylex.props(styles.day)}>
-                        <h3 {...stylex.props(styles.dayTitle)}>
-                          <button
-                            type="button"
-                            aria-label={`View ${dateLabel(day, {weekday: 'long', month: 'long', day: 'numeric'})}`}
-                            {...stylex.props(
-                              styles.dayButton,
-                              day === date && styles.selectedDay
-                            )}
-                            onClick={() => onChange({date: day, view: 'day'})}
-                          >
-                            {dateLabel(day, {weekday: 'short', day: 'numeric'})}
-                          </button>
-                        </h3>
-                        {bookings.length === 0 ? (
-                          <p {...stylex.props(styles.empty)}>No bookings</p>
-                        ) : (
-                          bookings.map(appointment => (
-                            <button
-                              type="button"
-                              key={appointment.id}
-                              aria-pressed={selected?.id === appointment.id}
-                              {...stylex.props(
-                                styles.booking,
-                                selected?.id === appointment.id && styles.selectedBooking
-                              )}
-                              onClick={() => {
-                                setSelectedId(appointment.id);
-                                changeDate(day);
-                              }}
-                            >
-                              <span {...stylex.props(styles.time)}>
-                                {clockTime(startMinutes(appointment))}
-                              </span>
-                              <strong>{appointment.name}</strong>
-                              <span>{appointment.service}</span>
-                            </button>
-                          ))
-                        )}
-                      </section>
-                    );
-                  })}
-                </div>
-              </div>
-              <section {...stylex.props(styles.panel)} aria-label="Selected appointment">
-                <h3 {...stylex.props(styles.panelTitle)}>
-                  {selected
-                    ? dateLabel(selected.localStart.slice(0, 10), {
-                        weekday: 'long',
-                        month: 'long',
-                        day: 'numeric',
-                      })
-                    : 'Booked appointments'}
-                </h3>
-                {selected ? (
-                  <AppointmentRow appointment={selected} customers={customers} />
-                ) : (
-                  <p {...stylex.props(styles.empty)}>No appointments booked this week.</p>
-                )}
-              </section>
-            </>
-          ) : (
-            <>
-              <nav aria-label="Choose day" {...stylex.props(styles.picker)}>
-                {days.map(day => (
-                  <Button
-                    key={day}
-                    aria-pressed={day === date}
-                    variant={day === date ? 'primary' : 'secondary'}
-                    onClick={() => changeDate(day)}
-                  >
-                    {dateLabel(day, {weekday: 'short', day: 'numeric'})}
-                  </Button>
-                ))}
-              </nav>
-              <section {...stylex.props(styles.panel)} aria-label="Booked appointments">
-                <h3 {...stylex.props(styles.panelTitle)}>Booked appointments</h3>
-                {entries.length === 0 ? (
-                  <p {...stylex.props(styles.empty)}>No appointments booked this day.</p>
-                ) : (
-                  entries.map(entry =>
-                    entry.kind === 'appointment' ? (
-                      <AppointmentRow
-                        key={entry.appointment.id}
-                        appointment={entry.appointment}
-                        customers={customers}
-                      />
-                    ) : (
-                      <div key={`gap-${entry.start}`} {...stylex.props(styles.gap)}>
-                        <span>
-                          {clockTime(entry.start)} to {clockTime(entry.end)}
-                        </span>
-                        <strong>
-                          {durationLabel(entry.end - entry.start)} between bookings
-                        </strong>
-                      </div>
-                    )
-                  )
-                )}
-              </section>
-              <p {...stylex.props(styles.note)}>
-                Gaps reflect the bookings shown. They may include time blocked in Square.
-              </p>
-            </>
-          )}
-        </>
-      )}
+      {appointments &&
+        (view === 'week' ? (
+          <WeekSchedule
+            date={date}
+            appointments={appointments}
+            customers={customers}
+            selectedId={selectedId}
+            onChooseDay={day => onChange({date: day, view: 'day'})}
+            onSelect={(appointmentId, day) => {
+              setSelectedId(appointmentId);
+              changeDate(day);
+            }}
+          />
+        ) : (
+          <DaySchedule
+            date={date}
+            appointments={appointments}
+            customers={customers}
+            onChooseDay={changeDate}
+          />
+        ))}
     </PageShell>
   );
 }
