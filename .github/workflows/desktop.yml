@@ -111,6 +111,8 @@ jobs:
             run: pnpm lint
           - name: Typecheck
             run: pnpm typecheck
+          - name: React Doctor
+            run: pnpm run doctor --scope full --blocking error --no-score --yes
 
   unit-tests:
     name: Unit tests
