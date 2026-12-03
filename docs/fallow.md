@@ -12,12 +12,13 @@ pnpm fallow
 Use `pnpm fallow audit --base origin/main` to check your changes. Add
 `--gate all` if the base commit predates the Fallow config.
 
-The **Fallow** GitHub workflow compares each pull request with its base commit
-and posts the audit in the job summary. After the base branch has the Fallow
-config, newly introduced errors fail the job. The first audit is advisory
-because the base branch has no project policy. Security candidates and flag
-retirement are advisory on every run. Run **Fallow** manually in GitHub Actions
-for the whole-workspace report.
+Fallow runs in the **Desktop application** checks job alongside lint, typecheck,
+and React Doctor. On pull requests that trigger the workflow, Fallow compares the
+change with its base commit and posts the audit in the job summary. Once the base
+branch has the Fallow config, newly introduced errors fail the job. The first
+audit is advisory. Pushes to `main` and manual runs get an advisory
+whole-workspace report. Security candidates and flag retirement are advisory on
+every run.
 
 ## Find and investigate issues
 

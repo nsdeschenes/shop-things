@@ -103,8 +103,8 @@ the default `pnpm test` still includes package and script tests locally.
 
 Run `pnpm lint` to check source and tests, including the companion testing lint
 rules, and `pnpm fmt:check` to check formatting.
-The **Desktop application** workflow runs formatting, typecheck and lint as separate
-steps before the sequential test, build and packaged application acceptance run.
+The **Desktop application** checks job runs formatting, lint, typecheck, React
+Doctor, and Fallow in parallel.
 It runs for Electron, its shipped interface/database/contract packages, acceptance
 code, or shared build configuration changes. Root script-test-only changes and
 root documentation changes skip the desktop workflow.
