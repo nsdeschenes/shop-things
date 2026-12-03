@@ -1,10 +1,6 @@
-import {createRequire} from 'node:module';
-import {dirname, resolve} from 'node:path';
-
 import {defineConfig} from 'tsdown';
 
-import {runCommand} from '../../scripts/processes.ts';
-const require = createRequire(import.meta.url);
+import {checkBuildTypes} from '../../scripts/workspace.ts';
 
 export default defineConfig({
   entry: ['src/*.ts'],
@@ -15,15 +11,6 @@ export default defineConfig({
   unbundle: true,
   clean: true,
   hooks: {
-    'build:done': () =>
-      // tsdown's TypeScript 7 declaration generator emits with --noCheck.
-      runCommand(
-        process.execPath,
-        [
-          resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-          '--noEmit',
-        ],
-        {cwd: dirname(require.resolve('./package.json'))}
-      ),
+    'build:done': () => checkBuildTypes(import.meta.url),
   },
 });
