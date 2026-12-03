@@ -14,7 +14,7 @@ import {
 import {Link, useNavigate} from '@tanstack/react-router';
 import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 
-import type {Application} from '../../application/controller';
+import type {Application, ApplicationState} from '../../application/controller';
 import {
   createCustomerOptions,
   customerListOptions,
@@ -121,21 +121,21 @@ function focusInvalidField() {
   );
 }
 
-export default function CustomerForm({
-  application,
-  session,
-  initialRecord,
-  onSaved,
-}: {
+type CustomerFormProps = {
   application: Application;
   session: string;
   initialRecord?: CustomerRecord;
   onSaved?: () => void;
-}) {
-  const formId = useId();
+};
+
+function useCustomerDraft({
+  application,
+  session,
+  initialRecord,
+  onSaved,
+}: CustomerFormProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const state = useSyncExternalStore(application.subscribe, application.getState);
   const create = useMutation(createCustomerOptions(application, session));
   const update = useMutation(updateCustomerOptions(application));
   const [savedRecord, setSavedRecord] = useState<CustomerRecord | null>(
@@ -144,7 +144,7 @@ export default function CustomerForm({
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<'stale' | 'deleted' | null>(null);
   const [defaults, setDefaults] = useState(
-    customerFormOptions(initialRecord?.customer).defaultValues
+    () => customerFormOptions(initialRecord?.customer).defaultValues
   );
   const draftRef = useRef({
     baseline: defaults,
@@ -282,45 +282,8 @@ export default function CustomerForm({
     const subscription = form.store.subscribe(() => application.protection.changed());
     return () => subscription.unsubscribe();
   }, [application, form]);
-  const unavailable =
-    !state.database?.available ||
-    state.database.session !== session ||
-    state.recoveryRequired;
-  const customerList = useQuery({
-    ...customerListOptions(application, session, ''),
-    staleTime: 0,
-    enabled: !initialRecord && !unavailable,
-  });
-  const nextCustomerNumber = useMemo(() => {
-    if (!customerList.data) {
-      return '';
-    }
-
-    const usedNumbers = new Set(
-      customerList.data.map(record => record.customer.customerNumber)
-    );
-    let number = 1;
-    while (usedNumbers.has(number)) {
-      number++;
-    }
-
-    return String(number);
-  }, [customerList.data]);
   const submitting = useStore(form.store, state => state.isSubmitting);
   const pending = submitting || create.isPending || update.isPending || protection.saving;
-  const disabled =
-    pending ||
-    state.refreshingCustomers ||
-    !protection.registered ||
-    protection.frozen ||
-    unavailable ||
-    state.reconciling ||
-    state.pendingTransition;
-  useEffect(() => {
-    if (error && !disabled) {
-      focusInvalidField();
-    }
-  }, [error, disabled]);
 
   useEffect(
     () =>
@@ -384,68 +347,172 @@ export default function CustomerForm({
     [application, form, queryClient, session]
   );
 
-  return (
-    <PageShell
-      title={
-        blocked === 'deleted'
-          ? 'Customer Not Found'
-          : initialRecord
-            ? `${savedRecord?.customer.firstName ?? ''} ${savedRecord?.customer.lastName ?? ''}`.trim()
-            : 'New Customer'
-      }
-      stickyHeader
-      back={
-        initialRecord && (
-          <Link to="/customers" {...stylex.props(buttonStyles.base)}>
-            <ArrowLeftIcon aria-hidden="true" {...stylex.props(styles.backIcon)} />
-            Back to customers
-          </Link>
-        )
-      }
-      actions={
-        <div {...stylex.props(styles.actions)}>
-          <form.Subscribe selector={state => state.canSubmit}>
-            {canSubmit => (
-              <Button
-                variant="primary"
-                busy={pending}
-                disabled={disabled || blocked !== null || !canSubmit}
-                type="submit"
-                form={formId}
-              >
-                Save
-              </Button>
-            )}
-          </form.Subscribe>
+  function onDeleted() {
+    form.reset(draftRef.current.baseline);
+    application.protection.changed();
+    void navigate({
+      to: '/customers',
+      state: previous => ({...previous, customerNotice: 'Customer deleted.'}),
+    });
+  }
 
-          {!initialRecord && (
-            <Link to="/customers" {...stylex.props(buttonStyles.base)}>
-              Cancel
-            </Link>
-          )}
-          {initialRecord && savedRecord && blocked !== 'deleted' && (
-            <DeleteCustomer
-              key={`${savedRecord.reference.session}:${savedRecord.reference.id}`}
-              application={application}
-              record={savedRecord}
+  return {
+    form,
+    protection,
+    savedRecord,
+    blocked,
+    setBlocked,
+    error,
+    setError,
+    pending,
+    onDeleted,
+  };
+}
+
+function customerFormAvailability(
+  state: ApplicationState,
+  session: string,
+  {registered, frozen}: ReturnType<typeof useDraftProtection>,
+  saving: boolean
+) {
+  const unavailable =
+    !state.database?.available ||
+    state.database.session !== session ||
+    state.recoveryRequired;
+  const recoveryDisabled = state.reconciling || state.pendingTransition || frozen;
+  const disabled =
+    unavailable || recoveryDisabled || saving || state.refreshingCustomers || !registered;
+  return {unavailable, recoveryDisabled, disabled};
+}
+
+function CustomerFormFields({
+  form,
+  disabled,
+  readOnly,
+  editing,
+  customerNumber,
+}: {
+  form: ReturnType<typeof useCustomerDraft>['form'];
+  disabled: boolean;
+  readOnly: boolean;
+  editing: boolean;
+  customerNumber: string;
+}) {
+  const writeDisabled = disabled || readOnly;
+  return (
+    <div {...stylex.props(styles.topSections)}>
+      <div {...stylex.props(styles.column)}>
+        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
+          <legend {...stylex.props(styles.legend)}>Contact details</legend>
+          <div {...stylex.props(styles.grid)}>
+            {identityFields.map(config => (
+              <form.AppField key={config.name} name={config.name}>
+                {field =>
+                  config.name === 'province' ? (
+                    <field.ProvinceField disabled={writeDisabled} />
+                  ) : (
+                    <field.TextField
+                      readOnly={readOnly}
+                      label={config.label}
+                      inputMode={config.inputMode}
+                      uppercase={config.name === 'postalCode'}
+                      style={
+                        config.name === 'address' || config.name === 'postalCode'
+                          ? styles.wide
+                          : undefined
+                      }
+                    />
+                  )
+                }
+              </form.AppField>
+            ))}
+          </div>
+          <p {...stylex.props(styles.help)}>
+            Enter a first name, a last name, or both for a customer.
+          </p>
+        </fieldset>
+      </div>
+      <div {...stylex.props(styles.column)}>
+        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
+          <legend {...stylex.props(styles.legend)}>Account details</legend>
+          <div {...stylex.props(styles.grid)}>
+            {editing ? (
+              <form.AppField name="customerNumber">
+                {field => (
+                  <field.TextField
+                    readOnly={readOnly}
+                    label="Customer number"
+                    inputMode="numeric"
+                  />
+                )}
+              </form.AppField>
+            ) : (
+              <Field.Root disabled {...stylex.props(fieldStyles.field)}>
+                <Field.Label {...stylex.props(fieldStyles.label)}>
+                  Customer number
+                </Field.Label>
+                <Input disabled value={customerNumber} />
+                <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
+                  Automatically assigned when you save.
+                </Field.Description>
+              </Field.Root>
+            )}
+            {balanceFields.map(config => (
+              <form.AppField key={config.name} name={config.name}>
+                {field => (
+                  <field.TextField
+                    readOnly={readOnly}
+                    label={config.label}
+                    inputMode={config.inputMode}
+                  />
+                )}
+              </form.AppField>
+            ))}
+          </div>
+          <p {...stylex.props(styles.help)}>
+            Enter balances manually. Negative amounts are allowed; use at most two decimal
+            places for new values.
+          </p>
+        </fieldset>
+
+        <fieldset disabled={writeDisabled} {...stylex.props(styles.fieldset)}>
+          <legend {...stylex.props(styles.legend)}>Pickup and donation</legend>
+          <div {...stylex.props(styles.grid)}>
+            <form.AppField name="donate">
+              {field => <field.CheckboxField disabled={writeDisabled} label="Donate" />}
+            </form.AppField>
+            <form.AppField name="hasPickup">
+              {field => (
+                <field.CheckboxField
+                  disabled={writeDisabled}
+                  label="Has items to pick up"
+                />
+              )}
+            </form.AppField>
+          </div>
+        </fieldset>
+
+        <form.AppField name="comments">
+          {field => (
+            <field.TextareaField
               disabled={disabled}
-              busy={pending}
-              onStale={() => setBlocked('stale')}
-              onMissing={() => setBlocked('deleted')}
-              showReload={false}
-              onDeleted={() => {
-                form.reset(draftRef.current.baseline);
-                application.protection.changed();
-                void navigate({
-                  to: '/customers',
-                  state: previous => ({...previous, customerNotice: 'Customer deleted.'}),
-                });
-              }}
+              readOnly={readOnly}
+              label="Comments"
             />
           )}
-        </div>
-      }
-    >
+        </form.AppField>
+      </div>
+    </div>
+  );
+}
+
+function CustomerDraftFeedback({
+  pending,
+  error,
+  blocked,
+}: Pick<ReturnType<typeof useCustomerDraft>, 'pending' | 'error' | 'blocked'>) {
+  return (
+    <>
       {pending && (
         <p role="status" {...stylex.props(styles.saveStatus)}>
           Saving customer…
@@ -461,12 +528,125 @@ export default function CustomerForm({
       {blocked === 'deleted' && (
         <p>This customer no longer exists. Your edits are retained for copying.</p>
       )}
+    </>
+  );
+}
+
+export default function CustomerForm(props: CustomerFormProps) {
+  const {application, session, initialRecord} = props;
+  const formId = useId();
+  const state = useSyncExternalStore(application.subscribe, application.getState);
+  const {
+    form,
+    protection,
+    savedRecord,
+    blocked,
+    setBlocked,
+    error,
+    setError,
+    pending,
+    onDeleted,
+  } = useCustomerDraft(props);
+  const {unavailable, recoveryDisabled, disabled} = customerFormAvailability(
+    state,
+    session,
+    protection,
+    pending
+  );
+  const customerList = useQuery({
+    ...customerListOptions(application, session, ''),
+    staleTime: 0,
+    enabled: !initialRecord && !unavailable,
+  });
+  const nextCustomerNumber = useMemo(() => {
+    if (!customerList.data) {
+      return '';
+    }
+
+    const usedNumbers = new Set(
+      customerList.data.map(record => record.customer.customerNumber)
+    );
+    let number = 1;
+    while (usedNumbers.has(number)) {
+      number++;
+    }
+
+    return String(number);
+  }, [customerList.data]);
+  const deleted = blocked === 'deleted';
+  const saveDisabled = disabled || blocked !== null;
+  const editing = Boolean(initialRecord);
+  const customerNumber = String(
+    savedRecord?.customer.customerNumber ?? nextCustomerNumber
+  );
+  useEffect(() => {
+    if (error && !disabled) {
+      focusInvalidField();
+    }
+  }, [error, disabled]);
+
+  return (
+    <PageShell
+      title={
+        deleted
+          ? 'Customer Not Found'
+          : editing
+            ? `${savedRecord?.customer.firstName ?? ''} ${savedRecord?.customer.lastName ?? ''}`.trim()
+            : 'New Customer'
+      }
+      stickyHeader
+      back={
+        editing && (
+          <Link to="/customers" {...stylex.props(buttonStyles.base)}>
+            <ArrowLeftIcon aria-hidden="true" {...stylex.props(styles.backIcon)} />
+            Back to customers
+          </Link>
+        )
+      }
+      actions={
+        <div {...stylex.props(styles.actions)}>
+          <form.Subscribe selector={state => state.canSubmit}>
+            {canSubmit => (
+              <Button
+                variant="primary"
+                busy={pending}
+                disabled={saveDisabled || !canSubmit}
+                type="submit"
+                form={formId}
+              >
+                Save
+              </Button>
+            )}
+          </form.Subscribe>
+
+          {!editing && (
+            <Link to="/customers" {...stylex.props(buttonStyles.base)}>
+              Cancel
+            </Link>
+          )}
+          {editing && savedRecord && !deleted && (
+            <DeleteCustomer
+              key={`${savedRecord.reference.session}:${savedRecord.reference.id}`}
+              application={application}
+              record={savedRecord}
+              disabled={disabled}
+              busy={pending}
+              onStale={() => setBlocked('stale')}
+              onMissing={() => setBlocked('deleted')}
+              showReload={false}
+              onDeleted={onDeleted}
+            />
+          )}
+        </div>
+      }
+    >
+      <CustomerDraftFeedback pending={pending} error={error} blocked={blocked} />
       {unavailable && (
         <section role="alert">
           <p>The database is unavailable. Your edits are retained.</p>
           <p>{state.error}</p>
           <Button
-            disabled={state.reconciling || state.pendingTransition || protection.frozen}
+            disabled={recoveryDisabled}
             onClick={() => {
               void application.reconcile();
             }}
@@ -474,7 +654,7 @@ export default function CustomerForm({
             Check database status
           </Button>
           <Button
-            disabled={state.reconciling || state.pendingTransition || protection.frozen}
+            disabled={recoveryDisabled}
             onClick={() => {
               void application.transition('retry').then(result => {
                 if (result.status === 'error') {
@@ -493,132 +673,19 @@ export default function CustomerForm({
         noValidate
         onSubmit={event => {
           event.preventDefault();
-          if (!disabled && !blocked) {
+          if (!saveDisabled) {
             void form.handleSubmit();
           }
         }}
         {...stylex.props(styles.form)}
       >
-        <div {...stylex.props(styles.topSections)}>
-          <div {...stylex.props(styles.column)}>
-            <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-              <legend {...stylex.props(styles.legend)}>Contact details</legend>
-              <div {...stylex.props(styles.grid)}>
-                {identityFields.map(config => (
-                  <form.AppField key={config.name} name={config.name}>
-                    {field =>
-                      config.name === 'province' ? (
-                        <field.ProvinceField
-                          disabled={disabled || blocked === 'deleted'}
-                        />
-                      ) : (
-                        <field.TextField
-                          readOnly={blocked === 'deleted'}
-                          label={config.label}
-                          inputMode={config.inputMode}
-                          uppercase={config.name === 'postalCode'}
-                          style={
-                            config.name === 'address' || config.name === 'postalCode'
-                              ? styles.wide
-                              : undefined
-                          }
-                        />
-                      )
-                    }
-                  </form.AppField>
-                ))}
-              </div>
-              <p {...stylex.props(styles.help)}>
-                Enter a first name, a last name, or both for a customer.
-              </p>
-            </fieldset>
-          </div>
-          <div {...stylex.props(styles.column)}>
-            <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-              <legend {...stylex.props(styles.legend)}>Account details</legend>
-              <div {...stylex.props(styles.grid)}>
-                {initialRecord ? (
-                  <form.AppField name="customerNumber">
-                    {field => (
-                      <field.TextField
-                        readOnly={blocked === 'deleted'}
-                        label="Customer number"
-                        inputMode="numeric"
-                      />
-                    )}
-                  </form.AppField>
-                ) : (
-                  <Field.Root disabled {...stylex.props(fieldStyles.field)}>
-                    <Field.Label {...stylex.props(fieldStyles.label)}>
-                      Customer number
-                    </Field.Label>
-                    <Input
-                      disabled
-                      value={
-                        savedRecord?.customer.customerNumber !== undefined
-                          ? String(savedRecord.customer.customerNumber)
-                          : nextCustomerNumber
-                      }
-                    />
-                    <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
-                      Automatically assigned when you save.
-                    </Field.Description>
-                  </Field.Root>
-                )}
-                {balanceFields.map(config => (
-                  <form.AppField key={config.name} name={config.name}>
-                    {field => (
-                      <field.TextField
-                        readOnly={blocked === 'deleted'}
-                        label={config.label}
-                        inputMode={config.inputMode}
-                      />
-                    )}
-                  </form.AppField>
-                ))}
-              </div>
-              <p {...stylex.props(styles.help)}>
-                Enter balances manually. Negative amounts are allowed; use at most two
-                decimal places for new values.
-              </p>
-            </fieldset>
-
-            <fieldset
-              disabled={disabled || blocked === 'deleted'}
-              {...stylex.props(styles.fieldset)}
-            >
-              <legend {...stylex.props(styles.legend)}>Pickup and donation</legend>
-              <div {...stylex.props(styles.grid)}>
-                <form.AppField name="donate">
-                  {field => (
-                    <field.CheckboxField
-                      disabled={disabled || blocked === 'deleted'}
-                      label="Donate"
-                    />
-                  )}
-                </form.AppField>
-                <form.AppField name="hasPickup">
-                  {field => (
-                    <field.CheckboxField
-                      disabled={disabled || blocked === 'deleted'}
-                      label="Has items to pick up"
-                    />
-                  )}
-                </form.AppField>
-              </div>
-            </fieldset>
-
-            <form.AppField name="comments">
-              {field => (
-                <field.TextareaField
-                  disabled={disabled}
-                  readOnly={blocked === 'deleted'}
-                  label="Comments"
-                />
-              )}
-            </form.AppField>
-          </div>
-        </div>
+        <CustomerFormFields
+          form={form}
+          disabled={disabled}
+          readOnly={deleted}
+          editing={editing}
+          customerNumber={customerNumber}
+        />
       </Form>
     </PageShell>
   );
