@@ -52,12 +52,7 @@ function appointmentsOptions(
         );
       }
 
-      return result.value.map(({startAt, ...appointment}) => {
-        const start = new Date(startAt);
-        const hours = String(start.getHours()).padStart(2, '0');
-        const minutes = String(start.getMinutes()).padStart(2, '0');
-        return {...appointment, localStart: `${localDate(start)}T${hours}:${minutes}`};
-      });
+      return result.value;
     },
     initialData: preview ? () => sampleAppointments(weekStart) : undefined,
     staleTime: preview ? Infinity : 30_000,

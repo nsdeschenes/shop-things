@@ -17,8 +17,8 @@ import {
   clockTime,
   dayEntries,
   durationLabel,
+  localDate,
   parseLocalDate,
-  startMinutes,
   weekDates,
   type Appointment,
 } from './appointmentsModel';
@@ -218,7 +218,9 @@ function AppointmentRow({
     : undefined;
   return (
     <div {...stylex.props(styles.row)}>
-      <span {...stylex.props(styles.time)}>{clockTime(startMinutes(appointment))}</span>
+      <span {...stylex.props(styles.time)}>
+        {clockTime(Date.parse(appointment.startAt))}
+      </span>
       <div {...stylex.props(styles.details)}>
         <strong>{appointment.name}</strong>
         <span {...stylex.props(styles.muted)}>
@@ -267,7 +269,7 @@ function WeekSchedule({
   const byDate = new Map<string, Appointment[]>(days.map(day => [day, []]));
   const visible: Appointment[] = [];
   for (const appointment of appointments) {
-    const bookings = byDate.get(appointment.localStart.slice(0, 10));
+    const bookings = byDate.get(localDate(new Date(appointment.startAt)));
     if (bookings) {
       bookings.push(appointment);
       visible.push(appointment);
@@ -318,7 +320,7 @@ function WeekSchedule({
                       onClick={() => onSelect(appointment.id, day)}
                     >
                       <span {...stylex.props(styles.time)}>
-                        {clockTime(startMinutes(appointment))}
+                        {clockTime(Date.parse(appointment.startAt))}
                       </span>
                       <strong>{appointment.name}</strong>
                       <span>{appointment.service}</span>
@@ -333,7 +335,7 @@ function WeekSchedule({
       <section {...stylex.props(styles.panel)} aria-label="Selected appointment">
         <h3 {...stylex.props(styles.panelTitle)}>
           {selected
-            ? dateLabel(selected.localStart.slice(0, 10), {
+            ? dateLabel(localDate(new Date(selected.startAt)), {
                 weekday: 'long',
                 month: 'long',
                 day: 'numeric',
@@ -382,7 +384,7 @@ function DaySchedule({date, appointments, customers, onChooseDay}: ScheduleProps
           <p {...stylex.props(styles.empty)}>No appointments booked this day.</p>
         ) : (
           entries.map(entry =>
-            entry.kind === 'appointment' ? (
+            'appointment' in entry ? (
               <AppointmentRow
                 key={entry.appointment.id}
                 appointment={entry.appointment}
@@ -393,7 +395,11 @@ function DaySchedule({date, appointments, customers, onChooseDay}: ScheduleProps
                 <span>
                   {clockTime(entry.start)} to {clockTime(entry.end)}
                 </span>
-                <strong>{durationLabel(entry.end - entry.start)} between bookings</strong>
+                <strong>
+                  {durationLabel(Math.floor((entry.end - entry.start) / 60_000)) ||
+                    '0 min'}{' '}
+                  between bookings
+                </strong>
               </div>
             )
           )
