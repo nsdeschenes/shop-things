@@ -13,7 +13,7 @@
     "dist:linux": "pnpm dist:linux:arm64",
     "dist:linux:x64": "pnpm build && pnpm --filter electron exec electron-builder --linux deb --x64 --publish never",
     "dist:linux:arm64": "pnpm build && pnpm --filter electron exec electron-builder --linux deb --arm64 --publish never",
-    "fix": "nub run lint:fix && nub run fmt",
+    "fix": "pnpm run lint:fix && pnpm run fmt",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
@@ -26,7 +26,8 @@
     "test:watch": "node --experimental-strip-types scripts/test-watch.ts",
     "prepare:backend": "node --experimental-strip-types scripts/prepare.ts",
     "test:renderer": "pnpm build && node acceptance/buildHarness.mjs && playwright test --config acceptance/playwright.config.ts",
-    "doctor": "pnpm --filter @shop-things/interface run doctor"
+    "doctor": "pnpm --filter @shop-things/interface run doctor",
+    "fallow:coverage": "pnpm --filter electron build:main && pnpm --workspace-concurrency=1 --filter \"./packages/*\" exec vitest run --testTimeout=20000 --coverage --coverage.reporter=json --coverage.include=\"src/**/*.{ts,tsx}\" --coverage.exclude=\"**/*.test.*\" --coverage.exclude=\"**/routeTree.gen.ts\""
   },
   "devDependencies": {
     "@e18e/eslint-plugin": "^0.8.1",
@@ -37,10 +38,13 @@
     "@tanstack/eslint-plugin-query": "^5.104.0",
     "@tanstack/eslint-plugin-router": "^1.162.0",
     "@types/node": "^26",
+    "@vitest/coverage-v8": "5.0.2",
     "@vitest/eslint-plugin": "^1.6.27",
-    "concurrently": "^9.2.1",
     "eslint-plugin-jest-dom": "^5.10.1",
     "eslint-plugin-testing-library": "^7.16.2",
+    "fallow": "3.52.0",
+    "fallow-similar-code": "3.52.0",
+    "fallow-type-aware": "3.52.0",
     "oxfmt": "^0.70.0",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2003",

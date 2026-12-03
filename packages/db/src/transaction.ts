@@ -1,4 +1,5 @@
 import {Effect} from 'effect';
+import type {Cause} from 'effect';
 
 import type {AppDatabase} from './database.js';
 import {native} from './failure.js';
@@ -22,30 +23,16 @@ export function transaction<A>(
   return Effect.uninterruptibleMask(restore =>
     Effect.gen(function* () {
       yield* native(() => db.run(begin));
-      const result = yield* restore(body).pipe(
-        Effect.catchCause(cause =>
-          native(() => db.run('ROLLBACK')).pipe(
-            Effect.flatMap(() => Effect.failCause(cause))
-          )
-        )
+      const rollback = native(() => db.run('ROLLBACK'));
+      const rollbackAfterFailure = Effect.catchCause(
+        (cause: Cause.Cause<DatabaseFailure>) =>
+          rollback.pipe(Effect.flatMap(() => Effect.failCause(cause)))
       );
+      const result = yield* restore(body).pipe(rollbackAfterFailure);
       if (rollbackResult(result)) {
-        const rollback = native(() => db.run('ROLLBACK'));
-        yield* retryRollbackFailure
-          ? rollback.pipe(
-              Effect.catchCause(cause =>
-                rollback.pipe(Effect.flatMap(() => Effect.failCause(cause)))
-              )
-            )
-          : rollback;
+        yield* retryRollbackFailure ? rollback.pipe(rollbackAfterFailure) : rollback;
       } else {
-        yield* native(() => db.run('COMMIT')).pipe(
-          Effect.catchCause(cause =>
-            native(() => db.run('ROLLBACK')).pipe(
-              Effect.flatMap(() => Effect.failCause(cause))
-            )
-          )
-        );
+        yield* native(() => db.run('COMMIT')).pipe(rollbackAfterFailure);
       }
 
       return result;

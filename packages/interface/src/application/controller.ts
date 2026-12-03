@@ -42,7 +42,7 @@ declare module '@tanstack/react-query' {
   }
 }
 
-export const obsolete = {status: 'obsolete'} as const;
+const obsolete = {status: 'obsolete'} as const;
 const unavailable = {
   status: 'error',
   error: {

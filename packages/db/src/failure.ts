@@ -19,7 +19,7 @@ export class DatabaseNativeError {
 
 export type DatabaseFailure = DatabaseError | DatabaseNativeError;
 
-export function databaseFailure(error: unknown): DatabaseFailure {
+function databaseFailure(error: unknown): DatabaseFailure {
   return error instanceof DatabaseError ? error : new DatabaseNativeError(error);
 }
 

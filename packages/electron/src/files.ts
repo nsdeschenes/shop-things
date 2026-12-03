@@ -6,7 +6,7 @@ import {basename, dirname, join} from 'node:path';
 import type {CustomerData} from '@shop-things/db';
 import {Effect, Exit} from 'effect';
 
-import {NativeFailure, native, originalCause, runBoundary} from './effectBoundary.js';
+import {NativeFailure, native, originalCause} from './effectBoundary.js';
 
 const customerFields = [
   'customerNumber',
@@ -24,13 +24,6 @@ const customerFields = [
   'donate',
   'comments',
 ] as const;
-
-export function writeCustomerCsv(
-  destination: string,
-  records: CustomerData[]
-): Promise<void> {
-  return runBoundary(writeCustomerCsvEffect(destination, records));
-}
 
 export function writeCustomerCsvEffect(
   destination: string,
@@ -67,10 +60,6 @@ export function temporaryPath(destination: string): string {
   return join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
 }
 
-export function removeDatabaseFile(path: string): Promise<void> {
-  return runBoundary(removeDatabaseFileEffect(path));
-}
-
 export function removeDatabaseFileEffect(
   path: string
 ): Effect.Effect<void, NativeFailure> {
@@ -79,10 +68,6 @@ export function removeDatabaseFileEffect(
       yield* native(() => rm(path + suffix, {force: true}));
     }
   });
-}
-
-export function copyBackup(source: string, destination: string): Promise<void> {
-  return runBoundary(copyBackupEffect(source, destination));
 }
 
 export function copyBackupEffect(

@@ -5,7 +5,7 @@ import {basename} from 'node:path';
 import type {ImportReview, ImportRow} from '@shop-things/contract';
 import {Effect, Exit} from 'effect';
 
-import {NativeFailure, native, runBoundary} from './effectBoundary.js';
+import {NativeFailure, native} from './effectBoundary.js';
 
 const fields = [
   'customerNumber',
@@ -98,10 +98,6 @@ function parseCsv(text: string): string[][] {
 
   finish();
   return records;
-}
-
-export function readCustomerImport(path: string, session: string): Promise<ImportReview> {
-  return runBoundary(readCustomerImportEffect(path, session));
 }
 
 export function readCustomerImportEffect(

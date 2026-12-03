@@ -1,0 +1,4 @@
+minimumVersion = "3.52.0"
+
+[mutation]
+runner = "vitest"

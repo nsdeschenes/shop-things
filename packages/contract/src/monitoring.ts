@@ -352,7 +352,7 @@ const customerAttributeNames = [
   'donate',
 ] as const;
 
-export function scrubPrivateAttributes(attributes: Record<string, unknown>): void {
+function scrubPrivateAttributes(attributes: Record<string, unknown>): void {
   for (const key of Object.keys(attributes)) {
     if (
       privateAttributes.has(key) ||

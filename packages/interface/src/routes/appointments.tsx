@@ -16,7 +16,7 @@ import {
   weekDates,
 } from '../components/appointments/appointmentsModel';
 
-export const appointmentsSearchSchema = z.object({
+const appointmentsSearchSchema = z.object({
   date: z.iso.date().optional().catch(undefined),
   view: z.enum(['week', 'day']).optional().catch(undefined),
 });

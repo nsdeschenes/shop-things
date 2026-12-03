@@ -21,6 +21,8 @@ on:
       - '.gitignore'
       - '.oxlintrc.json'
       - '.oxfmtrc.json'
+      - '.fallowrc.json'
+      - 'fallow-rules.json'
       - '.craft.yml'
       - '.github/workflows/desktop.yml'
       - '.github/workflows/prepare-release.yml'
@@ -46,6 +48,8 @@ on:
       - '.gitignore'
       - '.oxlintrc.json'
       - '.oxfmtrc.json'
+      - '.fallowrc.json'
+      - 'fallow-rules.json'
       - '.craft.yml'
       - '.github/workflows/desktop.yml'
       - '.github/workflows/prepare-release.yml'
@@ -90,6 +94,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -113,6 +120,40 @@ jobs:
             run: pnpm typecheck
           - name: React Doctor
             run: pnpm run doctor --scope full --blocking error --no-score --yes
+          - name: Fallow
+            env:
+              BASE_SHA: ${{ github.event.pull_request.base.sha }}
+              FALLOW_TELEMETRY_DISABLED: '1'
+            run: |
+              pnpm fallow doctor
+              pnpm fallow security --format github-summary >> "$GITHUB_STEP_SUMMARY"
+              pnpm fallow flags --retirement --format markdown >> "$GITHUB_STEP_SUMMARY"
+
+              if [ -z "$BASE_SHA" ]; then
+                report="$RUNNER_TEMP/fallow-workspace.json"
+                pnpm fallow --format json > "$report"
+                echo "This whole-workspace report is advisory." >> "$GITHUB_STEP_SUMMARY"
+                pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+                pnpm fallow health --css --report-only --format markdown >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+
+              gate=new-only
+              if ! git cat-file -e "$BASE_SHA:.fallowrc.json" 2>/dev/null; then
+                gate=all
+              fi
+              report="$RUNNER_TEMP/fallow-audit.json"
+              status=0
+              pnpm fallow audit --base "$BASE_SHA" --gate "$gate" --format json > "$report" || status=$?
+              if [ "$status" -gt 1 ]; then
+                exit "$status"
+              fi
+              pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+              if [ "$gate" = all ]; then
+                echo "Fallow policy is new to this branch. The first audit is advisory." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              exit "$status"
 
   unit-tests:
     name: Unit tests
