@@ -160,6 +160,104 @@ function hasControlCharacters(source: string) {
   return false;
 }
 
+function wordToken(word: string): Token | undefined {
+  const upper = word.toUpperCase();
+  if (keywords.has(upper)) {
+    return {kind: 'word', value: upper};
+  }
+
+  const name = identifiers.get(word.toLowerCase());
+  if (name) {
+    return {kind: 'identifier', value: name};
+  }
+
+  if (savepoint.test(word)) {
+    return {kind: 'identifier', value: 'sp'};
+  }
+}
+
+function quotedToken(
+  source: string,
+  quote: string,
+  blob: boolean
+): {token: Token; length: number} | undefined {
+  const closing = quote === '[' ? ']' : quote;
+  let end = blob ? 2 : 1;
+  let contents = '';
+  while (end < source.length) {
+    if (source[end] !== closing) {
+      contents += source[end];
+      end += 1;
+      continue;
+    }
+
+    if (quote !== '[' && source[end + 1] === closing) {
+      contents += closing;
+      end += 2;
+      continue;
+    }
+
+    if (blob && !blobContents.test(contents)) {
+      return;
+    }
+
+    const length = end + 1;
+    if (quote === "'") {
+      return {token: {kind: 'value', value: '?'}, length};
+    }
+
+    const name = identifiers.get(contents.toLowerCase());
+    if (name) {
+      return {token: {kind: 'identifier', value: name}, length};
+    }
+
+    return;
+  }
+}
+
+function triviaLength(source: string): number | undefined {
+  const whitespace = whitespacePattern.exec(source);
+  if (whitespace) {
+    return whitespace[0].length;
+  }
+
+  if (source.startsWith('--')) {
+    const end = source.search(newlinePattern);
+    return end < 0 ? source.length : end;
+  }
+
+  if (source.startsWith('/*')) {
+    const end = source.indexOf('*/', 2);
+    return end < 0 ? undefined : end + 2;
+  }
+
+  return 0;
+}
+
+function nextToken(source: string): {token: Token; length: number} | undefined {
+  const blob = blobPrefix.test(source);
+  const quote = blob ? "'" : source[0];
+  if (quote === "'" || quote === '"' || quote === '`' || quote === '[') {
+    return quotedToken(source, quote, blob);
+  }
+
+  const value = parameter.exec(source) ?? numberLiteral.exec(source);
+  if (value) {
+    return {token: {kind: 'value', value: '?'}, length: value[0].length};
+  }
+
+  const word = bareWord.exec(source);
+  if (word) {
+    const token = wordToken(word[0]);
+    return token ? {token, length: word[0].length} : undefined;
+  }
+
+  const operator = operators.has(source.slice(0, 2)) ? source.slice(0, 2) : source[0]!;
+  if (operators.has(operator)) {
+    return {token: {kind: 'operator', value: operator}, length: operator.length};
+  }
+}
+
 function tokenize(source: string): Token[] | undefined {
   if (source.length > 16384 || hasControlCharacters(source)) {
     return;
@@ -173,115 +271,27 @@ function tokenize(source: string): Token[] | undefined {
     }
 
     const rest = source.slice(position);
-    const whitespace = whitespacePattern.exec(rest);
-    if (whitespace) {
-      position += whitespace[0].length;
-      continue;
+    const skipped = triviaLength(rest);
+    if (skipped === undefined) {
+      return;
     }
 
-    if (rest.startsWith('--')) {
-      const end = rest.search(newlinePattern);
-      position += end < 0 ? rest.length : end;
-      continue;
-    }
-
-    if (rest.startsWith('/*')) {
-      const end = rest.indexOf('*/', 2);
-      if (end < 0) {
-        return;
-      }
-
-      position += end + 2;
-      continue;
-    }
-
-    const blob = blobPrefix.test(rest);
-    const quote = blob ? "'" : rest[0];
-    if (quote === "'" || quote === '"' || quote === '`' || quote === '[') {
-      const closing = quote === '[' ? ']' : quote;
-      let end = blob ? 2 : 1;
-      let contents = '';
-      let closed = false;
-      while (end < rest.length) {
-        if (rest[end] === closing) {
-          if (quote !== '[' && rest[end + 1] === closing) {
-            contents += closing;
-            end += 2;
-            continue;
-          }
-
-          end += 1;
-          closed = true;
-          break;
-        }
-
-        contents += rest[end];
-        end += 1;
-      }
-
-      if (!closed || (blob && !blobContents.test(contents))) {
-        return;
-      }
-
-      if (quote === "'") {
-        tokens.push({kind: 'value', value: '?'});
-      } else {
-        const name = identifiers.get(contents.toLowerCase());
-        if (!name) {
-          return;
-        }
-
-        tokens.push({kind: 'identifier', value: name});
-      }
-
-      position += end;
-      continue;
-    }
-
-    const binding = parameter.exec(rest);
-    if (binding) {
-      tokens.push({kind: 'value', value: '?'});
-      position += binding[0].length;
-      continue;
-    }
-
-    const numeric = numberLiteral.exec(rest);
-    if (numeric) {
-      tokens.push({kind: 'value', value: '?'});
-      position += numeric[0].length;
-      continue;
-    }
-
-    const word = bareWord.exec(rest);
-    if (word) {
-      const upper = word[0].toUpperCase();
-      const name = identifiers.get(word[0].toLowerCase());
-      if (keywords.has(upper)) {
-        tokens.push({kind: 'word', value: upper});
-      } else if (name) {
-        tokens.push({kind: 'identifier', value: name});
-      } else if (savepoint.test(word[0])) {
-        tokens.push({kind: 'identifier', value: 'sp'});
-      } else {
-        return;
-      }
-
-      position += word[0].length;
+    if (skipped > 0) {
+      position += skipped;
       continue;
     }
 
     if (rest[0] === ';' && trailingTerminator.test(rest)) {
-      position = source.length;
-      continue;
+      return tokens;
     }
 
-    const operator = operators.has(rest.slice(0, 2)) ? rest.slice(0, 2) : rest[0]!;
-    if (!operators.has(operator)) {
+    const next = nextToken(rest);
+    if (!next) {
       return;
     }
 
-    tokens.push({kind: 'operator', value: operator});
-    position += operator.length;
+    tokens.push(next.token);
+    position += next.length;
   }
 
   return tokens;
@@ -330,6 +340,36 @@ class QueryShape {
       work();
     }
   }
+  private parenthesizedExpression() {
+    if (this.peek('SELECT')) {
+      this.select();
+    } else {
+      this.expression();
+    }
+
+    this.require(')');
+  }
+  private unaryExpression() {
+    const prefix = this.tokens[this.position - 1]!;
+    if (prefix.kind === 'operator' && this.tokens[this.position]?.kind === 'value') {
+      prefix.value = '';
+    }
+
+    this.atom();
+  }
+  private functionCall() {
+    const name = this.tokens[this.position++]!.value;
+    this.require('(');
+    if (name === 'CAST') {
+      this.expression();
+      this.require('AS');
+      this.require('TEXT');
+    } else {
+      this.list(() => this.expression());
+    }
+
+    this.require(')');
+  }
   private atom() {
     if (++this.depth > 32) {
       throw new Error();
@@ -337,47 +377,41 @@ class QueryShape {
 
     try {
       if (this.take('(')) {
-        if (this.peek('SELECT')) {
-          this.select();
-        } else {
-          this.expression();
-        }
-
-        this.require(')');
-      } else if (this.take('-') || this.take('+') || this.take('NOT')) {
-        const prefix = this.tokens[this.position - 1]!;
-        if (prefix.kind === 'operator' && this.tokens[this.position]?.kind === 'value') {
-          prefix.value = '';
-        }
-
-        this.atom();
-      } else if (this.tokens[this.position]?.kind === 'value') {
-        this.position += 1;
-      } else if (this.take('NULL') || this.take('TRUE') || this.take('FALSE')) {
-        this.tokens[this.position - 1] = {kind: 'value', value: '?'};
-      } else if (this.take('*')) {
+        this.parenthesizedExpression();
         return;
-      } else if (functions.has(this.tokens[this.position]?.value ?? '')) {
-        const name = this.tokens[this.position++]!.value;
-        this.require('(');
-        if (name === 'CAST') {
-          this.expression();
-          this.require('AS');
-          this.require('TEXT');
-        } else {
-          this.list(() => this.expression());
+      }
+
+      if (this.take('-') || this.take('+') || this.take('NOT')) {
+        this.unaryExpression();
+        return;
+      }
+
+      if (this.tokens[this.position]?.kind === 'value') {
+        this.position += 1;
+        return;
+      }
+
+      if (this.take('NULL') || this.take('TRUE') || this.take('FALSE')) {
+        this.tokens[this.position - 1] = {kind: 'value', value: '?'};
+        return;
+      }
+
+      if (this.take('*')) {
+        return;
+      }
+
+      if (functions.has(this.tokens[this.position]?.value ?? '')) {
+        this.functionCall();
+        return;
+      }
+
+      const name = this.identifier();
+      if (this.take('.')) {
+        if (!tables.has(name)) {
+          throw new Error();
         }
 
-        this.require(')');
-      } else {
-        const name = this.identifier();
-        if (this.take('.')) {
-          if (!tables.has(name)) {
-            throw new Error();
-          }
-
-          this.identifier();
-        }
+        this.identifier();
       }
     } finally {
       this.depth -= 1;
@@ -467,9 +501,7 @@ class QueryShape {
       }
     }
 
-    if (this.take('WHERE')) {
-      this.expression();
-    }
+    this.where();
 
     if (this.take('UNION')) {
       this.require('ALL');
@@ -493,107 +525,136 @@ class QueryShape {
       }
     }
   }
-  parse(operation: QueryOperation) {
-    if (operation === 'SELECT') {
-      this.select();
-    } else if (operation === 'INSERT') {
-      this.require('INSERT');
-      this.require('INTO');
-      this.table();
-      if (this.take('(')) {
-        this.list(() => this.identifier());
-        this.require(')');
-      }
+  private where() {
+    if (this.take('WHERE')) {
+      this.expression();
+    }
+  }
+  private returning() {
+    if (this.take('RETURNING')) {
+      this.list(() => this.expression());
+    }
+  }
+  private insert() {
+    this.require('INSERT');
+    this.require('INTO');
+    this.table();
+    if (this.take('(')) {
+      this.list(() => this.identifier());
+      this.require(')');
+    }
 
-      if (this.take('VALUES')) {
-        this.list(() => {
-          this.require('(');
-          this.list(() => this.expression());
-          this.require(')');
-        });
-      } else {
-        this.select();
-      }
-
-      if (this.take('RETURNING')) {
-        this.list(() => this.expression());
-      }
-    } else if (operation === 'UPDATE') {
-      this.require('UPDATE');
-      this.table();
-      this.require('SET');
+    if (this.take('VALUES')) {
       this.list(() => {
-        this.identifier();
-        this.require('=');
-        this.expression();
+        this.require('(');
+        this.list(() => this.expression());
+        this.require(')');
       });
-      if (this.take('WHERE')) {
-        this.expression();
-      }
+    } else {
+      this.select();
+    }
 
-      if (this.take('RETURNING')) {
-        this.list(() => this.expression());
-      }
-    } else if (operation === 'DELETE') {
-      this.require('DELETE');
-      this.require('FROM');
-      this.table();
-      if (this.take('WHERE')) {
-        this.expression();
-      }
+    this.returning();
+  }
+  private update() {
+    this.require('UPDATE');
+    this.table();
+    this.require('SET');
+    this.list(() => {
+      this.identifier();
+      this.require('=');
+      this.expression();
+    });
+    this.where();
+    this.returning();
+  }
+  private delete() {
+    this.require('DELETE');
+    this.require('FROM');
+    this.table();
+    this.where();
+    this.returning();
+  }
+  private pragma() {
+    this.require('PRAGMA');
+    const pragma = this.tokens[this.position++]?.value;
+    if (!['TABLE_INFO', 'INDEX_LIST', 'INDEX_INFO'].includes(pragma ?? '')) {
+      throw new Error();
+    }
 
-      if (this.take('RETURNING')) {
-        this.list(() => this.expression());
-      }
-    } else if (operation === 'VACUUM') {
-      this.require('VACUUM');
-      if (this.take('INTO')) {
-        this.require('?');
-      }
-    } else if (operation === 'PRAGMA') {
-      this.require('PRAGMA');
-      const pragma = this.tokens[this.position++]?.value;
-      if (!['TABLE_INFO', 'INDEX_LIST', 'INDEX_INFO'].includes(pragma ?? '')) {
+    this.require('(');
+    if (pragma === 'INDEX_INFO') {
+      if (this.identifier() !== 'customers_customer_number_unique') {
         throw new Error();
       }
 
-      this.require('(');
-      if (pragma === 'INDEX_INFO') {
-        if (this.identifier() !== 'customers_customer_number_unique') {
-          throw new Error();
-        }
+      this.collections.add('customers');
+    } else {
+      this.table();
+    }
 
-        this.collections.add('customers');
-      } else {
-        this.table();
+    this.require(')');
+  }
+  private begin() {
+    this.require('BEGIN');
+    for (const mode of ['DEFERRED', 'IMMEDIATE', 'EXCLUSIVE', 'CONCURRENT']) {
+      if (this.take(mode)) {
+        break;
       }
+    }
 
-      this.require(')');
-    } else if (operation === 'BEGIN') {
-      this.require('BEGIN');
-      for (const mode of ['DEFERRED', 'IMMEDIATE', 'EXCLUSIVE', 'CONCURRENT']) {
-        if (this.take(mode)) {
-          break;
-        }
-      }
-
-      this.take('TRANSACTION');
-    } else if (operation === 'COMMIT') {
-      this.require('COMMIT');
-      this.take('TRANSACTION');
-    } else if (['ROLLBACK', 'SAVEPOINT', 'RELEASE'].includes(operation)) {
-      this.require(operation);
-      const named = operation !== 'ROLLBACK' || this.take('TO');
-      if (named) {
-        this.take('SAVEPOINT');
-        if (this.tokens[this.position++]?.value !== 'sp') {
-          throw new Error();
-        }
-      } else {
-        this.take('TRANSACTION');
+    this.take('TRANSACTION');
+  }
+  private savepoint(operation: 'ROLLBACK' | 'SAVEPOINT' | 'RELEASE') {
+    this.require(operation);
+    const named = operation !== 'ROLLBACK' || this.take('TO');
+    if (named) {
+      this.take('SAVEPOINT');
+      if (this.tokens[this.position++]?.value !== 'sp') {
+        throw new Error();
       }
     } else {
-      throw new Error();
+      this.take('TRANSACTION');
+    }
+  }
+  parse(operation: QueryOperation) {
+    switch (operation) {
+      case 'SELECT':
+        this.select();
+        break;
+      case 'INSERT':
+        this.insert();
+        break;
+      case 'UPDATE':
+        this.update();
+        break;
+      case 'DELETE':
+        this.delete();
+        break;
+      case 'VACUUM':
+        this.require('VACUUM');
+        if (this.take('INTO')) {
+          this.require('?');
+        }
+
+        break;
+      case 'PRAGMA':
+        this.pragma();
+        break;
+      case 'BEGIN':
+        this.begin();
+        break;
+      case 'COMMIT':
+        this.require('COMMIT');
+        this.take('TRANSACTION');
+        break;
+      case 'ROLLBACK':
+      case 'SAVEPOINT':
+      case 'RELEASE':
+        this.savepoint(operation);
+        break;
+      default:
+        throw new Error();
     }
 
     if (this.position !== this.tokens.length) {

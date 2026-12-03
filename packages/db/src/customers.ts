@@ -19,6 +19,22 @@ const textFields = [
   'comments',
 ] as const;
 
+const customerDefaults = {
+  firstName: '',
+  lastName: '',
+  address: '',
+  city: '',
+  province: '',
+  postalCode: '',
+  phone: '',
+  email: '',
+  comments: '',
+  stock: 0,
+  balance: 0,
+  previousBalance: 0,
+  donate: false,
+};
+
 export interface CustomerValues {
   firstName?: string;
   lastName?: string;
@@ -110,6 +126,44 @@ function normalize(row: Row): CustomerData {
   };
 }
 
+function validateField(key: string, value: unknown): void {
+  if ((textFields as readonly string[]).includes(key)) {
+    if (typeof value !== 'string') {
+      throw new DatabaseError('VALIDATION', `${key} must be text`);
+    }
+
+    return;
+  }
+
+  switch (key) {
+    case 'stock':
+    case 'customerNumber':
+      if (
+        typeof value !== 'number' ||
+        !Number.isSafeInteger(value) ||
+        value < (key === 'stock' ? 0 : 1)
+      ) {
+        throw new DatabaseError('VALIDATION', `${key} must be a safe whole number`);
+      }
+
+      break;
+    case 'donate':
+    case 'hasPickup':
+      if (typeof value !== 'boolean') {
+        throw new DatabaseError(
+          'VALIDATION',
+          key === 'donate' ? 'Donate must be boolean' : 'Has pickup must be boolean'
+        );
+      }
+
+      break;
+    case 'balance':
+    case 'previousBalance':
+      money(value);
+      break;
+  }
+}
+
 function validate(values: CustomerChanges, creation: boolean) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) {
     throw new DatabaseError('VALIDATION', 'Customer values must be an object');
@@ -129,29 +183,7 @@ function validate(values: CustomerChanges, creation: boolean) {
       throw new DatabaseError('VALIDATION', `Unknown customer field: ${key}`);
     }
 
-    if ((textFields as readonly string[]).includes(key) && typeof value !== 'string') {
-      throw new DatabaseError('VALIDATION', `${key} must be text`);
-    }
-
-    if (
-      (key === 'stock' || key === 'customerNumber') &&
-      (typeof value !== 'number' ||
-        !Number.isSafeInteger(value) ||
-        value < (key === 'stock' ? 0 : 1))
-    ) {
-      throw new DatabaseError('VALIDATION', `${key} must be a safe whole number`);
-    }
-
-    if ((key === 'donate' || key === 'hasPickup') && typeof value !== 'boolean') {
-      throw new DatabaseError(
-        'VALIDATION',
-        key === 'donate' ? 'Donate must be boolean' : 'Has pickup must be boolean'
-      );
-    }
-
-    if (key === 'balance' || key === 'previousBalance') {
-      money(value);
-    }
+    validateField(key, value);
   }
 
   const {balance, previousBalance, ...rest} = values;
@@ -180,6 +212,27 @@ function verifyMoney(row: Row, values: CustomerValues) {
       );
     }
   }
+}
+
+function persistedCustomer(
+  db: AppDatabase,
+  id: number,
+  values: CustomerValues,
+  missingMessage: string
+): Effect.Effect<CustomerData, DatabaseFailure> {
+  return Effect.gen(function* () {
+    const [stored] = yield* native(() =>
+      db.select().from(customers).where(eq(customers.id, id))
+    );
+    if (!stored) {
+      return yield* attempt(() => {
+        throw new Error(missingMessage);
+      });
+    }
+
+    yield* attempt(() => verifyMoney(stored, values));
+    return normalize(stored);
+  });
 }
 
 function translateError(error: DatabaseFailure): DatabaseFailure {
@@ -251,19 +304,7 @@ export function createCustomer(
           db
             .insert(customers)
             .values({
-              firstName: '',
-              lastName: '',
-              address: '',
-              city: '',
-              province: '',
-              postalCode: '',
-              phone: '',
-              email: '',
-              comments: '',
-              stock: 0,
-              balance: 0,
-              previousBalance: 0,
-              donate: false,
+              ...customerDefaults,
               ...parsed,
               customerNumber: sql`(select min(candidate) from (select 1 as candidate union all select customerNumber + 1 from customers where customerNumber >= 1) where candidate not in (select customerNumber from customers where customerNumber is not null))`,
             })
@@ -275,17 +316,12 @@ export function createCustomer(
           });
         }
 
-        const [stored] = yield* native(() =>
-          db.select().from(customers).where(eq(customers.id, row.id))
+        return yield* persistedCustomer(
+          db,
+          row.id,
+          values,
+          'Customer insert was not persisted'
         );
-        if (!stored) {
-          return yield* attempt(() => {
-            throw new Error('Customer insert was not persisted');
-          });
-        }
-
-        yield* attempt(() => verifyMoney(stored, values));
-        return normalize(stored);
       })
     ).pipe(Effect.mapError(translateError));
   });
@@ -319,19 +355,7 @@ export function importCustomerBatch(
           db
             .insert(customers)
             .values({
-              firstName: '',
-              lastName: '',
-              address: '',
-              city: '',
-              province: '',
-              postalCode: '',
-              phone: '',
-              email: '',
-              comments: '',
-              stock: 0,
-              balance: 0,
-              previousBalance: 0,
-              donate: false,
+              ...customerDefaults,
               ...parsed,
               customerNumber,
             })
@@ -343,17 +367,14 @@ export function importCustomerBatch(
           });
         }
 
-        const [stored] = yield* native(() =>
-          db.select().from(customers).where(eq(customers.id, row.id))
+        added.push(
+          yield* persistedCustomer(
+            db,
+            row.id,
+            value,
+            'Imported customer was not persisted'
+          )
         );
-        if (!stored) {
-          return yield* attempt(() => {
-            throw new Error('Imported customer was not persisted');
-          });
-        }
-
-        yield* attempt(() => verifyMoney(stored, value));
-        added.push(normalize(stored));
       }
 
       return added;
@@ -407,17 +428,12 @@ export function updateCustomer(
           );
         }
 
-        const [stored] = yield* native(() =>
-          db.select().from(customers).where(eq(customers.id, row.id))
+        return yield* persistedCustomer(
+          db,
+          row.id,
+          changes,
+          'Customer update was not persisted'
         );
-        if (!stored) {
-          return yield* attempt(() => {
-            throw new Error('Customer update was not persisted');
-          });
-        }
-
-        yield* attempt(() => verifyMoney(stored, changes));
-        return normalize(stored);
       })
     ).pipe(Effect.mapError(translateError));
   });

@@ -4,6 +4,7 @@ import * as stylex from '@stylexjs/stylex';
 
 import formContexts from '../../forms/formContexts';
 import inputStyles from '../input/inputStyles';
+import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
 type Props = {label: string; style?: stylex.StyleXStyles};
@@ -12,14 +13,7 @@ export default function NumberField({label, style}: Props) {
   const field = formContexts.useFieldContext<number | null>();
 
   return (
-    <Field.Root
-      name={field.name}
-      dirty={field.state.meta.isDirty}
-      touched={field.state.meta.isTouched}
-      invalid={!field.state.meta.isValid}
-      {...stylex.props(styles.field, style)}
-    >
-      <Field.Label {...stylex.props(styles.label)}>{label}</Field.Label>
+    <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>
       <BaseNumberField.Root
         name={field.name}
         value={field.state.value}
@@ -36,6 +30,6 @@ export default function NumberField({label, style}: Props) {
           {field.state.meta.errors.map(error => error?.message).join(' ')}
         </Field.Error>
       )}
-    </Field.Root>
+    </FieldLayout>
   );
 }

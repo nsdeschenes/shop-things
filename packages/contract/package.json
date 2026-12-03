@@ -16,10 +16,6 @@
       "types": "./dist/schemas.d.ts",
       "default": "./dist/schemas.js"
     },
-    "./bridge": {
-      "types": "./dist/bridge.d.ts",
-      "default": "./dist/bridge.js"
-    },
     "./monitoring": {
       "types": "./dist/monitoring.d.ts",
       "default": "./dist/monitoring.js"

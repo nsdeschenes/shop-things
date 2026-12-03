@@ -235,8 +235,9 @@ async function installMonitoringProbes() {
   const {native} = await import('../packages/electron/dist/effectBoundary.js');
   const {effectDatabaseOperations} = await import('../packages/electron/dist/backend.js');
   const database = {...effectDatabaseOperations};
-  const {getActiveSpan, spanToJSON, getClient} =
-    await import('../packages/electron/node_modules/@sentry/electron/main/index.js');
+  const {getActiveSpan, spanToJSON, getClient} = await import(
+    requireElectron.resolve('@sentry/electron/main')
+  );
   function listCustomers(...args) {
     return Effect.gen(function* () {
       const probe = globalThis.acceptanceQueryProbe;

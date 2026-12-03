@@ -1,4 +1,5 @@
 import type {
+  Client,
   ContractError,
   CreateCustomerInput,
   CustomerReference,
@@ -6,6 +7,7 @@ import type {
   UpdateCustomerInput,
 } from '@shop-things/contract';
 import {CancelledError, mutationOptions, queryOptions} from '@tanstack/react-query';
+import type {QueryFunctionContext} from '@tanstack/react-query';
 
 import type {Application, RequestScope} from './controller';
 
@@ -34,13 +36,13 @@ const readOptions = {
   refetchOnMount: true,
 } as const;
 
-function unwrap<T>(
-  result:
-    | {status: 'success'; value: T}
-    | {status: 'error'; error: ContractError}
-    | {status: 'cancelled'}
-    | {status: 'obsolete'}
-): T {
+type CustomerResult<T> =
+  | {status: 'success'; value: T}
+  | {status: 'error'; error: ContractError}
+  | {status: 'cancelled'}
+  | {status: 'obsolete'};
+
+function unwrap<T>(result: CustomerResult<T>): T {
   if (result.status === 'success') {
     return result.value;
   }
@@ -53,6 +55,30 @@ function unwrap<T>(
   throw new CancelledError({silent: true, revert: true});
 }
 
+function customerReadOptions<T>(
+  application: Application,
+  session: string,
+  options: {
+    operation: (client: Client) => Promise<CustomerResult<T>>;
+    scope: RequestScope;
+    defaultCoalesceKey?: string;
+  }
+) {
+  return {
+    ...readOptions,
+    // Scope controls request lifetime, not saved customer cache identity.
+    meta: {requestScope: options.scope},
+    queryFn: async ({signal, meta}: QueryFunctionContext) =>
+      unwrap(
+        await application.read(session, options.operation, {
+          ...meta?.requestScope,
+          signal,
+          coalesceKey: meta?.requestScope?.coalesceKey ?? options.defaultCoalesceKey,
+        })
+      ),
+  };
+}
+
 export function customerListOptions(
   application: Application,
   session: string,
@@ -60,22 +86,12 @@ export function customerListOptions(
   scope: RequestScope = {}
 ) {
   return queryOptions({
-    ...readOptions,
-    // Scope controls request lifetime, not saved customer cache identity.
     queryKey: customerKeys.list(session, query),
-    meta: {requestScope: scope},
-    queryFn: async ({signal, meta}) =>
-      unwrap(
-        await application.read(
-          session,
-          client => client.customers.list({session, query}),
-          {
-            ...meta?.requestScope,
-            signal,
-            coalesceKey: meta?.requestScope?.coalesceKey ?? 'customers:list',
-          }
-        )
-      ),
+    ...customerReadOptions(application, session, {
+      operation: client => client.customers.list({session, query}),
+      scope,
+      defaultCoalesceKey: 'customers:list',
+    }),
   });
 }
 
@@ -86,17 +102,11 @@ export function customerDetailOptions(
   scope: RequestScope = {}
 ) {
   return queryOptions({
-    ...readOptions,
-    // Scope controls request lifetime, not saved customer cache identity.
     queryKey: customerKeys.detail(session, id),
-    meta: {requestScope: scope},
-    queryFn: async ({signal, meta}) =>
-      unwrap(
-        await application.read(session, client => client.customers.get({session, id}), {
-          ...meta?.requestScope,
-          signal,
-        })
-      ),
+    ...customerReadOptions(application, session, {
+      operation: client => client.customers.get({session, id}),
+      scope,
+    }),
   });
 }
 

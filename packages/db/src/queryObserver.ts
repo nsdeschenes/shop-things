@@ -6,6 +6,30 @@ import type {QueryObserver, SafeQueryDetails, QueryMethod} from './queryTelemetr
 type Statement = Awaited<ReturnType<Database['prepare']>>;
 const executionMethods = new Set(['run', 'all', 'get']);
 
+type Method = (...args: unknown[]) => unknown;
+
+function methodFacade<T extends object>(
+  target: T,
+  wrap: (method: Method, property: PropertyKey, facade: T) => Method
+): T {
+  const methods = new Map<PropertyKey, Method>();
+  const facade = new Proxy(target, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== 'function' || property === 'constructor') {
+        return value;
+      }
+
+      if (!methods.has(property)) {
+        methods.set(property, wrap(value as Method, property, facade));
+      }
+
+      return methods.get(property);
+    },
+  });
+  return facade;
+}
+
 export function observeQueries(client: Database, observer: QueryObserver): Database {
   async function execute<T>(
     details: SafeQueryDetails,
@@ -32,68 +56,41 @@ export function observeQueries(client: Database, observer: QueryObserver): Datab
 
   function statementFacade(statement: Statement, source: unknown): Statement {
     const details = safeQueryDetails(source, 'run');
-    const methods = new Map<PropertyKey, unknown>();
-    const facade = new Proxy(statement, {
-      get(target, property) {
-        const value = Reflect.get(target, property, target);
-        if (typeof value !== 'function' || property === 'constructor') {
-          return value;
-        }
-
-        if (!methods.has(property)) {
-          methods.set(
-            property,
-            executionMethods.has(String(property))
-              ? (...args: unknown[]) =>
-                  execute({...details, method: property as QueryMethod}, () =>
-                    Reflect.apply(value, target, args)
-                  )
-              : (...args: unknown[]) => {
-                  const result = Reflect.apply(value, target, args);
-                  return result === target ? facade : result;
-                }
+    return methodFacade(statement, (method, property, facade) => {
+      if (executionMethods.has(String(property))) {
+        return (...args: unknown[]) =>
+          execute({...details, method: property as QueryMethod}, () =>
+            Reflect.apply(method, statement, args)
           );
-        }
+      }
 
-        return methods.get(property);
-      },
+      return (...args: unknown[]) => {
+        const result = Reflect.apply(method, statement, args);
+        return result === statement ? facade : result;
+      };
     });
-    return facade;
   }
 
-  const methods = new Map<PropertyKey, unknown>();
-  const facade = new Proxy(client, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== 'function' || property === 'constructor') {
-        return value;
-      }
+  return methodFacade(client, (method, property, facade) => {
+    if (executionMethods.has(String(property)) || property === 'exec') {
+      return (source: unknown, ...args: unknown[]) =>
+        execute(safeQueryDetails(source, property as QueryMethod), () =>
+          Reflect.apply(method, client, [source, ...args])
+        );
+    }
 
-      if (!methods.has(property)) {
-        if (executionMethods.has(String(property)) || property === 'exec') {
-          methods.set(property, (source: unknown, ...args: unknown[]) =>
-            execute(safeQueryDetails(source, property as QueryMethod), () =>
-              Reflect.apply(value, target, [source, ...args])
-            )
-          );
-        } else if (property === 'prepare') {
-          methods.set(property, (source: unknown, ...args: unknown[]) => {
-            const result = Reflect.apply(value, target, [source, ...args]) as
-              | Statement
-              | Promise<Statement>;
-            return result instanceof Promise
-              ? result.then(statement => statementFacade(statement, source))
-              : statementFacade(result, source);
-          });
-        } else {
-          methods.set(property, (...args: unknown[]) =>
-            Reflect.apply(value, property === 'transaction' ? facade : target, args)
-          );
-        }
-      }
+    if (property === 'prepare') {
+      return (source: unknown, ...args: unknown[]) => {
+        const result = Reflect.apply(method, client, [source, ...args]) as
+          | Statement
+          | Promise<Statement>;
+        return result instanceof Promise
+          ? result.then(statement => statementFacade(statement, source))
+          : statementFacade(result, source);
+      };
+    }
 
-      return methods.get(property);
-    },
+    return (...args: unknown[]) =>
+      Reflect.apply(method, property === 'transaction' ? facade : client, args);
   });
-  return facade;
 }

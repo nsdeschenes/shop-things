@@ -230,6 +230,34 @@ export function createApplication(
     });
   }
 
+  function reconcileRequestResult<T extends {status: string}>(
+    result: T,
+    relevant: () => boolean
+  ) {
+    return Effect.gen(function* () {
+      if (!relevant()) {
+        return obsolete;
+      }
+
+      if (result.status === 'error' && 'error' in result) {
+        const error = result.error;
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          (error.code === 'STALE_SESSION' || error.code === 'DATABASE_UNAVAILABLE')
+        ) {
+          yield* reconcile();
+          if (!relevant()) {
+            return obsolete;
+          }
+        }
+      }
+
+      return result;
+    });
+  }
+
   function coordinatedRequest<T extends {status: string}>(
     session: string,
     operation: (client: Client) => Promise<T>,
@@ -289,26 +317,7 @@ export function createApplication(
           }
 
           const result = yield* nativePromise(() => operation(client!));
-          if (!relevant()) {
-            return obsolete;
-          }
-
-          if (result.status === 'error' && 'error' in result) {
-            const error = result.error;
-            if (
-              typeof error === 'object' &&
-              error !== null &&
-              'code' in error &&
-              (error.code === 'STALE_SESSION' || error.code === 'DATABASE_UNAVAILABLE')
-            ) {
-              yield* reconcile();
-              if (!relevant()) {
-                return obsolete;
-              }
-            }
-          }
-
-          return result;
+          return yield* reconcileRequestResult(result, relevant);
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -534,6 +543,35 @@ export function createApplication(
     });
   }
 
+  function finishFileOperation(attempt: number) {
+    return Effect.sync(() => {
+      if (attempt === coordinator.generation) {
+        publish({...state, pendingFile: null});
+        flushSessionChange();
+      }
+    });
+  }
+
+  function sessionFileOperation<T extends {status: string}>(
+    session: string | null | undefined,
+    attempt: number,
+    operation: (client: Client, session: string) => Promise<T>
+  ) {
+    return serialize(
+      Effect.gen(function* () {
+        if (!session || !client || !isCurrentSession(session) || state.recoveryRequired) {
+          return unavailable;
+        }
+
+        const result = yield* nativePromise(() => operation(client!, session));
+        return yield* reconcileRequestResult(
+          result,
+          () => attempt === coordinator.generation && isCurrentSession(session)
+        );
+      })
+    );
+  }
+
   function fileAction(
     action: 'create' | 'open' | 'retry' | 'restore' | 'backup' | 'export'
   ) {
@@ -558,41 +596,10 @@ export function createApplication(
         const session = state.database?.session;
         const result =
           action === 'backup' || action === 'export'
-            ? yield* serialize(
-                Effect.gen(function* () {
-                  if (
-                    !session ||
-                    !client ||
-                    !isCurrentSession(session) ||
-                    state.recoveryRequired
-                  ) {
-                    return unavailable;
-                  }
-
-                  const result =
-                    action === 'backup'
-                      ? yield* nativePromise(() => client!.database.backup({session}))
-                      : yield* nativePromise(() => client!.exports.csv({session}));
-                  if (attempt !== coordinator.generation || !isCurrentSession(session)) {
-                    return obsolete;
-                  }
-
-                  if (
-                    result.status === 'error' &&
-                    (result.error.code === 'STALE_SESSION' ||
-                      result.error.code === 'DATABASE_UNAVAILABLE')
-                  ) {
-                    yield* reconcile();
-                    if (
-                      attempt !== coordinator.generation ||
-                      !isCurrentSession(session)
-                    ) {
-                      return obsolete;
-                    }
-                  }
-
-                  return result;
-                })
+            ? yield* sessionFileOperation(session, attempt, (client, session) =>
+                action === 'backup'
+                  ? client.database.backup({session})
+                  : client.exports.csv({session})
               )
             : yield* transition(action);
         if (attempt !== coordinator.generation) {
@@ -626,14 +633,7 @@ export function createApplication(
             }
           })
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (attempt === coordinator.generation) {
-              publish({...state, pendingFile: null});
-              flushSessionChange();
-            }
-          })
-        )
+        Effect.ensuring(finishFileOperation(attempt))
       );
     });
   }
@@ -793,42 +793,9 @@ export function createApplication(
 
           const attempt = coordinator.generation;
           publish({...state, pendingFile: 'importSaving'});
-          return yield* serialize(
-            Effect.gen(function* () {
-              if (!client || !isCurrentSession(session) || state.recoveryRequired) {
-                return unavailable;
-              }
-
-              const result = yield* nativePromise(() =>
-                client!.imports.commit({session, importId})
-              );
-              if (attempt !== coordinator.generation || !isCurrentSession(session)) {
-                return obsolete;
-              }
-
-              if (
-                result.status === 'error' &&
-                (result.error.code === 'STALE_SESSION' ||
-                  result.error.code === 'DATABASE_UNAVAILABLE')
-              ) {
-                yield* reconcile();
-                if (attempt !== coordinator.generation || !isCurrentSession(session)) {
-                  return obsolete;
-                }
-              }
-
-              return result;
-            })
-          ).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (attempt === coordinator.generation) {
-                  publish({...state, pendingFile: null});
-                  flushSessionChange();
-                }
-              })
-            )
-          );
+          return yield* sessionFileOperation(session, attempt, client =>
+            client.imports.commit({session, importId})
+          ).pipe(Effect.ensuring(finishFileOperation(attempt)));
         })
       );
     },
@@ -861,16 +828,7 @@ export function createApplication(
                 ? result
                 : obsolete;
             })
-          ).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (attempt === coordinator.generation) {
-                  publish({...state, pendingFile: null});
-                  flushSessionChange();
-                }
-              })
-            )
-          );
+          ).pipe(Effect.ensuring(finishFileOperation(attempt)));
         })
       );
     },

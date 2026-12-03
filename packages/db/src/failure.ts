@@ -1,8 +1,6 @@
 import {Effect} from 'effect';
 
 export class DatabaseError extends Error {
-  readonly _tag = 'DatabaseError';
-
   constructor(
     public readonly code: string,
     message: string
@@ -12,6 +10,7 @@ export class DatabaseError extends Error {
 }
 
 export class DatabaseNativeError {
+  // fallow-ignore-next-line unused-class-member -- Electron checks this tag on unknown errors in immediateError.
   readonly _tag = 'DatabaseNativeError';
 
   constructor(readonly cause: unknown) {}

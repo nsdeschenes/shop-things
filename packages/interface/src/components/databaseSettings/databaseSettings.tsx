@@ -10,6 +10,7 @@ import {
 import * as stylex from '@stylexjs/stylex';
 import {Link, useNavigate, useRouterState} from '@tanstack/react-router';
 import {useRef, useSyncExternalStore} from 'react';
+import type {ComponentProps} from 'react';
 
 import type {Application} from '../../application/controller';
 import {colors} from '../../styles/colors.stylex';
@@ -315,29 +316,19 @@ export default function DatabaseSettings({application}: {application: Applicatio
                       Save a copy of your database, or open a restored copy.
                     </p>
                   </div>
-                  <button
+                  <DatabaseAction
                     disabled={currentDisabled}
                     onClick={() => run('backup')}
-                    {...stylex.props(styles.actionLink)}
                   >
                     Back up database
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      {...stylex.props(styles.smallIcon)}
-                    />
-                  </button>
-                  <button
+                  </DatabaseAction>
+                  <DatabaseAction
                     ref={restoreButton}
                     disabled={disabled}
                     onClick={() => run('restore')}
-                    {...stylex.props(styles.actionLink)}
                   >
                     Restore backup
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      {...stylex.props(styles.smallIcon)}
-                    />
-                  </button>
+                  </DatabaseAction>
                 </section>
                 <section {...stylex.props(styles.group)}>
                   <div {...stylex.props(styles.groupHeader)}>
@@ -352,28 +343,15 @@ export default function DatabaseSettings({application}: {application: Applicatio
                       Review an import, or export your customers to CSV.
                     </p>
                   </div>
-                  <button
-                    disabled={currentDisabled}
-                    onClick={importCustomers}
-                    {...stylex.props(styles.actionLink)}
-                  >
+                  <DatabaseAction disabled={currentDisabled} onClick={importCustomers}>
                     Import customers
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      {...stylex.props(styles.smallIcon)}
-                    />
-                  </button>
-                  <button
+                  </DatabaseAction>
+                  <DatabaseAction
                     disabled={currentDisabled}
                     onClick={() => run('export')}
-                    {...stylex.props(styles.actionLink)}
                   >
                     Export all customers
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      {...stylex.props(styles.smallIcon)}
-                    />
-                  </button>
+                  </DatabaseAction>
                 </section>
               </div>
             </>
@@ -445,5 +423,14 @@ function ActiveDatabase({
         </div>
       </div>
     </section>
+  );
+}
+
+function DatabaseAction({children, ...props}: ComponentProps<'button'>) {
+  return (
+    <button {...props} {...stylex.props(styles.actionLink)}>
+      {children}
+      <ChevronRightIcon aria-hidden="true" {...stylex.props(styles.smallIcon)} />
+    </button>
   );
 }

@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "minimumVersion": "3.52.0",
+  "failOnParseError": true,
   "ignorePatterns": ["repos/**", "release/**", "acceptance-reports/**"],
   "entry": ["packages/electron/src/preload.ts"],
   "supportEntry": [
@@ -8,13 +9,13 @@
     "acceptance/packagedIsolation.cjs",
     "acceptance/packagedRenderer.mjs",
     "acceptance/telemetry-client.ts",
-    "acceptance/telemetry-errors.ts",
     "acceptance/watcherEntry.mjs",
     "acceptance/watcherIsolation.cjs",
     "acceptance/watcherLauncher.mjs",
     "packages/contract/test/conformance.ts",
     "packages/electron/scripts/buildPreload.mjs",
     "packages/electron/vitest.smoke.config.ts",
+    "packages/interface/test/acceptance/telemetry-errors.ts",
     "scripts/bump-version.ts",
     "scripts/test/fixtures/acceptance-command.mjs",
     "scripts/test/inspectBuildFixture.ts"
@@ -24,7 +25,7 @@
   "ignoreBinaries": ["dpkg-deb"],
   "ignoreExports": [
     {
-      "file": "acceptance/telemetry-errors.ts",
+      "file": "packages/interface/test/acceptance/telemetry-errors.ts",
       "exports": ["installBrowserWork", "captureFailures"]
     },
     {"file": "packages/contract/test/conformance.ts", "exports": ["conformance"]},
@@ -68,7 +69,12 @@
   },
   "rulePacks": ["fallow-rules.json"],
   "rules": {
-    "require-suppression-reason": "error"
+    "package-cycle": "error",
+    "re-export-cycle": "error",
+    "require-suppression-reason": "error",
+    "stale-suppressions": "error",
+    "test-only-branch": "error",
+    "unused-dev-dependencies": "error"
   },
   "typeAware": {
     "enabled": true,

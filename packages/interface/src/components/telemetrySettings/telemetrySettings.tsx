@@ -60,6 +60,15 @@ const samplingFields = [
   },
 ] as const;
 
+function samplingInputs(sampling: TelemetrySampling) {
+  return {
+    errors: String(sampling.errors),
+    traces: String(sampling.traces),
+    logs: String(sampling.logs),
+    metrics: String(sampling.metrics),
+  };
+}
+
 export default function TelemetrySettings({application}: {application: Application}) {
   const applicationState = useSyncExternalStore(
     application.subscribe,
@@ -67,12 +76,9 @@ export default function TelemetrySettings({application}: {application: Applicati
   );
   const [settings, setSettings] = useState<TelemetrySettingsState | null>(null);
   const [dsn, setDsn] = useState('');
-  const [sampling, setSampling] = useState({
-    errors: String(defaultTelemetrySampling.errors),
-    traces: String(defaultTelemetrySampling.traces),
-    logs: String(defaultTelemetrySampling.logs),
-    metrics: String(defaultTelemetrySampling.metrics),
-  });
+  const [sampling, setSampling] = useState(() =>
+    samplingInputs(defaultTelemetrySampling)
+  );
   const [samplingErrors, setSamplingErrors] = useState<
     Partial<Record<keyof TelemetrySampling, string>>
   >({});
@@ -108,12 +114,7 @@ export default function TelemetrySettings({application}: {application: Applicati
       if (result.status === 'success') {
         setSettings(result.value);
         setDsn(result.value.savedDsn ?? '');
-        setSampling({
-          errors: String(result.value.savedSampling.errors),
-          traces: String(result.value.savedSampling.traces),
-          logs: String(result.value.savedSampling.logs),
-          metrics: String(result.value.savedSampling.metrics),
-        });
+        setSampling(samplingInputs(result.value.savedSampling));
       } else {
         setError('Could not load monitoring settings. Reopen Settings to try again.');
       }
@@ -175,12 +176,7 @@ export default function TelemetrySettings({application}: {application: Applicati
       if (result.status === 'success') {
         setSettings(result.value);
         setDsn(result.value.savedDsn ?? '');
-        setSampling({
-          errors: String(result.value.savedSampling.errors),
-          traces: String(result.value.savedSampling.traces),
-          logs: String(result.value.savedSampling.logs),
-          metrics: String(result.value.savedSampling.metrics),
-        });
+        setSampling(samplingInputs(result.value.savedSampling));
         setSaved(true);
       } else if (result.status === 'error') {
         setError('Could not save monitoring settings. Try again.');

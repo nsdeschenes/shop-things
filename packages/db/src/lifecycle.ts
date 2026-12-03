@@ -42,6 +42,96 @@ const expectedColumns = [
   'comments',
 ];
 
+interface CustomerColumn {
+  name: string;
+  type: string;
+  pk: number;
+  notnull: number;
+  dflt_value: string | null;
+}
+
+function customerColumnType(name: string): string {
+  if (['balance', 'previousBalance'].includes(name)) {
+    return 'real';
+  }
+
+  if (
+    ['id', 'customerNumber', 'stock', 'donate', 'revision', 'hasPickup'].includes(name)
+  ) {
+    return 'integer';
+  }
+
+  return 'text';
+}
+
+function validateCustomerColumns(columns: CustomerColumn[], names: string[]): void {
+  const expected = [
+    ...expectedColumns.map(name =>
+      name === 'phone' && !names.includes(phoneMigration) ? 'homePhone' : name
+    ),
+    ...(names.includes(integrityMigration) ? ['revision'] : []),
+    ...(names.includes(pickupMigration) ? ['hasPickup'] : []),
+  ];
+
+  if (
+    columns.length !== expected.length ||
+    expected.some(name => !columns.some(column => column.name === name)) ||
+    !columns.some(
+      column =>
+        column.name === 'id' && column.type.toLowerCase() === 'integer' && column.pk === 1
+    )
+  ) {
+    throw new Error('Unsupported customer schema');
+  }
+
+  for (const column of columns) {
+    if (column.type.toLowerCase() !== customerColumnType(column.name)) {
+      throw new Error('Unsupported column type');
+    }
+  }
+}
+
+function recognizeCustomerIntegrity(
+  db: AppDatabase,
+  columns: CustomerColumn[]
+): Effect.Effect<void, DatabaseFailure> {
+  return Effect.gen(function* () {
+    if (columns.find(column => column.name === 'revision')?.notnull !== 1) {
+      throw new Error('Missing revision constraint');
+    }
+
+    const indexes = yield* native(() =>
+      db.all<{name: string; unique: number}>('pragma index_list(customers)')
+    );
+
+    if (
+      !indexes.some(
+        index => index.name === 'customers_customer_number_unique' && index.unique === 1
+      )
+    ) {
+      throw new Error('Missing customer uniqueness');
+    }
+
+    const indexedColumns = yield* native(() =>
+      db.all<{name: string}>('pragma index_info(customers_customer_number_unique)')
+    );
+
+    if (indexedColumns.length !== 1 || indexedColumns[0]?.name !== 'customerNumber') {
+      throw new Error('Incorrect uniqueness index');
+    }
+
+    const triggers = yield* native(() =>
+      db.all<{sql: string}>(
+        "select sql from sqlite_master where type = 'trigger' and name = 'customers_revision'"
+      )
+    );
+
+    if (triggers.length !== 1 || !triggers[0]?.sql.includes('OLD.revision + 1')) {
+      throw new Error('Missing revision trigger');
+    }
+  });
+}
+
 export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, DatabaseFailure> {
   return Effect.gen(function* () {
     const migrations = yield* native(() =>
@@ -58,83 +148,12 @@ export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, Database
     }
 
     const columns = yield* native(() =>
-      db.all<{
-        name: string;
-        type: string;
-        pk: number;
-        notnull: number;
-        dflt_value: string | null;
-      }>('pragma table_info(customers)')
+      db.all<CustomerColumn>('pragma table_info(customers)')
     );
-    const expected = [
-      ...expectedColumns.map(name =>
-        name === 'phone' && !names.includes(phoneMigration) ? 'homePhone' : name
-      ),
-      ...(names.includes(integrityMigration) ? ['revision'] : []),
-      ...(names.includes(pickupMigration) ? ['hasPickup'] : []),
-    ];
-
-    if (
-      columns.length !== expected.length ||
-      expected.some(name => !columns.some(column => column.name === name)) ||
-      !columns.some(
-        column =>
-          column.name === 'id' &&
-          column.type.toLowerCase() === 'integer' &&
-          column.pk === 1
-      )
-    ) {
-      throw new Error('Unsupported customer schema');
-    }
-
-    for (const column of columns) {
-      const type = ['balance', 'previousBalance'].includes(column.name)
-        ? 'real'
-        : ['id', 'customerNumber', 'stock', 'donate', 'revision', 'hasPickup'].includes(
-              column.name
-            )
-          ? 'integer'
-          : 'text';
-
-      if (column.type.toLowerCase() !== type) {
-        throw new Error('Unsupported column type');
-      }
-    }
+    validateCustomerColumns(columns, names);
 
     if (names.includes(integrityMigration)) {
-      if (columns.find(column => column.name === 'revision')?.notnull !== 1) {
-        throw new Error('Missing revision constraint');
-      }
-
-      const indexes = yield* native(() =>
-        db.all<{name: string; unique: number}>('pragma index_list(customers)')
-      );
-
-      if (
-        !indexes.some(
-          index => index.name === 'customers_customer_number_unique' && index.unique === 1
-        )
-      ) {
-        throw new Error('Missing customer uniqueness');
-      }
-
-      const indexedColumns = yield* native(() =>
-        db.all<{name: string}>('pragma index_info(customers_customer_number_unique)')
-      );
-
-      if (indexedColumns.length !== 1 || indexedColumns[0]?.name !== 'customerNumber') {
-        throw new Error('Incorrect uniqueness index');
-      }
-
-      const triggers = yield* native(() =>
-        db.all<{sql: string}>(
-          "select sql from sqlite_master where type = 'trigger' and name = 'customers_revision'"
-        )
-      );
-
-      if (triggers.length !== 1 || !triggers[0]?.sql.includes('OLD.revision + 1')) {
-        throw new Error('Missing revision trigger');
-      }
+      yield* recognizeCustomerIntegrity(db, columns);
     }
 
     if (names.includes(numberMigration)) {
