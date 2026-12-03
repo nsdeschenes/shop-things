@@ -7,7 +7,13 @@ function appointment(
   localStart: string,
   durationMinutes: number
 ): Appointment {
-  return {id, localStart, durationMinutes, name: 'Test customer', service: 'Fitting'};
+  return {
+    id,
+    startAt: new Date(localStart).toISOString(),
+    durationMinutes,
+    name: 'Test customer',
+    service: 'Fitting',
+  };
 }
 
 describe('appointment dates and gaps', () => {
@@ -33,11 +39,14 @@ describe('appointment dates and gaps', () => {
     ];
     const entries = dayEntries(bookings, '2026-11-18');
     expect(entries).toEqual([
-      {kind: 'appointment', appointment: bookings[2]},
-      {kind: 'appointment', appointment: bookings[0]},
-      {kind: 'gap', start: 645, end: 660},
-      {kind: 'appointment', appointment: bookings[1]},
-      {kind: 'appointment', appointment: bookings[4]},
+      {appointment: bookings[2]},
+      {appointment: bookings[0]},
+      {
+        start: Date.parse('2026-11-18T10:45'),
+        end: Date.parse('2026-11-18T11:00'),
+      },
+      {appointment: bookings[1]},
+      {appointment: bookings[4]},
     ]);
     expect(dayEntries(bookings, '2026-12-18')).toEqual([]);
   });

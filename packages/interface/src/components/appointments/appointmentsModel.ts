@@ -1,12 +1,6 @@
-export type Appointment = {
-  id: string;
-  localStart: string;
-  durationMinutes: number | null;
-  transitionMinutes?: number;
-  name: string;
-  service: string;
-  customerEmail?: string;
-};
+import type {SquareAppointment} from '@shop-things/contract';
+
+export type Appointment = SquareAppointment;
 
 export function localDate(date: Date): string {
   return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -43,7 +37,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
   ): Appointment {
     return {
       id,
-      localStart: `${addDays(weekStart, day)}T${time}`,
+      startAt: new Date(`${addDays(weekStart, day)}T${time}`).toISOString(),
       durationMinutes,
       name,
       service,
@@ -120,47 +114,42 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
   ];
 }
 
-export function startMinutes(appointment: Appointment): number {
-  const [hour, minute] = appointment.localStart.slice(11).split(':').map(Number);
-  return hour! * 60 + minute!;
-}
-
-export type DayEntry =
-  | {kind: 'appointment'; appointment: Appointment}
-  | {kind: 'gap'; start: number; end: number};
+type DayEntry = {appointment: Appointment} | {start: number; end: number};
 
 export function dayEntries(
   appointments: readonly Appointment[],
   date: string
 ): DayEntry[] {
   const bookings = appointments
-    .filter(booking => booking.localStart.slice(0, 10) === date)
-    .toSorted((a, b) => startMinutes(a) - startMinutes(b));
+    .map(appointment => ({appointment, start: Date.parse(appointment.startAt)}))
+    .filter(({start}) => localDate(new Date(start)) === date)
+    .toSorted((a, b) => a.start - b.start);
   const entries: DayEntry[] = [];
   let latestEnd: number | null | undefined;
-  for (const appointment of bookings) {
-    const start = startMinutes(appointment);
+  for (const {appointment, start} of bookings) {
     if (typeof latestEnd === 'number' && start > latestEnd) {
-      entries.push({kind: 'gap', start: latestEnd, end: start});
+      entries.push({start: latestEnd, end: start});
     }
 
-    entries.push({kind: 'appointment', appointment});
+    entries.push({appointment});
     if (latestEnd === null || appointment.durationMinutes === null) {
       latestEnd = null;
       continue;
     }
 
     const occupiedUntil =
-      start + appointment.durationMinutes + (appointment.transitionMinutes ?? 0);
-    latestEnd = Math.max(latestEnd ?? 0, occupiedUntil);
+      start +
+      (appointment.durationMinutes + (appointment.transitionMinutes ?? 0)) * 60_000;
+    latestEnd = Math.max(latestEnd ?? start, occupiedUntil);
   }
 
   return entries;
 }
 
-export function clockTime(minutes: number): string {
-  const hour = Math.floor(minutes / 60) % 24;
-  return `${hour % 12 || 12}:${String(minutes % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+export function clockTime(timestamp: number): string {
+  const time = new Date(timestamp);
+  const hour = time.getHours();
+  return `${hour % 12 || 12}:${String(time.getMinutes()).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 export function durationLabel(minutes: number): string {

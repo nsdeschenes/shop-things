@@ -8,3 +8,5 @@ nodeOptions: --experimental-strip-types
 allowBuilds:
   electron-winstaller: true
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@tanstack/oracles@0.0.1'
