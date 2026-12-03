@@ -65,75 +65,88 @@ export function safeOperation(value: unknown): string {
     : 'application.operation';
 }
 
-export function safeAttributes(attributes: Record<string, unknown> = {}) {
-  const safe: Record<string, string | number | boolean> = {};
+type AttributeValue = string | number | boolean;
+type AttributeParser = (value: unknown) => AttributeValue | undefined;
+
+function schemaAttribute(schema: {
+  safeParse(value: unknown): {success: true; data: AttributeValue} | {success: false};
+}): AttributeParser {
+  return value => {
+    const parsed = schema.safeParse(value);
+    return parsed.success ? parsed.data : undefined;
+  };
+}
+
+function allowedStringAttribute(...allowed: string[]): AttributeParser {
+  return value => {
+    const text = String(value);
+    return allowed.includes(text) ? text : undefined;
+  };
+}
+
+const customerAttributeNames = [
+  'customerNumber',
+  'stock',
+  'previousBalance',
+  'balance',
+  'donate',
+] as const;
+
+const attributeParsers = new Map<string, AttributeParser>([
+  ['sentry.message.template', value => (value === actionLogTemplate ? value : undefined)],
+  [
+    'sentry.message.parameter.0',
+    value =>
+      typeof value === 'string' && Object.hasOwn(actions, value) ? value : undefined,
+  ],
+  ['sentry.environment', schemaAttribute(telemetryEnvironmentSchema)],
+  [
+    'sentry.trace.parent_span_id',
+    value => (typeof value === 'string' && spanId.test(value) ? value : undefined),
+  ],
+  [
+    'sentry.op',
+    allowedStringAttribute(
+      'application.phase',
+      'application.client',
+      'navigation',
+      'pageload'
+    ),
+  ],
+  ['action', safeOperation],
+  ['operation', safeOperation],
+  ['route', safeOperation],
+  ['process', value => (value === 'main' || value === 'renderer' ? value : undefined)],
+  ['outcome', allowedStringAttribute('success', 'cancelled', 'error')],
+  ['code', schemaAttribute(errorCodeSchema)],
+  [
+    'sentry.timestamp.sequence',
+    value =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+        ? value
+        : undefined,
+  ],
+  [
+    'duration_ms',
+    value =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? value
+        : undefined,
+  ],
+]);
+
+for (const key of customerAttributeNames) {
+  attributeParsers.set(key, schemaAttribute(customerSchema.shape[key]));
+}
+
+export function safeAttributes(
+  attributes: Record<string, unknown> = {}
+): Record<string, string | number | boolean> {
+  const safe: Record<string, AttributeValue> = {};
   for (const [key, value] of Object.entries(attributes)) {
-    if (key === 'sentry.message.template' && value === actionLogTemplate) {
-      safe[key] = value;
-    } else if (
-      key === 'sentry.message.parameter.0' &&
-      typeof value === 'string' &&
-      Object.hasOwn(actions, value)
-    ) {
-      safe[key] = value;
-    } else if (key === 'sentry.environment') {
-      const parsed = telemetryEnvironmentSchema.safeParse(value);
-      if (parsed.success) {
-        safe[key] = parsed.data;
-      }
-    } else if (
-      key === 'sentry.trace.parent_span_id' &&
-      typeof value === 'string' &&
-      spanId.test(value)
-    ) {
-      safe[key] = value;
-    } else if (
-      key === 'sentry.op' &&
-      ['application.phase', 'application.client', 'navigation', 'pageload'].includes(
-        String(value)
-      )
-    ) {
-      safe[key] = String(value);
-    } else if (key === 'action' || key === 'operation' || key === 'route') {
-      safe[key] = safeOperation(value);
-    } else if (key === 'process' && (value === 'main' || value === 'renderer')) {
-      safe[key] = value;
-    } else if (
-      key === 'outcome' &&
-      ['success', 'cancelled', 'error'].includes(String(value))
-    ) {
-      safe[key] = String(value);
-    } else if (
-      key === 'code' &&
-      errorCodeSchema.safeParse(value).success &&
-      typeof value === 'string'
-    ) {
-      safe[key] = value;
-    } else if (
-      key === 'customerNumber' ||
-      key === 'stock' ||
-      key === 'previousBalance' ||
-      key === 'balance' ||
-      key === 'donate'
-    ) {
-      const parsed = customerSchema.shape[key].safeParse(value);
-      if (parsed.success) {
-        safe[key] = parsed.data;
-      }
-    } else if (
-      key === 'sentry.timestamp.sequence' &&
-      typeof value === 'number' &&
-      Number.isSafeInteger(value) &&
-      value >= 0
-    ) {
-      safe[key] = value;
-    } else if (
-      key === 'duration_ms' &&
-      typeof value === 'number' &&
-      Number.isFinite(value) &&
-      value >= 0
-    ) {
-      safe[key] = value;
+    const parsed = attributeParsers.get(key)?.(value);
+    if (parsed !== undefined) {
+      safe[key] = parsed;
     }
   }
 
@@ -156,13 +169,7 @@ export function customerArgumentAttributes(action: ActionName, args: unknown) {
   }
 
   const attributes: Record<string, unknown> = {};
-  for (const key of [
-    'customerNumber',
-    'stock',
-    'previousBalance',
-    'balance',
-    'donate',
-  ] as const) {
+  for (const key of customerAttributeNames) {
     if (key in values) {
       attributes[key] = Reflect.get(values, key);
     }
@@ -344,13 +351,6 @@ const privateAttributes = new Set([
   'db.query.text',
   'db.statement',
 ]);
-const customerAttributeNames = [
-  'customerNumber',
-  'stock',
-  'previousBalance',
-  'balance',
-  'donate',
-] as const;
 
 function scrubPrivateAttributes(attributes: Record<string, unknown>): void {
   for (const key of Object.keys(attributes)) {
