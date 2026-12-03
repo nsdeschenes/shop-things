@@ -15,6 +15,26 @@
       ],
       "severity": "error",
       "message": "Access desktop services through the contract and preload bridge."
+    },
+    {
+      "id": "no-node-runtime-imports",
+      "kind": "banned-import",
+      "zones": ["renderer", "contract"],
+      "specifiers": [
+        "child_process",
+        "fs",
+        "net",
+        "node:child_process",
+        "node:fs",
+        "node:net",
+        "node:sqlite",
+        "node:tls",
+        "node:worker_threads",
+        "tls",
+        "worker_threads"
+      ],
+      "severity": "error",
+      "message": "Keep Node runtime access in the Electron main process and expose desktop services through the preload bridge."
     }
   ]
 }

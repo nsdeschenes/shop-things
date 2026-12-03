@@ -1,8 +1,8 @@
 import * as Sentry from '@sentry/react';
 import {CancelledError} from '@tanstack/react-query';
 
-import {CustomerRequestError} from '../packages/interface/src/application/customers';
-import {initializeRendererTelemetry} from '../packages/interface/src/application/telemetry';
+import {CustomerRequestError} from '../../src/application/customers';
+import {initializeRendererTelemetry} from '../../src/application/telemetry';
 
 export function installBrowserWork(resourceUrl: string) {
   window.addEventListener(

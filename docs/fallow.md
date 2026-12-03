@@ -20,6 +20,10 @@ audit is advisory. Pushes to `main` and manual runs get an advisory
 whole-workspace report. Security candidates and flag retirement are advisory on
 every run.
 
+The audit treats unused development dependencies, cycles between workspace
+packages or re-exports, stale suppressions, and test-only branches in production
+code as errors. A source parse error also fails the audit.
+
 ## Find and investigate issues
 
 | To check                                          | Run                                                        |
@@ -45,7 +49,9 @@ The [root config](../.fallowrc.json) keeps the generated TanStack route tree in
 the import graph and excludes it from complexity and duplication reports.
 Files that the build launches through Electron, esbuild, or a subprocess are
 registered as entry points when Fallow cannot discover them. The
-[rule pack](../fallow-rules.json) checks for desktop dependencies in browser code.
+[rule pack](../fallow-rules.json) checks static imports and re-exports in the
+renderer and contract for desktop dependencies and Node APIs such as filesystem,
+subprocesses, sockets, workers, and SQLite.
 When a file is reachable through a new build or test convention, register that
 convention before adding a suppression.
 

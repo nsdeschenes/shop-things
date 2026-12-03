@@ -2,14 +2,9 @@ import {promiseAdapter} from './compatibility.js';
 import * as operations from './effect.js';
 
 export {openDatabase} from './database.js';
-export type {AppDatabase, DatabaseHandle, OpenDatabaseOptions} from './database.js';
+export type {AppDatabase, DatabaseHandle} from './database.js';
 export {DatabaseError} from './failure.js';
-export type {
-  CustomerValues,
-  CustomerChanges,
-  CustomerData,
-  CustomerRevision,
-} from './customers.js';
+export type {CustomerValues, CustomerChanges, CustomerData} from './customers.js';
 export {relations} from './relations.js';
 export * as schema from './schema.js';
 export * from './queryTelemetry.js';
