@@ -129,9 +129,14 @@ jobs:
           pnpm fallow security --format github-summary >> "$GITHUB_STEP_SUMMARY"
           pnpm fallow flags --retirement --format markdown >> "$GITHUB_STEP_SUMMARY"
 
-          coverage_report="$RUNNER_TEMP/fallow-coverage.md"
-          pnpm fallow:coverage --format github-summary --output-file "$coverage_report"
-          cat "$coverage_report" >> "$GITHUB_STEP_SUMMARY"
+          coverage_report="$RUNNER_TEMP/fallow-coverage.json"
+          pnpm fallow:coverage --format json --output-file "$coverage_report"
+          pnpm fallow report --from "$coverage_report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+          jq -er '
+            .summary
+            | select(.istanbul_matched != null and .istanbul_total != null)
+            | "\n**Measured coverage attribution.** Fallow matched \(.istanbul_matched) of \(.istanbul_total) functions to Istanbul data (model \(.coverage_model))."
+          ' "$coverage_report" >> "$GITHUB_STEP_SUMMARY"
 
           if [ -z "$BASE_SHA" ]; then
             report="$RUNNER_TEMP/fallow-workspace.json"

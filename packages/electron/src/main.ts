@@ -359,16 +359,18 @@ app.on('window-all-closed', () => {
   }
 });
 
+function handleDevelopmentMessage(message: unknown) {
+  if (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    message.type === 'shop-things:quit'
+  ) {
+    app.quit();
+  }
+}
+
 // Development shutdown requests travel only over the parent process IPC channel.
 if (process.env.VITE_DEV_SERVER_URL && process.send) {
-  process.on('message', (message: unknown) => {
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      'type' in message &&
-      message.type === 'shop-things:quit'
-    ) {
-      app.quit();
-    }
-  });
+  process.on('message', handleDevelopmentMessage);
 }

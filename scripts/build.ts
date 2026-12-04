@@ -23,6 +23,8 @@ async function compileElectron() {
     'dist',
     '--incremental',
     'false',
+    '--inlineSourceMap',
+    String(process.env.SHOP_THINGS_TEST_COVERAGE === '1'),
   ]);
   await runCommand(process.execPath, ['scripts/buildPreload.mjs'], {cwd: electronRoot});
 }

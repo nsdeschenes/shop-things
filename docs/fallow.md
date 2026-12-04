@@ -67,12 +67,14 @@ so the config exempts those two apparent cycles.
 
 Run `pnpm fallow:coverage` to measure complexity risk across the workspace.
 The command builds the test dependencies, runs the four workspace test suites
-with V8 coverage, and passes the combined coverage to `fallow health`.
-The Fallow step adds the advisory report to the CI job summary.
-The coverage build emits source maps so Vitest can attribute execution of the
-compiled contract and database packages to their TypeScript sources.
+with V8 coverage, and passes the merged map to `fallow health`. The coverage
+build emits source maps for compiled contract, database, and Electron code so
+Vitest can merge hits from all suites into `coverage/coverage-final.json` at
+the workspace root. Each suite also writes its own coverage report under its
+package directory.
 
-Each package also writes `coverage/coverage-final.json` under its own directory.
+The Fallow step adds the advisory report to the CI job summary, including how
+many functions Fallow matched to measured data.
 
 Run mutation testing in the target package so Vitest uses that package's usual
 config and dependencies. Build the test dependencies first, then run from a
