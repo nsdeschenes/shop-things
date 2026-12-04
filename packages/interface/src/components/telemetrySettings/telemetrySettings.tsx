@@ -60,25 +60,91 @@ const samplingFields = [
   },
 ] as const;
 
-function samplingInputs(sampling: TelemetrySampling) {
+function SamplingInput({
+  field,
+  value,
+  error,
+  disabled,
+  onChange,
+}: {
+  field: (typeof samplingFields)[number];
+  value: string;
+  error: string | undefined;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = `sentry-sampling-${field.key}`;
+  const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
+  return (
+    <div {...stylex.props(styles.field)}>
+      <label htmlFor={id} {...stylex.props(styles.label)}>
+        {field.label}
+      </label>
+      <Input
+        id={id}
+        type="number"
+        min={0}
+        max={100}
+        step="any"
+        value={value}
+        disabled={disabled}
+        aria-describedby={error ? `${helpId} ${errorId}` : helpId}
+        aria-invalid={error ? true : undefined}
+        onChange={event => onChange(event.target.value)}
+      />
+      <p id={helpId} {...stylex.props(styles.hint)}>
+        {field.description}
+      </p>
+      {error && (
+        <p id={errorId} role="alert" {...stylex.props(styles.error)}>
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function monitoringDraft(settings: TelemetrySettingsState | null) {
+  const sampling = settings?.savedSampling ?? defaultTelemetrySampling;
   return {
-    errors: String(sampling.errors),
-    traces: String(sampling.traces),
-    logs: String(sampling.logs),
-    metrics: String(sampling.metrics),
+    dsn: settings?.savedDsn ?? '',
+    sampling: {
+      errors: String(sampling.errors),
+      traces: String(sampling.traces),
+      logs: String(sampling.logs),
+      metrics: String(sampling.metrics),
+    },
   };
 }
 
-export default function TelemetrySettings({application}: {application: Application}) {
+function parseSampling(sampling: ReturnType<typeof monitoringDraft>['sampling']) {
+  const percentages = {
+    errors: Number(sampling.errors),
+    traces: Number(sampling.traces),
+    logs: Number(sampling.logs),
+    metrics: Number(sampling.metrics),
+  };
+  const fieldErrors: Partial<Record<keyof TelemetrySampling, string>> = {};
+  for (const field of samplingFields) {
+    if (
+      !sampling[field.key].trim() ||
+      !telemetrySamplingSchema.shape[field.key].safeParse(percentages[field.key]).success
+    ) {
+      fieldErrors[field.key] = 'Enter a percentage from 0 to 100.';
+    }
+  }
+
+  return {percentages, fieldErrors};
+}
+
+function useMonitoringSettings(application: Application) {
   const applicationState = useSyncExternalStore(
     application.subscribe,
     application.getState
   );
   const [settings, setSettings] = useState<TelemetrySettingsState | null>(null);
-  const [dsn, setDsn] = useState('');
-  const [sampling, setSampling] = useState(() =>
-    samplingInputs(defaultTelemetrySampling)
-  );
+  const [{dsn, sampling}, setDraft] = useState(() => monitoringDraft(null));
   const [samplingErrors, setSamplingErrors] = useState<
     Partial<Record<keyof TelemetrySampling, string>>
   >({});
@@ -88,9 +154,10 @@ export default function TelemetrySettings({application}: {application: Applicati
   const [saved, setSaved] = useState(false);
   const live = applicationState.mode === 'live';
   const controlsDisabled = !live || !settings || saving;
+  const destination = dsn.trim() || null;
   const unchanged =
     settings !== null &&
-    (dsn.trim() || null) === settings.savedDsn &&
+    destination === settings.savedDsn &&
     samplingFields.every(
       field => sampling[field.key] === String(settings.savedSampling[field.key])
     );
@@ -113,8 +180,7 @@ export default function TelemetrySettings({application}: {application: Applicati
 
       if (result.status === 'success') {
         setSettings(result.value);
-        setDsn(result.value.savedDsn ?? '');
-        setSampling(samplingInputs(result.value.savedSampling));
+        setDraft(monitoringDraft(result.value));
       } else {
         setError('Could not load monitoring settings. Reopen Settings to try again.');
       }
@@ -124,6 +190,16 @@ export default function TelemetrySettings({application}: {application: Applicati
     };
   }, [application]);
 
+  function changeSampling(field: keyof TelemetrySampling, value: string) {
+    setDraft(previous => ({
+      ...previous,
+      sampling: {...previous.sampling, [field]: value},
+    }));
+    setSamplingErrors({...samplingErrors, [field]: undefined});
+    setSaved(false);
+    setError(null);
+  }
+
   async function save() {
     if (!settings) {
       return;
@@ -131,10 +207,9 @@ export default function TelemetrySettings({application}: {application: Applicati
 
     setValidationError(null);
     setSamplingErrors({});
-    const value = dsn.trim() || null;
     const parsedDsn = telemetryDsnSchemaForEnvironment(settings.environment)
       .nullable()
-      .safeParse(value);
+      .safeParse(destination);
     if (!parsedDsn.success) {
       setValidationError(
         `${parsedDsn.error.issues[0]?.message} Leave it blank to disable monitoring.`
@@ -142,23 +217,7 @@ export default function TelemetrySettings({application}: {application: Applicati
       return;
     }
 
-    const percentages = {
-      errors: Number(sampling.errors),
-      traces: Number(sampling.traces),
-      logs: Number(sampling.logs),
-      metrics: Number(sampling.metrics),
-    };
-    const fieldErrors: Partial<Record<keyof TelemetrySampling, string>> = {};
-    for (const field of samplingFields) {
-      if (
-        !sampling[field.key].trim() ||
-        !telemetrySamplingSchema.shape[field.key].safeParse(percentages[field.key])
-          .success
-      ) {
-        fieldErrors[field.key] = 'Enter a percentage from 0 to 100.';
-      }
-    }
-
+    const {percentages, fieldErrors} = parseSampling(sampling);
     if (Object.keys(fieldErrors).length > 0) {
       setSamplingErrors(fieldErrors);
       return;
@@ -172,11 +231,13 @@ export default function TelemetrySettings({application}: {application: Applicati
     setSaving(true);
     setError(null);
     try {
-      const result = await client.telemetry.save({dsn: value, sampling: percentages});
+      const result = await client.telemetry.save({
+        dsn: destination,
+        sampling: percentages,
+      });
       if (result.status === 'success') {
         setSettings(result.value);
-        setDsn(result.value.savedDsn ?? '');
-        setSampling(samplingInputs(result.value.savedSampling));
+        setDraft(monitoringDraft(result.value));
         setSaved(true);
       } else if (result.status === 'error') {
         setError('Could not save monitoring settings. Try again.');
@@ -185,6 +246,49 @@ export default function TelemetrySettings({application}: {application: Applicati
       setSaving(false);
     }
   }
+
+  function changeDestination(value: string) {
+    setDraft(previous => ({...previous, dsn: value}));
+    setSaved(false);
+    setError(null);
+    setValidationError(null);
+  }
+
+  return {
+    settings,
+    dsn,
+    sampling,
+    samplingErrors,
+    validationError,
+    saving,
+    saved,
+    live,
+    controlsDisabled,
+    unchanged,
+    loadError,
+    changeSampling,
+    changeDestination,
+    save,
+  };
+}
+
+export default function TelemetrySettings({application}: {application: Application}) {
+  const {
+    settings,
+    dsn,
+    sampling,
+    samplingErrors,
+    validationError,
+    saving,
+    saved,
+    live,
+    controlsDisabled,
+    unchanged,
+    loadError,
+    changeSampling,
+    changeDestination,
+    save,
+  } = useMonitoringSettings(application);
 
   return (
     <section aria-label="Monitoring" {...stylex.props(styles.section)}>
@@ -228,12 +332,7 @@ export default function TelemetrySettings({application}: {application: Applicati
               validationError ? 'monitoring-state sentry-dsn-error' : 'monitoring-state'
             }
             aria-invalid={validationError ? true : undefined}
-            onChange={event => {
-              setDsn(event.target.value);
-              setSaved(false);
-              setError(null);
-              setValidationError(null);
-            }}
+            onChange={event => changeDestination(event.target.value)}
           />
           {validationError && (
             <p id="sentry-dsn-error" role="alert" {...stylex.props(styles.error)}>
@@ -246,43 +345,14 @@ export default function TelemetrySettings({application}: {application: Applicati
           send all.
         </p>
         {samplingFields.map(field => (
-          <div key={field.key} {...stylex.props(styles.field)}>
-            <label
-              htmlFor={`sentry-sampling-${field.key}`}
-              {...stylex.props(styles.label)}
-            >
-              {field.label}
-            </label>
-            <Input
-              id={`sentry-sampling-${field.key}`}
-              type="number"
-              min={0}
-              max={100}
-              step="any"
-              value={sampling[field.key]}
-              disabled={controlsDisabled}
-              aria-describedby={`sentry-sampling-${field.key}-help${samplingErrors[field.key] ? ` sentry-sampling-${field.key}-error` : ''}`}
-              aria-invalid={samplingErrors[field.key] ? true : undefined}
-              onChange={event => {
-                setSampling({...sampling, [field.key]: event.target.value});
-                setSamplingErrors({...samplingErrors, [field.key]: undefined});
-                setSaved(false);
-                setError(null);
-              }}
-            />
-            <p id={`sentry-sampling-${field.key}-help`} {...stylex.props(styles.hint)}>
-              {field.description}
-            </p>
-            {samplingErrors[field.key] && (
-              <p
-                id={`sentry-sampling-${field.key}-error`}
-                role="alert"
-                {...stylex.props(styles.error)}
-              >
-                {samplingErrors[field.key]}
-              </p>
-            )}
-          </div>
+          <SamplingInput
+            key={field.key}
+            field={field}
+            value={sampling[field.key]}
+            error={samplingErrors[field.key]}
+            disabled={controlsDisabled}
+            onChange={value => changeSampling(field.key, value)}
+          />
         ))}
         <Button variant="primary" type="submit" disabled={controlsDisabled || unchanged}>
           {saving ? 'Saving monitoring' : 'Save monitoring'}

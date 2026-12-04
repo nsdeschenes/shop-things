@@ -164,23 +164,13 @@ const dsnSyntax =
 const telemetryDsnSchema = z
   .string()
   .max(2048)
-  .refine(value => {
-    try {
-      const url = new URL(value);
-      return (
-        dsnSyntax.test(value) &&
-        (url.protocol === 'https:' || url.protocol === 'http:') &&
-        Boolean(url.hostname) &&
-        !url.password &&
-        !url.search &&
-        !url.hash
-      );
-    } catch {
-      return false;
-    }
-  }, 'Enter a valid HTTP or HTTPS Sentry DSN.');
+  .refine(
+    value => dsnSyntax.test(value) && URL.canParse(value),
+    'Enter a valid HTTP or HTTPS Sentry DSN.'
+  );
 
 const samplingPercentage = z.number().min(0).max(100);
+const samplingSignals = ['errors', 'traces', 'logs', 'metrics'] as const;
 export const defaultTelemetrySampling = Object.freeze({
   errors: 100,
   traces: 100,
@@ -231,17 +221,17 @@ export const telemetrySettingsStateSchema = z
       dsn.safeParse(state.savedDsn).success && dsn.safeParse(state.activeDsn).success
     );
   }, 'Monitoring destination is not allowed in this environment.')
-  .refine(
-    state =>
+  .refine(state => {
+    const changed =
+      state.savedDsn !== state.activeDsn ||
+      samplingSignals.some(
+        signal => state.savedSampling[signal] !== state.activeSampling[signal]
+      );
+    return (
       state.activeEnabled === (state.activeDsn !== null) &&
-      state.restartRequired ===
-        (state.savedDsn !== state.activeDsn ||
-          state.savedSampling.errors !== state.activeSampling.errors ||
-          state.savedSampling.traces !== state.activeSampling.traces ||
-          state.savedSampling.logs !== state.activeSampling.logs ||
-          state.savedSampling.metrics !== state.activeSampling.metrics),
-    'Monitoring state does not match its configuration.'
-  );
+      state.restartRequired === changed
+    );
+  }, 'Monitoring state does not match its configuration.');
 
 const squareConnectionSchema = z.strictObject({configured: z.boolean()});
 const squareTimestamp = z.iso.datetime({offset: true});

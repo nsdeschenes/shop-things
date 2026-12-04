@@ -363,9 +363,33 @@ function CustomerResults({
     );
   }
 
-  const rows = (customers.data ?? []).filter(
+  return (
+    <CustomerDirectory
+      records={customers.data ?? []}
+      hasPickup={hasPickup}
+      filtered={filtered}
+      disabled={disabled}
+    />
+  );
+}
+
+function CustomerDirectory({
+  records,
+  hasPickup,
+  filtered,
+  disabled,
+}: {
+  records: readonly CustomerRecord[];
+  hasPickup: boolean | undefined;
+  filtered: boolean;
+  disabled: boolean;
+}) {
+  const rows = records.filter(
     ({customer}) => hasPickup === undefined || customer.hasPickup === hasPickup
   );
+  const [emptyTitle, emptyDescription] = filtered
+    ? ['No Matching Customers', 'Try a different search or filter.']
+    : ['No Customers Yet', 'Add your first customer to start keeping records.'];
 
   return (
     <>
@@ -374,14 +398,8 @@ function CustomerResults({
       </p>
       {rows.length === 0 ? (
         <section {...stylex.props(styles.empty)}>
-          <h2 {...stylex.props(styles.emptyTitle)}>
-            {filtered ? 'No Matching Customers' : 'No Customers Yet'}
-          </h2>
-          <p>
-            {filtered
-              ? 'Try a different search or filter.'
-              : 'Add your first customer to start keeping records.'}
-          </p>
+          <h2 {...stylex.props(styles.emptyTitle)}>{emptyTitle}</h2>
+          <p>{emptyDescription}</p>
         </section>
       ) : (
         <ul aria-label="Customers" {...stylex.props(styles.directory)}>

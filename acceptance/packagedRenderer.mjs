@@ -37,7 +37,7 @@ const report = {
   startedAt: new Date().toISOString(),
   target,
   sandboxDisabled: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
-  command: process.argv,
+  command: [process.execPath, fileURLToPath(import.meta.url)],
   evidence: supporting
     ? 'unsigned macOS arm64 packaged renderer supporting automation'
     : `Linux glibc ${architecture} normal packaged renderer automation`,
@@ -134,9 +134,7 @@ async function launch(readyButton = 'Database settings') {
   assert.equal(runtime.preferences.contextIsolation, true);
   assert.equal(runtime.preferences.sandbox, true);
   assert.equal(runtime.preferences.nodeIntegration, false);
-  report.runtime ??= runtime;
-  report.launches ??= [];
-  report.launches.push(runtime);
+  recordLaunch(runtime);
   await application.evaluate(({dialog}) => {
     globalThis.packagedPickers = [];
     globalThis.packagedDialogs = [];
@@ -244,7 +242,13 @@ async function closeNormally(discard = false) {
   page = undefined;
 }
 
-async function inventory() {
+function recordLaunch(runtime) {
+  report.runtime ??= runtime;
+  report.launches ??= [];
+  report.launches.push(runtime);
+}
+
+async function emittedInventory() {
   const expected = [];
   for (const [folder, destination] of [
     ['electron', 'dist'],
@@ -264,6 +268,11 @@ async function inventory() {
     }
   }
 
+  return expected;
+}
+
+async function inventory() {
+  const expected = await emittedInventory();
   const actual = await application.evaluate(async ({app}, expected) => {
     const fs = process.getBuiltinModule('node:fs/promises');
     const path = process.getBuiltinModule('node:path');

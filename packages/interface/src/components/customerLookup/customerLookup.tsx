@@ -3,6 +3,10 @@ import {isCancelledError} from '@tanstack/react-query';
 import {useRouter} from '@tanstack/react-router';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 
+import {
+  customerDatabaseAvailable,
+  databaseFileActionsBlocked,
+} from '../../application/availability';
 import type {Application} from '../../application/controller';
 import {customerKeys, customerListOptions} from '../../application/customers';
 import {spacing} from '../../styles/spacing.stylex';
@@ -12,6 +16,14 @@ import Input from '../input/input';
 type LookupState = {status: 'idle'} | {status: 'loading'};
 
 const decimalDigits = /^\d+$/;
+function parseCustomerNumber(input: string): number | undefined {
+  const text = input.trim();
+  const number = Number(text);
+  if (decimalDigits.test(text) && Number.isSafeInteger(number) && number > 0) {
+    return number;
+  }
+}
+
 const styles = stylex.create({
   controls: {gap: spacing.space6, alignItems: 'center', display: 'flex'},
   input: {width: 160},
@@ -29,15 +41,7 @@ export default function CustomerLookup({application}: {application: Application}
   const mounted = useRef(false);
   const submitting = useRef(false);
   const disabled =
-    state.phase !== 'ready' ||
-    !state.database?.available ||
-    Boolean(state.pendingFile) ||
-    state.pendingTransition ||
-    state.reconciling ||
-    state.recoveryRequired ||
-    state.refreshingCustomers ||
-    protection.frozen ||
-    protection.saving;
+    !customerDatabaseAvailable(state) || databaseFileActionsBlocked(state, protection);
 
   useEffect(() => {
     mounted.current = true;
@@ -46,19 +50,25 @@ export default function CustomerLookup({application}: {application: Application}
     };
   }, []);
 
+  function reportLookupFailure(description: string) {
+    application.toasts.error({title: 'Could not open customer', description});
+  }
+
+  function lookupSession() {
+    if (!disabled && !submitting.current) {
+      return state.database?.session;
+    }
+  }
+
   async function openCustomer() {
-    const session = state.database?.session;
-    if (disabled || submitting.current || !session) {
+    const session = lookupSession();
+    if (!session) {
       return;
     }
 
-    const rawNumber = customerNumber.trim();
-    const number = Number(rawNumber);
-    if (!decimalDigits.test(rawNumber) || !Number.isSafeInteger(number) || number <= 0) {
-      application.toasts.error({
-        title: 'Could not open customer',
-        description: 'Enter a positive whole customer number.',
-      });
+    const number = parseCustomerNumber(customerNumber);
+    if (number === undefined) {
+      reportLookupFailure('Enter a positive whole customer number.');
       return;
     }
 
@@ -70,54 +80,59 @@ export default function CustomerLookup({application}: {application: Application}
     submitting.current = true;
     setLookup({status: 'loading'});
     try {
-      const options = customerListOptions(application, session, String(number), {
-        isRelevant,
-        coalesceKey: 'customers:header-lookup',
-      });
-      const customers = await application.queryClient.fetchQuery({
-        staleTime: 0,
-        retry: options.retry,
-        meta: options.meta,
-        queryKey: [...customerKeys.session(session), 'lookup', String(number)],
-        queryFn: context => options.queryFn!({...context, queryKey: options.queryKey}),
-      });
-      if (!isRelevant()) {
-        return;
+      const record = await findCustomerByNumber(session, number, isRelevant);
+      if (isRelevant()) {
+        void openLookupResult(record, number, isRelevant);
       }
-
-      const record = customers.find(value => value.customer.customerNumber === number);
-      if (!record) {
-        application.toasts.error({
-          title: 'Could not open customer',
-          description: `Customer number ${number} was not found.`,
-        });
-        return;
-      }
-
-      void router
-        .navigate({
-          to: '/customers/$customerId',
-          params: {customerId: String(record.customer.id)},
-        })
-        .catch(() => {
-          if (isRelevant()) {
-            application.toasts.error({
-              title: 'Could not open customer',
-              description: 'Could not open the customer. Try again.',
-            });
-          }
-        });
     } catch (failure) {
       if (isRelevant() && !isCancelledError(failure)) {
-        application.toasts.error({
-          title: 'Could not open customer',
-          description: 'Could not open the customer. Try again.',
-        });
+        reportLookupFailure('Could not open the customer. Try again.');
       }
     } finally {
       submitting.current = false;
       if (mounted.current) {
         setLookup({status: 'idle'});
+      }
+    }
+  }
+
+  async function findCustomerByNumber(
+    session: string,
+    number: number,
+    isRelevant: () => boolean
+  ) {
+    const options = customerListOptions(application, session, String(number), {
+      isRelevant,
+      coalesceKey: 'customers:header-lookup',
+    });
+    const customers = await application.queryClient.fetchQuery({
+      staleTime: 0,
+      retry: options.retry,
+      meta: options.meta,
+      queryKey: [...customerKeys.session(session), 'lookup', String(number)],
+      queryFn: context => options.queryFn!({...context, queryKey: options.queryKey}),
+    });
+    return customers.find(value => value.customer.customerNumber === number);
+  }
+
+  async function openLookupResult(
+    record: Awaited<ReturnType<typeof findCustomerByNumber>>,
+    number: number,
+    isRelevant: () => boolean
+  ) {
+    if (!record) {
+      reportLookupFailure(`Customer number ${number} was not found.`);
+      return;
+    }
+
+    try {
+      await router.navigate({
+        to: '/customers/$customerId',
+        params: {customerId: String(record.customer.id)},
+      });
+    } catch {
+      if (isRelevant()) {
+        reportLookupFailure('Could not open the customer. Try again.');
       }
     }
   }

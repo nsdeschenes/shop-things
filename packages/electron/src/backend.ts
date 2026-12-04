@@ -111,6 +111,66 @@ function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
   );
 }
 
+const databaseFailureMessages = new Map<string, ContractError>([
+  [
+    'NOT_FOUND',
+    {
+      code: 'CUSTOMER_DELETED',
+      message: 'This customer no longer exists. Reload the list.',
+    },
+  ],
+  [
+    'STALE_CUSTOMER',
+    {
+      code: 'STALE_REVISION',
+      message: 'This customer changed. Reload before editing.',
+    },
+  ],
+  [
+    'READ_ONLY',
+    {
+      code: 'DATABASE_UNAVAILABLE',
+      message: 'The database is read-only. Choose a writable copy.',
+    },
+  ],
+  [
+    'UNSUPPORTED_DATABASE',
+    {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'Choose a supported Shop Things database. Legacy or unrelated files cannot be opened.',
+    },
+  ],
+]);
+const databaseValidationErrors = new Set([
+  'VALIDATION',
+  'CUSTOMER_NUMBER_CONFLICT',
+  'MONEY_PRECISION',
+]);
+const unwritableFileErrors = new Set<unknown>(['EACCES', 'EROFS', 'ENOENT']);
+
+function safeFileError(error: unknown): ContractError | undefined {
+  if (!(error instanceof Error) || !('code' in error)) {
+    return;
+  }
+
+  if (error.code === 'EEXIST') {
+    return {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'A file already exists at this destination. Choose another name or location.',
+    };
+  }
+
+  if (unwritableFileErrors.has(error.code)) {
+    return {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'The file could not be saved. Choose a writable folder and a new filename, then try again.',
+    };
+  }
+}
+
 export class Backend {
   readonly handlers: BackendEffectHandlers;
   private readonly database: DatabasePort;
@@ -551,51 +611,19 @@ export class Backend {
     }
 
     if (error instanceof DatabaseError) {
-      switch (error.code) {
-        case 'NOT_FOUND':
-          return {
-            code: 'CUSTOMER_DELETED',
-            message: 'This customer no longer exists. Reload the list.',
-          };
-        case 'STALE_CUSTOMER':
-          return {
-            code: 'STALE_REVISION',
-            message: 'This customer changed. Reload before editing.',
-          };
-        case 'VALIDATION':
-        case 'CUSTOMER_NUMBER_CONFLICT':
-        case 'MONEY_PRECISION':
-          return {code: 'VALIDATION', message: error.message};
-        case 'READ_ONLY':
-          return {
-            code: 'DATABASE_UNAVAILABLE',
-            message: 'The database is read-only. Choose a writable copy.',
-          };
-        case 'UNSUPPORTED_DATABASE':
-          return {
-            code: 'DATABASE_UNAVAILABLE',
-            message:
-              'Choose a supported Shop Things database. Legacy or unrelated files cannot be opened.',
-          };
+      if (databaseValidationErrors.has(error.code)) {
+        return {code: 'VALIDATION', message: error.message};
+      }
+
+      const message = databaseFailureMessages.get(error.code);
+      if (message) {
+        return {...message};
       }
     }
 
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'EEXIST') {
-        return {
-          code: 'DATABASE_UNAVAILABLE',
-          message:
-            'A file already exists at this destination. Choose another name or location.',
-        };
-      }
-
-      if (error.code === 'EACCES' || error.code === 'EROFS' || error.code === 'ENOENT') {
-        return {
-          code: 'DATABASE_UNAVAILABLE',
-          message:
-            'The file could not be saved. Choose a writable folder and a new filename, then try again.',
-        };
-      }
+    const fileError = safeFileError(error);
+    if (fileError) {
+      return fileError;
     }
 
     this.logError(error);

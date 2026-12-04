@@ -11,13 +11,31 @@ import {sourceVersion} from './sourceVersion.ts';
 import {testAll} from './test.ts';
 import {root} from './workspace.ts';
 
+const rendererUrl = 'http://127.0.0.1:5173';
+
+async function waitForRenderer(vite: ChildProcess): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (vite.exitCode === null && Date.now() <= deadline) {
+    const ready = await fetch(rendererUrl, {redirect: 'error'}).then(
+      response => response.ok,
+      () => false
+    );
+    if (ready) {
+      return;
+    }
+
+    await delay(100);
+  }
+
+  throw new Error('The development renderer did not become available');
+}
+
 export async function develop() {
   const requireElectron = createRequire(join(root, 'packages/electron/package.json'));
   let electron: ChildProcess | null = null;
   let vite: ChildProcess | null = null;
   let stopping = false;
   let timer: ReturnType<typeof setInterval> | undefined;
-  const url = 'http://127.0.0.1:5173';
   const supervisor = new RestartSupervisor({
     version: sourceVersion,
     stop: async () =>
@@ -48,22 +66,7 @@ export async function develop() {
         vite.on('error', console.error);
       }
 
-      const deadline = Date.now() + 15_000;
-      while (true) {
-        if (vite.exitCode !== null || Date.now() > deadline) {
-          throw new Error('The development renderer did not become available');
-        }
-
-        try {
-          if ((await fetch(url)).ok) {
-            break;
-          }
-        } catch {
-          /* Vite may still be starting. */
-        }
-
-        await delay(100);
-      }
+      await waitForRenderer(vite);
 
       electron = spawn(requireElectron('electron'), ['.'], {
         cwd: join(root, 'packages/electron'),
@@ -71,7 +74,7 @@ export async function develop() {
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
         env: {
           ...process.env,
-          VITE_DEV_SERVER_URL: url,
+          VITE_DEV_SERVER_URL: rendererUrl,
           SHOP_THINGS_REACT_DEVTOOLS: 'true',
         },
       });

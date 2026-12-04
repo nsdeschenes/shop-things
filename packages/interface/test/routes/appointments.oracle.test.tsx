@@ -128,9 +128,12 @@ const boundaryCases = {
 function reaches(history: History): string[] {
   const {day, bookings} = history;
   const onDay = bookings.filter(booking => !booking.nextDay);
-  return [
-    ...(bookings.length === 0 ? ['empty'] : []),
-    ...(onDay.some(
+  const crossesClockChange =
+    onDay.some(booking => booking.start < 45) &&
+    onDay.some(booking => booking.start >= 45);
+  const cases = {
+    empty: bookings.length === 0,
+    'overlap and transition': onDay.some(
       first =>
         first.transition &&
         onDay.some(
@@ -138,25 +141,17 @@ function reaches(history: History): string[] {
             second.start > first.start &&
             second.start < first.start + (first.duration ?? 0)
         )
-    )
-      ? ['overlap and transition']
-      : []),
-    ...(bookings.some(booking => booking.nextDay) &&
-    new Set(onDay.map(booking => booking.start)).size < onDay.length
-      ? ['date and equal starts']
-      : []),
-    ...(onDay.some(booking => booking.duration === null) ? ['unknown duration'] : []),
-    ...(day === 'spring' &&
-    onDay.some(booking => booking.start < 45) &&
-    onDay.some(booking => booking.start >= 45)
-      ? ['spring clock change']
-      : []),
-    ...(day === 'fall' &&
-    onDay.some(booking => booking.start < 45) &&
-    onDay.some(booking => booking.start >= 45)
-      ? ['fall clock change']
-      : []),
-  ];
+    ),
+    'date and equal starts':
+      bookings.some(booking => booking.nextDay) &&
+      new Set(onDay.map(booking => booking.start)).size < onDay.length,
+    'unknown duration': onDay.some(booking => booking.duration === null),
+    'spring clock change': day === 'spring' && crossesClockChange,
+    'fall clock change': day === 'fall' && crossesClockChange,
+  };
+  return Object.entries(cases)
+    .filter(([, covered]) => covered)
+    .map(([name]) => name);
 }
 
 const histories = {

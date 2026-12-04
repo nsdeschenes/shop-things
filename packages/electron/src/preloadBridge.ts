@@ -20,6 +20,15 @@ export interface RendererIpc {
   ): unknown;
 }
 
+function matchingDraftReply(value: unknown, requestId: string, documentId: string) {
+  const reply = draftReplySchema.parse(value);
+  if (reply.requestId !== requestId || reply.documentId !== documentId) {
+    throw new Error('Mismatched draft reply.');
+  }
+
+  return reply;
+}
+
 export function createPreloadBridge(
   ipc: RendererIpc,
   nextId: () => string = () => crypto.randomUUID()
@@ -176,6 +185,10 @@ export function createPreloadBridge(
         const registrationId = nextId();
         let active = true;
         let pending: DraftRequest | null = null;
+        function canReply(request: DraftRequest) {
+          return active && pending === request;
+        }
+
         function prepare(_event: unknown, payload: unknown) {
           if (
             !active ||
@@ -199,21 +212,16 @@ export function createPreloadBridge(
             const prepared = request.data;
             pending = prepared;
             try {
-              const reply = draftReplySchema.parse(
-                await protection.prepare(request.data)
+              const reply = matchingDraftReply(
+                await protection.prepare(prepared),
+                prepared.requestId,
+                documentId
               );
-              if (
-                reply.requestId !== request.data.requestId ||
-                reply.documentId !== documentId
-              ) {
-                throw new Error('Mismatched draft reply.');
-              }
-
-              if (active && pending === prepared) {
+              if (canReply(prepared)) {
                 ipc.send(controls.draftReply, {documentId, registrationId, reply});
               }
             } catch {
-              if (active && pending === prepared) {
+              if (canReply(prepared)) {
                 ipc.send(controls.draftFailure, {
                   documentId,
                   registrationId,

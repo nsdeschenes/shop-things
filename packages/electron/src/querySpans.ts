@@ -6,12 +6,72 @@ import type {QueryObserver, QueryCompletion, SafeQueryDetails} from '@shop-thing
 
 const traceIdPattern = /^[a-f0-9]{32}$/;
 const spanIdPattern = /^[a-f0-9]{16}$/;
+const emptyTraceId = '0'.repeat(32);
+const emptySpanId = '0'.repeat(16);
 
 export type SpanJSON = ReturnType<typeof Sentry.spanToJSON>;
+type SpanMetadata = Pick<SpanJSON, 'name' | 'status' | 'attributes'>;
 interface OwnedQuery {
   details: SafeQueryDetails;
   action: Record<string, string | number | boolean>;
   completion?: QueryCompletion;
+}
+
+function projectQuery(query: OwnedQuery): SpanMetadata {
+  const attributes = {
+    ...safeAttributes(query.action),
+    ...safeQueryAttributes(query.details),
+    'sentry.op': 'db.query',
+  };
+  const {completion} = query;
+  if (completion) {
+    Object.assign(
+      attributes,
+      safeAttributes({outcome: completion.outcome, duration_ms: completion.durationMs})
+    );
+  }
+
+  return {
+    name: 'database.query',
+    status: completion?.outcome === 'error' ? 'error' : 'ok',
+    attributes,
+  };
+}
+
+function safeSpanIdentifiers(span: SpanJSON) {
+  return {
+    trace_id: traceIdPattern.test(span.trace_id) ? span.trace_id : emptyTraceId,
+    span_id: spanIdPattern.test(span.span_id) ? span.span_id : emptySpanId,
+    ...(spanIdPattern.test(span.parent_span_id ?? '')
+      ? {parent_span_id: span.parent_span_id}
+      : {}),
+  };
+}
+
+function safeSpanTimestamps(span: SpanJSON) {
+  return {
+    start_timestamp: Number.isFinite(span.start_timestamp) ? span.start_timestamp : 0,
+    ...(Number.isFinite(span.end_timestamp) ? {end_timestamp: span.end_timestamp} : {}),
+  };
+}
+
+function readEnvelopeAttributes(raw: SpanJSON): Record<string, unknown> {
+  const attributes: Record<string, unknown> = {};
+  for (const [name, attribute] of Object.entries(raw.attributes ?? {})) {
+    if (typeof attribute === 'object' && attribute !== null && 'value' in attribute) {
+      attributes[name] = attribute.value;
+    }
+  }
+
+  return attributes;
+}
+
+function envelopeAttributeType(value: unknown): string {
+  if (typeof value !== 'number') {
+    return typeof value;
+  }
+
+  return Number.isInteger(value) ? 'integer' : 'double';
 }
 
 export function createQuerySpans(
@@ -68,53 +128,30 @@ export function createQuerySpans(
   function project(span: SpanJSON): SpanJSON {
     try {
       const query = owned.get(key(span.trace_id, span.span_id));
-      const attributes = query
-        ? safeAttributes(query.action)
-        : safeAttributes(span.attributes);
-      if (query) {
-        Object.assign(attributes, safeQueryAttributes(query.details), {
-          'sentry.op': 'db.query',
-        });
-        if (query.completion) {
-          Object.assign(
-            attributes,
-            safeAttributes({
-              outcome: query.completion.outcome,
-              duration_ms: query.completion.durationMs,
-            })
-          );
-        }
-      }
+      const metadata: SpanMetadata = query
+        ? projectQuery(query)
+        : {
+            name: safeOperation(span.name === 'database.query' ? undefined : span.name),
+            status: span.status === 'error' ? 'error' : 'ok',
+            attributes: safeAttributes(span.attributes),
+          };
 
       return {
-        trace_id: traceIdPattern.test(span.trace_id) ? span.trace_id : '0'.repeat(32),
-        span_id: spanIdPattern.test(span.span_id) ? span.span_id : '0'.repeat(16),
-        ...(spanIdPattern.test(span.parent_span_id ?? '')
-          ? {parent_span_id: span.parent_span_id}
-          : {}),
-        name: query
-          ? 'database.query'
-          : span.name === 'database.query'
-            ? 'application.operation'
-            : safeOperation(span.name),
-        start_timestamp: Number.isFinite(span.start_timestamp) ? span.start_timestamp : 0,
-        ...(Number.isFinite(span.end_timestamp)
-          ? {end_timestamp: span.end_timestamp}
-          : {}),
-        status: query
-          ? query.completion?.outcome === 'error'
-            ? 'error'
-            : 'ok'
-          : span.status === 'error'
-            ? 'error'
-            : 'ok',
+        ...safeSpanIdentifiers(span),
+        name: metadata.name,
+        ...safeSpanTimestamps(span),
+        status: metadata.status,
         is_segment: span.is_segment === true,
-        attributes: {...attributes, process: 'main', 'sentry.environment': environment},
+        attributes: {
+          ...metadata.attributes,
+          process: 'main',
+          'sentry.environment': environment,
+        },
       };
     } catch {
       return {
-        trace_id: '0'.repeat(32),
-        span_id: '0'.repeat(16),
+        trace_id: emptyTraceId,
+        span_id: emptySpanId,
         name: 'application.operation',
         start_timestamp: 0,
         status: 'error',
@@ -137,14 +174,7 @@ export function createQuerySpans(
         }
 
         const raw = item as SpanJSON;
-        const attributes: Record<string, unknown> = {};
-        for (const [name, value] of Object.entries(raw.attributes ?? {})) {
-          if (typeof value === 'object' && value !== null && 'value' in value) {
-            attributes[name] = value.value;
-          }
-        }
-
-        const projected = project({...raw, attributes});
+        const projected = project({...raw, attributes: readEnvelopeAttributes(raw)});
         owned.delete(key(raw.trace_id, raw.span_id));
         return [
           {
@@ -153,15 +183,7 @@ export function createQuerySpans(
             attributes: Object.fromEntries(
               Object.entries(projected.attributes).map(([name, value]) => [
                 name,
-                {
-                  type:
-                    typeof value === 'number'
-                      ? Number.isInteger(value)
-                        ? 'integer'
-                        : 'double'
-                      : typeof value,
-                  value,
-                },
+                {type: envelopeAttributeType(value), value},
               ])
             ),
           },

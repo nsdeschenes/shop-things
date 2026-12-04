@@ -33,12 +33,7 @@ interface BrowserSignal {
   attributes: Record<string, {value: string | number | boolean}>;
 }
 
-test('native browser diagnostics and error capture retain SDK fidelity without private payloads', async ({
-  browserName: _browserName,
-}, testInfo) => {
-  test.setTimeout(60000);
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-browser-monitoring-'));
-  const envelopes: string[] = [];
+async function listenForBrowserDiagnostics(envelopes: string[]) {
   const browserFixture = await readFile(
     new URL('../acceptance-reports/harness/telemetry-errors.mjs', import.meta.url),
     'utf8'
@@ -87,6 +82,17 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
     throw new Error('Collector did not bind.');
   }
 
+  return {server, address};
+}
+
+test('native browser diagnostics and error capture retain SDK fidelity without private payloads', async ({
+  browserName: _browserName,
+}, testInfo) => {
+  test.setTimeout(60000);
+  const directory = await mkdtemp(join(tmpdir(), 'shop-things-browser-monitoring-'));
+  const envelopes: string[] = [];
+  const {server, address} = await listenForBrowserDiagnostics(envelopes);
+
   await writeFile(
     join(directory, 'telemetry.json'),
     JSON.stringify({dsn: `http://public@127.0.0.1:${address.port}/1`})
@@ -120,23 +126,23 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
           'font-size:40px;line-height:1.2;width:90vw;height:250px;background:#eee';
         document.body.prepend(content);
         const spacer = document.createElement('div');
+        spacer.id = 'acceptance-layout-spacer';
         document.body.prepend(spacer);
-        setTimeout(() => {
-          spacer.style.height = '120px';
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              Reflect.set(window, 'acceptanceLayoutShiftFinished', true);
-            })
-          );
-        }, 700);
       });
     });
     await page.reload();
-    await expect
-      .poll(() =>
-        page.evaluate(() => Boolean(Reflect.get(window, 'acceptanceLayoutShiftFinished')))
-      )
-      .toBe(true);
+    await expect(page.getByRole('heading', {name: 'Set Up Your Database'})).toBeVisible();
+    await page.locator('#acceptance-layout-spacer').evaluate(async spacer => {
+      function afterPaint() {
+        return new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+      }
+
+      await afterPaint();
+      (spacer as HTMLElement).style.height = '120px';
+      await afterPaint();
+    });
     const runtime = await page.evaluate(() => ({
       userAgent: navigator.userAgent,
       longFrame: PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'),

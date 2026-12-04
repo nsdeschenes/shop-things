@@ -10,6 +10,7 @@ import {applyNewerDatabaseState, getClient} from '@shop-things/contract/client';
 import {CancelledError, QueryClient} from '@tanstack/react-query';
 import {Cause, Deferred, Effect, Exit, Scope, Semaphore} from 'effect';
 
+import {customerRequestsPaused, databaseFileActionsBlocked} from './availability';
 import {CustomerRequestError, customerKeys} from './customers';
 import {nativePromise, nextMicrotask, runRenderer} from './effects';
 import createPreviewClient from './preview';
@@ -56,6 +57,31 @@ const busy = {
     code: 'BUSY',
     message: 'Wait for the current operation to finish, then try again.',
   },
+} as const;
+const recoveryCodes = new Set(['STALE_SESSION', 'DATABASE_UNAVAILABLE']);
+
+function requiresDatabaseRecovery(result: {status: string}) {
+  if (result.status !== 'error' || !('error' in result)) {
+    return false;
+  }
+
+  const {error} = result;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    recoveryCodes.has(error.code)
+  );
+}
+
+const fileActionSuccess = {
+  create: 'Database created.',
+  open: 'Database opened.',
+  retry: 'Database opened.',
+  restore: 'Database restored.',
+  backup: 'Backup saved.',
+  export: 'Customers exported.',
 } as const;
 
 interface RendererCoordinator {
@@ -180,6 +206,10 @@ export function createApplication(
     );
   }
 
+  function isCurrentAttempt(attempt: number, session: string) {
+    return attempt === coordinator.generation && isCurrentSession(session);
+  }
+
   function serialize<T, E>(operation: Effect.Effect<T, E>) {
     return coordinator.semaphore.withPermit(
       nextMicrotask.pipe(Effect.andThen(operation))
@@ -239,23 +269,23 @@ export function createApplication(
         return obsolete;
       }
 
-      if (result.status === 'error' && 'error' in result) {
-        const error = result.error;
-        if (
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error.code === 'STALE_SESSION' || error.code === 'DATABASE_UNAVAILABLE')
-        ) {
-          yield* reconcile();
-          if (!relevant()) {
-            return obsolete;
-          }
+      if (requiresDatabaseRecovery(result)) {
+        yield* reconcile();
+        if (!relevant()) {
+          return obsolete;
         }
       }
 
       return result;
     });
+  }
+
+  function requestsBlocked(replacement?: () => boolean) {
+    return (
+      customerRequestsPaused(state) ||
+      protectionRequest ||
+      (protection.getState().frozen && !replacement?.())
+    );
   }
 
   function coordinatedRequest<T extends {status: string}>(
@@ -269,13 +299,7 @@ export function createApplication(
         return unavailable;
       }
 
-      if (
-        state.pendingFile ||
-        state.pendingTransition ||
-        state.reconciling ||
-        protectionRequest ||
-        (protection.getState().frozen && !replacement?.())
-      ) {
+      if (requestsBlocked(replacement)) {
         return busy;
       }
 
@@ -285,14 +309,19 @@ export function createApplication(
         coordinator.searches.set(scope.coalesceKey, token);
       }
 
+      function ownsSearch() {
+        return (
+          !scope.coalesceKey || coordinator.searches.get(scope.coalesceKey) === token
+        );
+      }
+
       function relevant() {
         return (
-          attempt === coordinator.generation &&
-          isCurrentSession(session) &&
+          isCurrentAttempt(attempt, session) &&
           !scope.signal?.aborted &&
           (scope.isRelevant?.() ?? true) &&
           (!replacement || replacement()) &&
-          (!scope.coalesceKey || coordinator.searches.get(scope.coalesceKey) === token)
+          ownsSearch()
         );
       }
 
@@ -306,13 +335,7 @@ export function createApplication(
             return unavailable;
           }
 
-          if (
-            state.pendingFile ||
-            state.pendingTransition ||
-            protectionRequest ||
-            state.reconciling ||
-            (protection.getState().frozen && !replacement?.())
-          ) {
+          if (requestsBlocked(replacement)) {
             return busy;
           }
 
@@ -321,10 +344,7 @@ export function createApplication(
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (
-                scope.coalesceKey &&
-                coordinator.searches.get(scope.coalesceKey) === token
-              ) {
+              if (scope.coalesceKey && ownsSearch()) {
                 coordinator.searches.delete(scope.coalesceKey);
               }
             })
@@ -395,12 +415,7 @@ export function createApplication(
         !session ||
         !isCurrentSession(session) ||
         state.recoveryRequired ||
-        state.pendingFile ||
-        state.pendingTransition ||
-        state.reconciling ||
-        state.refreshingCustomers ||
-        draft.frozen ||
-        draft.saving ||
+        databaseFileActionsBlocked(state, draft) ||
         protection.isDirty()
       ) {
         return;
@@ -564,27 +579,16 @@ export function createApplication(
         }
 
         const result = yield* nativePromise(() => operation(client!, session));
-        return yield* reconcileRequestResult(
-          result,
-          () => attempt === coordinator.generation && isCurrentSession(session)
+        return yield* reconcileRequestResult(result, () =>
+          isCurrentAttempt(attempt, session)
         );
       })
     );
   }
 
-  function fileAction(
-    action: 'create' | 'open' | 'retry' | 'restore' | 'backup' | 'export'
-  ) {
+  function fileAction(action: keyof typeof fileActionSuccess) {
     return Effect.gen(function* () {
-      if (
-        state.pendingFile ||
-        state.refreshingCustomers ||
-        state.pendingTransition ||
-        state.phase !== 'ready' ||
-        protection.getState().frozen ||
-        protection.getState().saving ||
-        state.reconciling
-      ) {
+      if (databaseFileActionsBlocked(state, protection.getState())) {
         return;
       }
 
@@ -618,7 +622,7 @@ export function createApplication(
           const destination = 'path' in result.value ? ` ${result.value.path}` : '';
           toasts.success({
             id: 'database-feedback',
-            title: `${action === 'create' ? 'Database created.' : action === 'open' || action === 'retry' ? 'Database opened.' : action === 'restore' ? 'Database restored.' : action === 'backup' ? 'Backup saved.' : 'Customers exported.'}${destination}`,
+            title: fileActionSuccess[action] + destination,
           });
         }
       }).pipe(
@@ -760,7 +764,7 @@ export function createApplication(
       const attempt = coordinator.generation;
       return {
         session,
-        isCurrent: () => attempt === coordinator.generation && isCurrentSession(session),
+        isCurrent: () => isCurrentAttempt(attempt, session),
       };
     },
     request,
@@ -824,9 +828,7 @@ export function createApplication(
               const result = yield* nativePromise(() =>
                 client!.imports.prepare({session})
               );
-              return attempt === coordinator.generation && isCurrentSession(session)
-                ? result
-                : obsolete;
+              return isCurrentAttempt(attempt, session) ? result : obsolete;
             })
           ).pipe(Effect.ensuring(finishFileOperation(attempt)));
         })

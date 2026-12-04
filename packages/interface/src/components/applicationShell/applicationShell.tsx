@@ -4,6 +4,12 @@ import * as stylex from '@stylexjs/stylex';
 import {Link, useBlocker, useRouter, useRouterState} from '@tanstack/react-router';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 
+import {
+  databaseSetupVisible,
+  databaseTransitionPending,
+  draftOperationPending,
+  readyCustomerDatabase,
+} from '../../application/availability';
 import type {Application, ApplicationState} from '../../application/controller';
 import {navigationTarget} from '../../application/protection';
 import type {AppointmentsSearch} from '../../routes/appointments';
@@ -21,6 +27,12 @@ export interface ApplicationShellProps {
   application: Application;
   children: ReactNode;
 }
+
+const modeNotice = {
+  live: null,
+  preview: 'Browser preview — temporary data',
+  unavailable: 'Application unavailable',
+};
 
 type ProtectionState = ReturnType<Application['protection']['getState']>;
 
@@ -132,6 +144,15 @@ const styles = stylex.create({
   },
 });
 
+function appointmentSearchSnapshot(search: object): AppointmentsSearch {
+  const date: unknown = Reflect.get(search, 'date');
+  const view: unknown = Reflect.get(search, 'view');
+  return {
+    date: typeof date === 'string' ? date : undefined,
+    view: view === 'week' || view === 'day' ? view : undefined,
+  };
+}
+
 function useProtectedNavigation(
   application: Application,
   mode: ApplicationState['mode']
@@ -190,12 +211,7 @@ function useProtectedNavigation(
           event.fromLocation?.pathname === '/appointments' &&
           event.toLocation.pathname !== '/appointments'
         ) {
-          const date: unknown = Reflect.get(event.fromLocation.search, 'date');
-          const view: unknown = Reflect.get(event.fromLocation.search, 'view');
-          setLastAppointmentsSearch({
-            date: typeof date === 'string' ? date : undefined,
-            view: view === 'week' || view === 'day' ? view : undefined,
-          });
+          setLastAppointmentsSearch(appointmentSearchSnapshot(event.fromLocation.search));
         }
 
         application.protection.navigationResolved(
@@ -219,15 +235,13 @@ function useProtectedNavigation(
 }
 
 function shellActions(state: ApplicationState, protection: ProtectionState) {
-  const database =
-    state.phase === 'ready' && state.database?.available ? state.database : null;
+  const database = readyCustomerDatabase(state);
   const working = Boolean(state.pendingFile || state.refreshingCustomers);
-  const settingsDisabled = working || protection.frozen || protection.saving;
+  const settingsDisabled = working || draftOperationPending(protection);
   const refreshDisabled =
     !database ||
     settingsDisabled ||
-    state.pendingTransition ||
-    state.reconciling ||
+    databaseTransitionPending(state) ||
     state.recoveryRequired ||
     protection.dirty;
   return {database, working, settingsDisabled, refreshDisabled};
@@ -436,14 +450,10 @@ export default function ApplicationShell({application, children}: ApplicationShe
         actions={actions}
         dirty={protection.dirty}
       />
-      {state.mode !== 'live' && (
-        <p {...stylex.props(styles.database)}>
-          {state.mode === 'preview'
-            ? 'Browser preview — temporary data'
-            : 'Application unavailable'}
-        </p>
+      {modeNotice[state.mode] && (
+        <p {...stylex.props(styles.database)}>{modeNotice[state.mode]}</p>
       )}
-      {!settingsView && state.phase === 'ready' && !state.database?.available && (
+      {!settingsView && databaseSetupVisible(state) && (
         <DatabaseActions application={application} />
       )}
       {state.refreshError && (

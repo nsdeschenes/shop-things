@@ -2,20 +2,24 @@ import {join} from 'node:path';
 
 import {pnpm, root, runIfMain} from './workspace.ts';
 
-type Package = 'contract' | 'db' | 'electron' | 'interface' | 'scripts';
+const projects = {
+  contract: ['tsconfig.typecheck.json'],
+  db: ['tsconfig.typecheck.json'],
+  electron: ['tsconfig.typecheck.json'],
+  interface: [
+    'tsconfig.typecheck.json',
+    'tsconfig.node.json',
+    'tsconfig.typecheck.contract.json',
+  ],
+  scripts: ['tsconfig.json'],
+};
+type Package = keyof typeof projects;
+
+function isPackage(name: string): name is Package {
+  return Object.hasOwn(projects, name);
+}
 
 async function typecheck(packages: Package[]) {
-  const projects = {
-    contract: ['tsconfig.typecheck.json'],
-    db: ['tsconfig.typecheck.json'],
-    electron: ['tsconfig.typecheck.json'],
-    interface: [
-      'tsconfig.typecheck.json',
-      'tsconfig.node.json',
-      'tsconfig.typecheck.contract.json',
-    ],
-    scripts: ['tsconfig.json'],
-  };
   const results = await Promise.allSettled(
     packages.flatMap(name =>
       projects[name].map(project =>
@@ -39,16 +43,10 @@ async function typecheck(packages: Package[]) {
 await runIfMain(import.meta.url, () => {
   const name = process.argv[2];
   if (name === undefined) {
-    return typecheck(['contract', 'db', 'electron', 'interface', 'scripts']);
+    return typecheck(Object.keys(projects).filter(isPackage));
   }
 
-  if (
-    name === 'contract' ||
-    name === 'db' ||
-    name === 'electron' ||
-    name === 'interface' ||
-    name === 'scripts'
-  ) {
+  if (isPackage(name)) {
     return typecheck([name]);
   }
 

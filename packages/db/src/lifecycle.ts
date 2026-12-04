@@ -132,6 +132,43 @@ function recognizeCustomerIntegrity(
   });
 }
 
+function recognizeCustomerNumber(db: AppDatabase, columns: CustomerColumn[]) {
+  return Effect.gen(function* () {
+    const [table] = yield* native(() =>
+      db.all<{sql: string}>(
+        "select sql from sqlite_master where type = 'table' and name = 'customers'"
+      )
+    );
+    const sql = table?.sql;
+    if (
+      columns.find(column => column.name === 'customerNumber')?.notnull !== 1 ||
+      !sql?.includes('customers_customer_number_valid') ||
+      !sql.includes('9007199254740991') ||
+      !sql
+        .replaceAll(/\s/g, '')
+        .toLowerCase()
+        .includes(
+          'typeof("customernumber")=\'integer\'and"customernumber"between1and9007199254740991'
+        )
+    ) {
+      throw new Error('Missing customer number constraint');
+    }
+  });
+}
+
+function validatePickupColumn(columns: CustomerColumn[]) {
+  const pickup = columns.find(column => column.name === 'hasPickup');
+  if (pickup?.notnull !== 1 || String(pickup.dflt_value) !== '0') {
+    throw new Error('Missing pickup default or constraint');
+  }
+}
+
+function recognizedMigrations(names: string[]): boolean {
+  return (
+    names.length > 0 && names.every((name, index) => name === supportedMigrations[index])
+  );
+}
+
 export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, DatabaseFailure> {
   return Effect.gen(function* () {
     const migrations = yield* native(() =>
@@ -139,11 +176,7 @@ export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, Database
     );
     const names = migrations.map(row => row.name);
 
-    if (
-      !names.length ||
-      names.length > supportedMigrations.length ||
-      names.some((name, index) => name !== supportedMigrations[index])
-    ) {
+    if (!recognizedMigrations(names)) {
       throw new Error('Unsupported migration history');
     }
 
@@ -157,31 +190,11 @@ export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, Database
     }
 
     if (names.includes(numberMigration)) {
-      const [table] = yield* native(() =>
-        db.all<{sql: string}>(
-          "select sql from sqlite_master where type = 'table' and name = 'customers'"
-        )
-      );
-      if (
-        columns.find(column => column.name === 'customerNumber')?.notnull !== 1 ||
-        !table?.sql.includes('customers_customer_number_valid') ||
-        !table.sql.includes('9007199254740991') ||
-        !table.sql
-          .replaceAll(/\s/g, '')
-          .toLowerCase()
-          .includes(
-            'typeof("customernumber")=\'integer\'and"customernumber"between1and9007199254740991'
-          )
-      ) {
-        throw new Error('Missing customer number constraint');
-      }
+      yield* recognizeCustomerNumber(db, columns);
     }
 
     if (names.includes(pickupMigration)) {
-      const pickup = columns.find(column => column.name === 'hasPickup');
-      if (pickup?.notnull !== 1 || String(pickup.dflt_value) !== '0') {
-        throw new Error('Missing pickup default or constraint');
-      }
+      validatePickupColumn(columns);
     }
 
     const tables = yield* native(() =>

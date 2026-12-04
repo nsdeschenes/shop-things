@@ -179,6 +179,24 @@ async function attach() {
   return page;
 }
 
+function recordProcessEvent(line) {
+  const separator = line.indexOf(' ');
+  switch (line.slice(0, Math.max(0, separator))) {
+    case 'WATCHER_PROCESS_GROUP':
+      ownedGroups.add(JSON.parse(line.slice(separator + 1)).pid);
+      break;
+    case 'WATCHER_SPAWN': {
+      const data = JSON.parse(line.slice(separator + 1));
+      pids.push(data.pid);
+      report.events.push({at: Date.now(), spawn: data});
+      break;
+    }
+
+    case 'WATCHER_EXIT':
+      report.events.push({at: Date.now(), exit: JSON.parse(line.slice(separator + 1))});
+  }
+}
+
 try {
   launcher = spawn(process.execPath, [join(root, 'acceptance/watcherLauncher.mjs')], {
     cwd: root,
@@ -205,21 +223,7 @@ try {
       eventLines += text;
       const lines = eventLines.split('\n');
       eventLines = lines.pop();
-      for (const line of lines) {
-        if (line.startsWith('WATCHER_PROCESS_GROUP ')) {
-          ownedGroups.add(JSON.parse(line.slice(22)).pid);
-        }
-
-        if (line.startsWith('WATCHER_SPAWN ')) {
-          const data = JSON.parse(line.slice(14));
-          pids.push(data.pid);
-          report.events.push({at: Date.now(), spawn: data});
-        }
-
-        if (line.startsWith('WATCHER_EXIT ')) {
-          report.events.push({at: Date.now(), exit: JSON.parse(line.slice(13))});
-        }
-      }
+      lines.forEach(recordProcessEvent);
     });
   }
 

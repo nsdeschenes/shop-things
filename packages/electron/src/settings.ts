@@ -14,6 +14,21 @@ export interface DatabaseSettings {
   writeEffect?(path: string): Effect.Effect<void, NativeFailure>;
 }
 
+function parseRememberedPath(json: string): string {
+  const value: unknown = JSON.parse(json);
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('path' in value) ||
+    typeof value.path !== 'string' ||
+    !isAbsolute(value.path)
+  ) {
+    throw new Error('Remembered database settings are invalid');
+  }
+
+  return value.path;
+}
+
 export class FileDatabaseSettings implements DatabaseSettings {
   constructor(private readonly settingsPath: string) {}
 
@@ -36,18 +51,7 @@ export class FileDatabaseSettings implements DatabaseSettings {
         return yield* Effect.failCause(read.cause);
       }
 
-      const value: unknown = JSON.parse(read.value);
-      if (
-        typeof value !== 'object' ||
-        value === null ||
-        !('path' in value) ||
-        typeof value.path !== 'string' ||
-        !isAbsolute(value.path)
-      ) {
-        throw new Error('Remembered database settings are invalid');
-      }
-
-      return value.path;
+      return parseRememberedPath(read.value);
     });
   }
 

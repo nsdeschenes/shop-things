@@ -153,25 +153,26 @@ export function safeAttributes(
   return safe;
 }
 
+const customerArgumentKey = new Map<ActionName, 'values' | 'changes'>([
+  ['customers.create', 'values'],
+  ['customers.update', 'changes'],
+]);
+
 export function customerArgumentAttributes(action: ActionName, args: unknown) {
-  if (typeof args !== 'object' || args === null) {
+  const key = customerArgumentKey.get(action);
+  if (key === undefined || !isMetadataRecord(args) || !(key in args)) {
     return {};
   }
 
-  const values =
-    action === 'customers.create' && 'values' in args
-      ? args.values
-      : action === 'customers.update' && 'changes' in args
-        ? args.changes
-        : null;
-  if (typeof values !== 'object' || values === null) {
+  const values = args[key];
+  if (!isMetadataRecord(values)) {
     return {};
   }
 
   const attributes: Record<string, unknown> = {};
-  for (const key of customerAttributeNames) {
-    if (key in values) {
-      attributes[key] = Reflect.get(values, key);
+  for (const name of customerAttributeNames) {
+    if (name in values) {
+      attributes[name] = values[name];
     }
   }
 
@@ -380,30 +381,36 @@ const privateAttributePrefixes = [
   'ui.element.',
 ];
 
+const codeLocationAttributes = new Set([
+  'code.file.path',
+  'code.filepath',
+  'browser.script.source_url',
+]);
+
+function isPrivateAttribute(key: string, attributes: Record<string, unknown>): boolean {
+  if (
+    privateAttributes.has(key) ||
+    privateAttributePrefixes.some(prefix => key.startsWith(prefix)) ||
+    privateUrlAttribute.test(key) ||
+    privateVitalAttribute.test(key)
+  ) {
+    return true;
+  }
+
+  const message =
+    key === 'sentry.message.template' || key.startsWith('sentry.message.parameter.');
+  return message && !(key in safeAttributes({[key]: attributes[key]}));
+}
+
 function scrubPrivateAttributes(attributes: Record<string, unknown>): void {
   for (const key of Object.keys(attributes)) {
-    if (
-      privateAttributes.has(key) ||
-      privateAttributePrefixes.some(prefix => key.startsWith(prefix)) ||
-      privateUrlAttribute.test(key) ||
-      privateVitalAttribute.test(key)
-    ) {
+    if (isPrivateAttribute(key, attributes)) {
       delete attributes[key];
-    }
-
-    if (
-      ['code.file.path', 'code.filepath', 'browser.script.source_url'].includes(key) &&
-      typeof attributes[key] === 'string'
-    ) {
-      attributes[key] = scrubCodeLocation(attributes[key]);
-    }
-
-    if (
-      (key === 'sentry.message.template' ||
-        key.startsWith('sentry.message.parameter.')) &&
-      !(key in safeAttributes({[key]: attributes[key]}))
-    ) {
-      delete attributes[key];
+    } else if (codeLocationAttributes.has(key)) {
+      const value = attributes[key];
+      if (typeof value === 'string') {
+        attributes[key] = scrubCodeLocation(value);
+      }
     }
   }
 
@@ -469,8 +476,7 @@ export function sanitizeLogMetricPayload(
   process: 'main' | 'renderer'
 ): void {
   if (
-    typeof payload !== 'object' ||
-    payload === null ||
+    !isMetadataRecord(payload) ||
     !('items' in payload) ||
     !Array.isArray(payload.items)
   ) {
@@ -479,7 +485,7 @@ export function sanitizeLogMetricPayload(
 
   const items: unknown[] = payload.items;
   for (const item of items) {
-    if (typeof item !== 'object' || item === null || !('attributes' in item)) {
+    if (!isMetadataRecord(item) || !('attributes' in item)) {
       continue;
     }
 

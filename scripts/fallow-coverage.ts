@@ -1,6 +1,6 @@
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve, sep} from 'node:path';
 
 import {pnpm, root, runIfMain} from './workspace.ts';
 
@@ -12,7 +12,9 @@ const packages = [
 ];
 
 await runIfMain(import.meta.url, async () => {
-  await pnpm(['--filter', 'electron', 'build:main']);
+  await pnpm(['--filter', 'electron', 'build:main'], {
+    env: {...process.env, SHOP_THINGS_TEST_COVERAGE: '1'},
+  });
   await pnpm([
     '--workspace-concurrency=1',
     ...packages.flatMap(directory => ['--filter', `./${directory}`]),
@@ -23,6 +25,7 @@ await runIfMain(import.meta.url, async () => {
     '--coverage',
     '--coverage.reporter=json',
     '--coverage.include=src/**/*.{ts,tsx}',
+    '--coverage.include=dist/**/*.js',
     '--coverage.exclude=**/*.test.*',
     '--coverage.exclude=**/routeTree.gen.ts',
   ]);
@@ -31,15 +34,18 @@ await runIfMain(import.meta.url, async () => {
   try {
     const coverage: Record<string, unknown> = {};
     for (const packageDirectory of packages) {
-      Object.assign(
-        coverage,
-        JSON.parse(
-          await readFile(
-            join(root, packageDirectory, 'coverage/coverage-final.json'),
-            'utf8'
-          )
+      const sourceDirectory = join(root, packageDirectory, 'src') + sep;
+      const packageCoverage: Record<string, unknown> = JSON.parse(
+        await readFile(
+          join(root, packageDirectory, 'coverage/coverage-final.json'),
+          'utf8'
         )
       );
+      for (const [path, data] of Object.entries(packageCoverage)) {
+        if (resolve(path).startsWith(sourceDirectory)) {
+          coverage[path] = data;
+        }
+      }
     }
 
     const report = join(directory, 'coverage-final.json');

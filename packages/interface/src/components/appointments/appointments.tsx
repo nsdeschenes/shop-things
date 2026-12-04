@@ -29,16 +29,18 @@ export type AppointmentsProps = {
   view: 'week' | 'day';
   onChange: (next: {date: string; view: 'week' | 'day'}) => void;
   customers: ReadonlyMap<string, LinkedCustomer>;
-  appointments: readonly Appointment[] | undefined;
   preview: boolean;
-  error: string | undefined;
-  loading: boolean;
-  canRefresh: boolean;
-  needsSetup: boolean;
-  connectionLink: ReactNode;
-  refreshing: boolean;
-  lastRefreshedAt: number;
-  onRefresh: () => void;
+  week: {
+    appointments: readonly Appointment[] | undefined;
+    error: string | undefined;
+    loading: boolean;
+    canRefresh: boolean;
+    needsSetup: boolean;
+    connectionLink: ReactNode;
+    refreshing: boolean;
+    lastRefreshedAt: number;
+    onRefresh: () => void;
+  };
 };
 
 const dateInputPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -417,106 +419,51 @@ export default function Appointments({
   view,
   onChange,
   customers,
-  appointments,
   preview,
-  error,
-  loading,
-  canRefresh,
-  needsSetup,
-  connectionLink,
-  refreshing,
-  lastRefreshedAt,
-  onRefresh,
+  week,
 }: AppointmentsProps) {
+  const {
+    appointments,
+    error,
+    loading,
+    canRefresh,
+    needsSetup,
+    connectionLink,
+    refreshing,
+    lastRefreshedAt,
+    onRefresh,
+  } = week;
   const [selectedId, setSelectedId] = useState<string>();
   if (needsSetup) {
-    return (
-      <PageShell title="Appointments">
-        <section {...stylex.props(styles.setup)}>
-          <CalendarDaysIcon aria-hidden="true" {...stylex.props(styles.setupIcon)} />
-          <h2 {...stylex.props(styles.setupTitle)}>
-            Connect Square to view appointments
-          </h2>
-          <p {...stylex.props(styles.setupDescription)}>
-            Add your Square production access token in Settings to see booked appointments
-            in Shop Things.
-          </p>
-          <Link
-            to="/settings/appointments"
-            {...stylex.props(buttonStyles.base, buttonStyles.primary)}
-          >
-            Connect Square in Settings
-          </Link>
-        </section>
-      </PageShell>
-    );
+    return <AppointmentsSetup />;
   }
 
   function changeDate(next: string) {
     onChange({date: next, view});
   }
 
-  const dateStep = view === 'week' ? 7 : 1;
-
   return (
     <PageShell
       title="Appointments"
       actions={
-        <div {...stylex.props(styles.modes)}>
-          <Button
-            aria-pressed={view === 'week'}
-            variant={view === 'week' ? 'primary' : 'secondary'}
-            onClick={() => onChange({date, view: 'week'})}
-          >
-            Week
-          </Button>
-          <Button
-            aria-pressed={view === 'day'}
-            variant={view === 'day' ? 'primary' : 'secondary'}
-            onClick={() => onChange({date, view: 'day'})}
-          >
-            Day
-          </Button>
-          <Button disabled={!canRefresh} busy={refreshing} onClick={onRefresh}>
-            Refresh
-          </Button>
-        </div>
+        <AppointmentViewActions
+          date={date}
+          view={view}
+          canRefresh={canRefresh}
+          refreshing={refreshing}
+          onChange={onChange}
+          onRefresh={onRefresh}
+        />
       }
     >
-      <div {...stylex.props(styles.toolbar)}>
-        <Button
-          aria-label={`Previous ${view}`}
-          onClick={() => changeDate(addDays(date, -dateStep))}
-        >
-          ←
-        </Button>
-        <Button
-          aria-label={`Next ${view}`}
-          onClick={() => changeDate(addDays(date, dateStep))}
-        >
-          →
-        </Button>
-        <label htmlFor="appointments-date">Date</label>
-        <input
-          id="appointments-date"
-          type="date"
-          value={date}
-          {...stylex.props(inputStyles.input, styles.date)}
-          onChange={event => {
-            if (dateInputPattern.test(event.target.value)) {
-              changeDate(event.target.value);
-            }
-          }}
-        />
-        {preview && (
-          <span {...stylex.props(styles.muted)}>Square · Sample appointments</span>
-        )}
-        {lastRefreshedAt > 0 && appointments && (
-          <span role="status" {...stylex.props(styles.muted)}>
-            Last refreshed at {refreshTimeFormat.format(lastRefreshedAt)}
-          </span>
-        )}
-      </div>
+      <AppointmentDateControls
+        date={date}
+        view={view}
+        preview={preview}
+        lastRefreshedAt={lastRefreshedAt}
+        loaded={Boolean(appointments)}
+        onChange={changeDate}
+      />
       {connectionLink}
       {error && <p role="alert">{error}</p>}
       {loading && !appointments && <p role="status">Loading appointments…</p>}
@@ -541,6 +488,110 @@ export default function Appointments({
             onChooseDay={changeDate}
           />
         ))}
+    </PageShell>
+  );
+}
+
+function AppointmentViewActions({
+  date,
+  view,
+  canRefresh,
+  refreshing,
+  onChange,
+  onRefresh,
+}: Pick<AppointmentsProps, 'date' | 'view' | 'onChange'> &
+  Pick<AppointmentsProps['week'], 'canRefresh' | 'refreshing' | 'onRefresh'>) {
+  return (
+    <div {...stylex.props(styles.modes)}>
+      <Button
+        aria-pressed={view === 'week'}
+        variant={view === 'week' ? 'primary' : 'secondary'}
+        onClick={() => onChange({date, view: 'week'})}
+      >
+        Week
+      </Button>
+      <Button
+        aria-pressed={view === 'day'}
+        variant={view === 'day' ? 'primary' : 'secondary'}
+        onClick={() => onChange({date, view: 'day'})}
+      >
+        Day
+      </Button>
+      <Button disabled={!canRefresh} busy={refreshing} onClick={onRefresh}>
+        Refresh
+      </Button>
+    </div>
+  );
+}
+
+function AppointmentDateControls({
+  date,
+  view,
+  preview,
+  lastRefreshedAt,
+  loaded,
+  onChange,
+}: Pick<AppointmentsProps, 'date' | 'view' | 'preview'> & {
+  lastRefreshedAt: number;
+  loaded: boolean;
+  onChange: (date: string) => void;
+}) {
+  const dateStep = view === 'week' ? 7 : 1;
+  return (
+    <div {...stylex.props(styles.toolbar)}>
+      <Button
+        aria-label={`Previous ${view}`}
+        onClick={() => onChange(addDays(date, -dateStep))}
+      >
+        ←
+      </Button>
+      <Button
+        aria-label={`Next ${view}`}
+        onClick={() => onChange(addDays(date, dateStep))}
+      >
+        →
+      </Button>
+      <label htmlFor="appointments-date">Date</label>
+      <input
+        id="appointments-date"
+        type="date"
+        value={date}
+        {...stylex.props(inputStyles.input, styles.date)}
+        onChange={event => {
+          if (dateInputPattern.test(event.target.value)) {
+            onChange(event.target.value);
+          }
+        }}
+      />
+      {preview && (
+        <span {...stylex.props(styles.muted)}>Square · Sample appointments</span>
+      )}
+      {lastRefreshedAt > 0 && loaded && (
+        <span role="status" {...stylex.props(styles.muted)}>
+          Last refreshed at {refreshTimeFormat.format(lastRefreshedAt)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function AppointmentsSetup() {
+  return (
+    <PageShell title="Appointments">
+      <section {...stylex.props(styles.setup)}>
+        <CalendarDaysIcon aria-hidden="true" {...stylex.props(styles.setupIcon)} />
+        <h2 {...stylex.props(styles.setupTitle)}>Connect Square to view appointments</h2>
+        <p {...stylex.props(styles.setupDescription)}>
+          Add your Square production access token in Settings to see booked appointments
+          in Shop Things.
+        </p>
+        <Link
+          to="/settings/appointments"
+          {...stylex.props(buttonStyles.base, buttonStyles.primary)}
+        >
+          Connect Square in Settings
+        </Link>
+      </section>
     </PageShell>
   );
 }

@@ -79,73 +79,94 @@ async function selectedFile(kind, args) {
 dialog.showSaveDialog = async (...args) => selectedFile('save', args);
 dialog.showOpenDialog = async (...args) => selectedFile('open', args);
 
+function denyHandshake(channel) {
+  if (channel !== 'shop-things:document' || !globalThis.acceptanceDenyHandshake) {
+    return false;
+  }
+
+  if (globalThis.acceptanceDenyHandshake !== 'always') {
+    globalThis.acceptanceDenyHandshake = null;
+  }
+
+  return true;
+}
+
+function takeFault(channel, before = false) {
+  const fault = globalThis.acceptanceFault;
+  if (fault?.channel !== channel || (before && !fault.before)) {
+    return null;
+  }
+
+  globalThis.acceptanceFault = null;
+  return fault;
+}
+
+async function holdRead(channel, result) {
+  globalThis.acceptanceHeldRead = {channel, result};
+  await new Promise(resolve => {
+    globalThis.acceptanceReleaseRead = resolve;
+  });
+}
+
+async function injectReadFailure(channel, fault) {
+  if (fault.reject) {
+    throw new Error(fault.error.message);
+  }
+
+  if (fault.malformed) {
+    return fault.error.message;
+  }
+
+  const result = {status: 'error', error: fault.error};
+  if (fault.hold) {
+    await holdRead(channel, result);
+  }
+
+  return result;
+}
+
+async function delayFirstStatus(channel, result) {
+  if (
+    channel !== 'shop-things:database.status' ||
+    !process.env.SHOP_THINGS_ACCEPTANCE_DELAY_STATUS ||
+    globalThis.acceptanceStatusDelayed
+  ) {
+    return;
+  }
+
+  globalThis.acceptanceStatusDelayed = true;
+  globalThis.acceptanceHeldStatus = result;
+  await new Promise(resolve => {
+    globalThis.acceptanceReleaseStatus = resolve;
+  });
+}
+
 const handle = ipcMain.handle.bind(ipcMain);
 globalThis.acceptanceDenyHandshake = process.env.SHOP_THINGS_ACCEPTANCE_DENY_HANDSHAKE;
 ipcMain.handle = (channel, listener) => {
   globalThis.acceptanceIpcHandlers.push(channel);
   return handle(channel, async (...args) => {
     globalThis.acceptanceIpc.push(channel);
-    if (channel === 'shop-things:document' && globalThis.acceptanceDenyHandshake) {
-      if (globalThis.acceptanceDenyHandshake !== 'always') {
-        globalThis.acceptanceDenyHandshake = null;
-      }
-
+    if (denyHandshake(channel)) {
       return null;
     }
 
-    if (
-      globalThis.acceptanceFault?.channel === channel &&
-      globalThis.acceptanceFault.before
-    ) {
-      const fault = globalThis.acceptanceFault;
-      globalThis.acceptanceFault = null;
-      if (fault.reject) {
-        throw new Error(fault.error.message);
-      }
-
-      if (fault.malformed) {
-        return fault.error.message;
-      }
-
-      const result = {status: 'error', error: fault.error};
-      if (fault.hold) {
-        globalThis.acceptanceHeldRead = {channel, result};
-        await new Promise(resolve => {
-          globalThis.acceptanceReleaseRead = resolve;
-        });
-      }
-
-      return result;
+    const before = takeFault(channel, true);
+    if (before) {
+      return injectReadFailure(channel, before);
     }
 
     const result = await listener(...args);
-    if (globalThis.acceptanceFault?.channel === channel) {
-      const fault = globalThis.acceptanceFault;
-      globalThis.acceptanceFault = null;
-      if (fault.hold) {
-        globalThis.acceptanceHeldRead = {channel, result};
-        await new Promise(resolve => {
-          globalThis.acceptanceReleaseRead = resolve;
-        });
-      }
-
-      if (fault.error) {
-        return {status: 'error', error: fault.error};
-      }
+    const after = takeFault(channel);
+    if (after?.hold) {
+      await holdRead(channel, result);
     }
 
-    if (
-      channel === 'shop-things:database.status' &&
-      process.env.SHOP_THINGS_ACCEPTANCE_DELAY_STATUS &&
-      !globalThis.acceptanceStatusDelayed
-    ) {
-      globalThis.acceptanceStatusDelayed = true;
-      globalThis.acceptanceHeldStatus = result;
-      await new Promise(resolve => {
-        globalThis.acceptanceReleaseStatus = resolve;
-      });
+    if (after?.error) {
+      return {status: 'error', error: after.error};
     }
 
+    await delayFirstStatus(channel, result);
     return result;
   });
 };

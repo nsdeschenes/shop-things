@@ -4,6 +4,10 @@ import {createFileRoute, Link} from '@tanstack/react-router';
 import {useSyncExternalStore} from 'react';
 import {z} from 'zod';
 
+import {
+  customerDatabaseAvailable,
+  customerRequestsPaused,
+} from '../application/availability';
 import type {Application, ApplicationState} from '../application/controller';
 import {customerListOptions} from '../application/customers';
 import {squareAppointmentsKey, squareStatusOptions} from '../application/square';
@@ -98,18 +102,55 @@ function useLinkedCustomers(
 ) {
   const session = state.database?.session ?? '';
   const canLink =
-    state.database?.available === true &&
-    !state.recoveryRequired &&
-    !state.pendingFile &&
-    !state.pendingTransition &&
-    !state.reconciling &&
-    !frozen;
+    customerDatabaseAvailable(state) && !customerRequestsPaused(state) && !frozen;
   const query = useQuery({
     ...customerListOptions(application, session, ''),
     enabled: canLink,
   });
 
   return linkedCustomers(canLink ? query.data : undefined);
+}
+
+function appointmentConnectionSettings(
+  preview: boolean,
+  status: {isError: boolean; data: {configured: boolean} | undefined}
+) {
+  if (preview) {
+    return {needsSetup: false, connectionLink: undefined};
+  }
+
+  if (status.isError) {
+    return {
+      needsSetup: false,
+      connectionLink: <Link to="/settings/appointments">Open Square Settings</Link>,
+    };
+  }
+
+  return {needsSetup: status.data?.configured === false, connectionLink: undefined};
+}
+
+function useAppointmentWeek(application: Application, date: string, preview: boolean) {
+  const square = useQuery({
+    ...squareStatusOptions(application),
+    enabled: !preview,
+  });
+  const connected = preview || square.data?.configured === true;
+  const appointments = useQuery({
+    ...appointmentsOptions(application, weekDates(date)[0]!, preview),
+    enabled: connected,
+  });
+  return {
+    ...appointmentConnectionSettings(preview, square),
+    appointments: connected ? appointments.data : undefined,
+    error: square.error?.message ?? appointments.error?.message,
+    loading: square.isLoading || appointments.isLoading,
+    canRefresh: connected,
+    refreshing: appointments.isFetching,
+    lastRefreshedAt: appointments.dataUpdatedAt,
+    onRefresh: () => {
+      void appointments.refetch();
+    },
+  };
 }
 
 function AppointmentsRoute() {
@@ -123,15 +164,7 @@ function AppointmentsRoute() {
   const navigate = Route.useNavigate();
   const date = search.date ?? localDate(new Date());
   const preview = state.mode === 'preview';
-  const square = useQuery({
-    ...squareStatusOptions(application),
-    enabled: !preview,
-  });
-  const connected = preview || square.data?.configured === true;
-  const appointments = useQuery({
-    ...appointmentsOptions(application, weekDates(date)[0]!, preview),
-    enabled: connected,
-  });
+  const week = useAppointmentWeek(application, date, preview);
   const customers = useLinkedCustomers(application, state, protection.frozen);
 
   return (
@@ -139,22 +172,8 @@ function AppointmentsRoute() {
       date={date}
       view={search.view ?? 'week'}
       customers={customers}
-      appointments={connected ? appointments.data : undefined}
       preview={preview}
-      error={square.error?.message ?? appointments.error?.message}
-      loading={square.isLoading || appointments.isLoading}
-      canRefresh={connected}
-      needsSetup={!preview && !square.isError && square.data?.configured === false}
-      connectionLink={
-        !preview && square.isError ? (
-          <Link to="/settings/appointments">Open Square Settings</Link>
-        ) : undefined
-      }
-      refreshing={appointments.isFetching}
-      lastRefreshedAt={appointments.dataUpdatedAt}
-      onRefresh={() => {
-        void appointments.refetch();
-      }}
+      week={week}
       onChange={next => {
         void navigate({search: next, replace: true});
       }}

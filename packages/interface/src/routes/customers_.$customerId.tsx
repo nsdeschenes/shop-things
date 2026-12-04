@@ -89,6 +89,14 @@ function RouteComponent() {
   );
 }
 
+function customerDetailLoading(record: UseQueryResult<CustomerRecord | null>) {
+  return (
+    record.isPending ||
+    isCancelledError(record.error) ||
+    (!record.data?.customer && !record.isError)
+  );
+}
+
 function CustomerDetailFeedback({
   record,
   available,
@@ -128,11 +136,7 @@ function CustomerDetailFeedback({
     );
   }
 
-  if (
-    record.isPending ||
-    isCancelledError(record.error) ||
-    (!record.data?.customer && !record.isError)
-  ) {
+  if (customerDetailLoading(record)) {
     return (
       <PageShell title="Customer" back={back}>
         <p role="status">Loading customer…</p>

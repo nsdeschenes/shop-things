@@ -44,6 +44,129 @@ function git(args: string[]): string {
   return result.stdout.trim();
 }
 
+function linuxGlibcVersion() {
+  expect(process.platform).toBe('linux');
+  expect(['x64', 'arm64']).toContain(process.arch);
+  const diagnostic = process.report.getReport();
+  const header =
+    typeof diagnostic === 'object' && diagnostic !== null && 'header' in diagnostic
+      ? diagnostic.header
+      : undefined;
+  assert.isOk(
+    typeof header === 'object' &&
+      header !== null &&
+      'glibcVersionRuntime' in header &&
+      header.glibcVersionRuntime,
+    'Linux acceptance requires glibc'
+  );
+  return header.glibcVersionRuntime;
+}
+
+async function verifyPackagedMigrations(resources: string) {
+  const sourceMigrations = join(projectRoot, 'packages/db/migrations');
+  const packagedMigrations = join(resources, 'migrations');
+  const sourceFiles = await filesUnder(sourceMigrations);
+  const shippedFiles = await filesUnder(packagedMigrations);
+  expect(shippedFiles.map(path => relative(packagedMigrations, path))).toStrictEqual(
+    sourceFiles.map(path => relative(sourceMigrations, path))
+  );
+  return Promise.all(
+    sourceFiles.map(async path => {
+      const shipped = join(packagedMigrations, relative(sourceMigrations, path));
+      expect(await readFile(shipped)).toStrictEqual(await readFile(path));
+      return {
+        path: relative(packagedMigrations, shipped),
+        sha256: await digest(shipped),
+      };
+    })
+  );
+}
+
+async function collectBackendInventory() {
+  const inventoryFiles: {path: string; sha256: string}[] = [];
+  for (const [folder, destination] of [
+    ['electron', 'dist'],
+    ['db', 'node_modules/@shop-things/db/dist'],
+    ['contract', 'node_modules/@shop-things/contract/dist'],
+  ] as const) {
+    const emitted = join(projectRoot, 'packages', folder, 'dist');
+    for (const path of await filesUnder(emitted)) {
+      // electron-builder omits declaration-only files from runtime dependencies.
+      if (path.endsWith('.d.ts')) {
+        continue;
+      }
+
+      if (folder === 'electron' && relative(emitted, path).startsWith('renderer/')) {
+        continue;
+      }
+
+      inventoryFiles.push({
+        path: join(destination, relative(emitted, path)),
+        sha256: await digest(path),
+      });
+    }
+  }
+
+  return inventoryFiles;
+}
+
+async function verifyShippedRuntime(
+  inputs: {
+    executable: string;
+    resources: string;
+    inventoryPath: string;
+    packageProofPath: string;
+    installerRoot: string;
+  },
+  reportPath: string,
+  report: Record<string, unknown>
+) {
+  const {executable, resources, inventoryPath, packageProofPath, installerRoot} = inputs;
+  const runtimeReport = reportPath + '.runtime.json';
+  const result = spawnSync(
+    executable,
+    [
+      '--experimental-strip-types',
+      runtimeScript,
+      resources,
+      runtimeReport,
+      inventoryPath,
+      packageProofPath,
+      installerRoot,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 90_000,
+      maxBuffer: 8 * 1024 * 1024,
+      env: {...process.env, ELECTRON_RUN_AS_NODE: '1'},
+    }
+  );
+  await writeFile(reportPath + '.stdout.log', result.stdout ?? '');
+  await writeFile(reportPath + '.stderr.log', result.stderr ?? '');
+  report.process = {
+    exitCode: result.status,
+    signal: result.signal,
+    error: result.error?.message,
+  };
+  try {
+    report.runtime = JSON.parse(await readFile(runtimeReport, 'utf8'));
+  } catch (error) {
+    report.runtimeReportError = String(error);
+  }
+
+  expect(
+    result.status,
+    `Shipped backend proof failed:\n${result.stdout}\n${result.stderr}`
+  ).toBe(0);
+  expect(
+    typeof report.runtime === 'object' &&
+      report.runtime !== null &&
+      'status' in report.runtime &&
+      report.runtime.status === 'passed',
+    'Successful shipped runtime report required'
+  ).toBeTruthy();
+}
+
 test(`proves the shipped Linux glibc ${process.arch} backend and retains commit/artifact evidence`, async () => {
   const reportPath = process.env.SMOKE_REPORT_PATH ?? join(release, 'package-smoke.json');
   await mkdir(dirname(reportPath), {recursive: true});
@@ -65,21 +188,7 @@ test(`proves the shipped Linux glibc ${process.arch} backend and retains commit/
       report.dirtyCheckout,
       'Acceptance requires clean committed sources, including nonignored untracked files'
     ).toBe(false);
-    expect(process.platform).toBe('linux');
-    expect(['x64', 'arm64']).toContain(process.arch);
-    const diagnostic = process.report.getReport();
-    const header =
-      typeof diagnostic === 'object' && diagnostic !== null && 'header' in diagnostic
-        ? diagnostic.header
-        : undefined;
-    assert.isOk(
-      typeof header === 'object' &&
-        header !== null &&
-        'glibcVersionRuntime' in header &&
-        header.glibcVersionRuntime,
-      'Linux acceptance requires glibc'
-    );
-    report.glibcVersion = header.glibcVersionRuntime;
+    report.glibcVersion = linuxGlibcVersion();
     const executable = join(bundle, 'shop-things');
     const resources = join(bundle, 'resources');
     const archive = join(resources, 'app.asar');
@@ -169,98 +278,22 @@ test(`proves the shipped Linux glibc ${process.arch} backend and retains commit/
         2
       ) + '\n'
     );
-    const sourceMigrations = join(projectRoot, 'packages/db/migrations');
-    const packagedMigrations = join(resources, 'migrations');
-    const sourceFiles = await filesUnder(sourceMigrations);
-    const shippedFiles = await filesUnder(packagedMigrations);
-    expect(shippedFiles.map(path => relative(packagedMigrations, path))).toStrictEqual(
-      sourceFiles.map(path => relative(sourceMigrations, path))
-    );
-    report.migrations = await Promise.all(
-      sourceFiles.map(async path => {
-        const shipped = join(packagedMigrations, relative(sourceMigrations, path));
-        expect(await readFile(shipped)).toStrictEqual(await readFile(path));
-        return {
-          path: relative(packagedMigrations, shipped),
-          sha256: await digest(shipped),
-        };
-      })
-    );
-    const inventoryFiles: {path: string; sha256: string}[] = [];
-    for (const [folder, destination] of [
-      ['electron', 'dist'],
-      ['db', 'node_modules/@shop-things/db/dist'],
-      ['contract', 'node_modules/@shop-things/contract/dist'],
-    ] as const) {
-      const emitted = join(projectRoot, 'packages', folder, 'dist');
-      for (const path of await filesUnder(emitted)) {
-        // electron-builder omits declaration-only files from runtime dependencies.
-        if (path.endsWith('.d.ts')) {
-          continue;
-        }
-
-        if (folder === 'electron' && relative(emitted, path).startsWith('renderer/')) {
-          continue;
-        }
-
-        inventoryFiles.push({
-          path: join(destination, relative(emitted, path)),
-          sha256: await digest(path),
-        });
-      }
-    }
-
+    report.migrations = await verifyPackagedMigrations(resources);
+    const inventoryFiles = await collectBackendInventory();
     const inventoryPath = reportPath + '.inventory.json';
     await writeFile(
       inventoryPath,
       JSON.stringify({commit: report.commit, files: inventoryFiles}, null, 2) + '\n'
     );
-    const runtimeReport = reportPath + '.runtime.json';
-    const result = spawnSync(
-      executable,
-      [
-        '--experimental-strip-types',
-        runtimeScript,
-        resources,
-        runtimeReport,
-        inventoryPath,
-        packageProofPath,
-        installerRoot,
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 90_000,
-        maxBuffer: 8 * 1024 * 1024,
-        env: {...process.env, ELECTRON_RUN_AS_NODE: '1'},
-      }
+    await verifyShippedRuntime(
+      {executable, resources, inventoryPath, packageProofPath, installerRoot},
+      reportPath,
+      report
     );
-    await writeFile(reportPath + '.stdout.log', result.stdout ?? '');
-    await writeFile(reportPath + '.stderr.log', result.stderr ?? '');
-    report.process = {
-      exitCode: result.status,
-      signal: result.signal,
-      error: result.error?.message,
-    };
-    try {
-      report.runtime = JSON.parse(await readFile(runtimeReport, 'utf8'));
-    } catch (error) {
-      report.runtimeReportError = String(error);
-    }
-
-    expect(
-      result.status,
-      `Shipped backend proof failed:\n${result.stdout}\n${result.stderr}`
-    ).toBe(0);
-    expect(
-      typeof report.runtime === 'object' &&
-        report.runtime !== null &&
-        'status' in report.runtime &&
-        report.runtime.status === 'passed',
-      'Successful shipped runtime report required'
-    ).toBeTruthy();
-    for (const path of [executable, archive, addon, installer, license]) {
+    for (const artifact of artifacts) {
+      const path = join(release, artifact.path);
       expect(await digest(path), `Package changed during proof: ${path}`).toBe(
-        artifacts.find(entry => entry.path === relative(release, path))?.sha256
+        artifact.sha256
       );
     }
 

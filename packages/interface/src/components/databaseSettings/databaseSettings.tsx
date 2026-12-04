@@ -12,6 +12,7 @@ import {Link, useNavigate, useRouterState} from '@tanstack/react-router';
 import {useRef, useSyncExternalStore} from 'react';
 import type {ComponentProps, ReactNode} from 'react';
 
+import {databaseFileActionsBlocked} from '../../application/availability';
 import type {Application} from '../../application/controller';
 import {colors} from '../../styles/colors.stylex';
 import AppearanceSettings from '../appearanceSettings/appearanceSettings';
@@ -210,15 +211,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
   const back = database
     ? ({to: '/customers', label: 'Back to customers'} as const)
     : ({to: '/', label: 'Back to setup'} as const);
-  const disabled =
-    state.phase !== 'ready' ||
-    state.mode !== 'live' ||
-    Boolean(state.pendingFile) ||
-    state.refreshingCustomers ||
-    state.pendingTransition ||
-    state.reconciling ||
-    protection.frozen ||
-    protection.saving;
+  const disabled = state.mode !== 'live' || databaseFileActionsBlocked(state, protection);
   const currentDisabled = disabled || state.recoveryRequired;
 
   function run(action: 'create' | 'open' | 'backup' | 'restore' | 'export') {

@@ -22,6 +22,7 @@ const commands = [
 ];
 
 const debArchitecture = process.arch === 'x64' ? 'amd64' : process.arch;
+const foreignDebArchitecture = debArchitecture === 'arm64' ? 'amd64' : 'arm64';
 const expectedTarget =
   process.platform === 'darwin'
     ? 'darwin-arm64-supporting-unsigned'
@@ -77,6 +78,10 @@ afterEach(async () => {
 });
 
 async function prepareSourceChecks(scenario: string) {
+  if (scenario === 'missing source checks') {
+    return;
+  }
+
   execFileSync(process.execPath, [fixture, 'test'], {
     encoding: 'utf8',
     env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
@@ -187,6 +192,45 @@ async function preparePackageProof(scenario: string) {
   }
 }
 
+async function prepareBuildEvidence(scenario: string, finalize: boolean) {
+  await mkdir(reports, {recursive: true});
+  if (scenario !== 'missing package-only build') {
+    await writeFile(
+      join(reports, 'shared-build.commit'),
+      scenario === 'stale package-only build'
+        ? 'another-commit'
+        : git(['rev-parse', 'HEAD'])
+    );
+  }
+
+  if (finalize) {
+    await preparePackageProof(scenario);
+  }
+}
+
+const rendererEvidenceScenario = /finalize|renderer checks|watcher checks/;
+const sourceEvidenceScenarios = new Set([
+  'reused checks',
+  'stale source checks',
+  'missing source checks',
+  'skipped source test',
+]);
+
+async function prepareInstallerRemainder(scenario: string) {
+  if (!scenario.includes('extra installer')) {
+    return;
+  }
+
+  await mkdir(join(directory, 'release'), {recursive: true});
+  const architecture = scenario.includes('same-architecture')
+    ? debArchitecture
+    : foreignDebArchitecture;
+  await writeFile(
+    join(directory, 'release', `leftover_1.1.0_${architecture}.deb`),
+    'leftover installer'
+  );
+}
+
 async function runScenario(scenario: string) {
   if (scenario !== 'missing revision') {
     git(['add', '.']);
@@ -201,19 +245,9 @@ async function runScenario(scenario: string) {
 
   const finalize = scenario.includes('finalize');
   const packageOnly = scenario.includes('package-only');
-  const reuseRendererChecks =
-    finalize ||
-    scenario.includes('renderer checks') ||
-    scenario.includes('watcher checks');
-  const reuseSourceChecks =
-    reuseRendererChecks ||
-    [
-      'reused checks',
-      'stale source checks',
-      'missing source checks',
-      'skipped source test',
-    ].includes(scenario);
-  if (reuseSourceChecks && scenario !== 'missing source checks') {
+  const reuseRendererChecks = rendererEvidenceScenario.test(scenario);
+  const reuseSourceChecks = reuseRendererChecks || sourceEvidenceScenarios.has(scenario);
+  if (reuseSourceChecks) {
     await prepareSourceChecks(scenario);
   }
 
@@ -222,45 +256,23 @@ async function runScenario(scenario: string) {
   }
 
   if (packageOnly || finalize) {
-    await mkdir(reports, {recursive: true});
-    if (scenario !== 'missing package-only build') {
-      await writeFile(
-        join(reports, 'shared-build.commit'),
-        scenario === 'stale package-only build'
-          ? 'another-commit'
-          : git(['rev-parse', 'HEAD'])
-      );
-    }
+    await prepareBuildEvidence(scenario, finalize);
   }
 
-  if (finalize) {
-    await preparePackageProof(scenario);
-  }
+  await prepareInstallerRemainder(scenario);
 
-  if (scenario.includes('extra installer')) {
-    await mkdir(join(directory, 'release'), {recursive: true});
-    const architecture = scenario.includes('same-architecture')
-      ? debArchitecture
-      : debArchitecture === 'arm64'
-        ? 'amd64'
-        : 'arm64';
-    await writeFile(
-      join(directory, 'release', `leftover_1.1.0_${architecture}.deb`),
-      'leftover installer'
-    );
-  }
-
+  const flags = Object.entries({
+    '--supporting-macos': process.platform === 'darwin',
+    '--package-only': packageOnly,
+    '--finalize': finalize,
+    '--reuse-source-checks': reuseSourceChecks,
+    '--reuse-renderer-checks': reuseRendererChecks,
+  })
+    .filter(([, enabled]) => enabled)
+    .map(([flag]) => flag);
   const result = spawnSync(
     process.execPath,
-    [
-      '--experimental-strip-types',
-      'scripts/acceptance.ts',
-      ...(process.platform === 'darwin' ? ['--supporting-macos'] : []),
-      ...(packageOnly ? ['--package-only'] : []),
-      ...(finalize ? ['--finalize'] : []),
-      ...(reuseSourceChecks ? ['--reuse-source-checks'] : []),
-      ...(reuseRendererChecks ? ['--reuse-renderer-checks'] : []),
-    ],
+    ['--experimental-strip-types', 'scripts/acceptance.ts', ...flags],
     {
       cwd: directory,
       encoding: 'utf8',

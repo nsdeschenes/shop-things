@@ -1,9 +1,15 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess, SpawnOptions} from 'node:child_process';
 
-export function runCommand(command: string, args: string[], options: SpawnOptions = {}) {
+export type CommandOptions = Pick<SpawnOptions, 'cwd' | 'env' | 'stdio'>;
+
+export function runCommand(
+  command: string,
+  args: string[],
+  {cwd, env, stdio = 'inherit'}: CommandOptions = {}
+) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, {stdio: 'inherit', ...options});
+    const child = spawn(command, args, {cwd, env, stdio, shell: false});
     child.once('error', reject);
     child.once('exit', (code, signal) => {
       if (code === 0) {

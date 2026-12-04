@@ -1,6 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import {useSyncExternalStore} from 'react';
 
+import {
+  databaseFileActionsBlocked,
+  databaseSetupVisible,
+} from '../../application/availability';
 import type {Application} from '../../application/controller';
 import {breakpoints} from '../../styles/breakpoints.stylex';
 import {colors} from '../../styles/colors.stylex';
@@ -85,15 +89,8 @@ export default function DatabaseActions({
     application.protection.getState
   );
   const disabled =
-    state.phase !== 'ready' ||
-    state.mode === 'unavailable' ||
-    Boolean(state.pendingFile) ||
-    state.refreshingCustomers ||
-    state.pendingTransition ||
-    state.reconciling ||
-    protection.frozen ||
-    protection.saving;
-  const database = state.database;
+    state.mode === 'unavailable' || databaseFileActionsBlocked(state, protection);
+  const {selectedPath, recoveryError} = state.database ?? {};
   if (state.mode === 'preview') {
     return null;
   }
@@ -104,25 +101,22 @@ export default function DatabaseActions({
 
   return (
     <section aria-label="Database" {...stylex.props(styles.region, styles.setupRegion)}>
-      {state.phase === 'ready' && !database?.available && (
+      {databaseSetupVisible(state) && (
         <section aria-label="Database setup" {...stylex.props(styles.setup)}>
           <Heading {...stylex.props(styles.heading)}>
-            {database?.selectedPath ? 'Recover Database' : 'Set Up Your Database'}
+            {selectedPath ? 'Recover Database' : 'Set Up Your Database'}
           </Heading>
-          {database?.selectedPath && (
+          {selectedPath && (
             <div {...stylex.props(styles.file)}>
               <p {...stylex.props(styles.fileName)}>
-                Failed remembered file:{' '}
-                {database.selectedPath.split(pathSeparator).at(-1)}
+                Failed remembered file: {selectedPath.split(pathSeparator).at(-1)}
               </p>
-              <p {...stylex.props(styles.path, styles.filePath)}>
-                {database.selectedPath}
-              </p>
+              <p {...stylex.props(styles.path, styles.filePath)}>{selectedPath}</p>
             </div>
           )}
-          {database?.recoveryError && (
+          {recoveryError && (
             <p role="alert" {...stylex.props(styles.recoveryError)}>
-              {database.recoveryError.message}
+              {recoveryError.message}
             </p>
           )}
           <p {...stylex.props(styles.description)}>
@@ -135,7 +129,7 @@ export default function DatabaseActions({
             <Button variant="primary" disabled={disabled} onClick={() => run('open')}>
               Open database
             </Button>
-            {database?.selectedPath && (
+            {selectedPath && (
               <Button disabled={disabled} onClick={() => run('retry')}>
                 Retry remembered database
               </Button>

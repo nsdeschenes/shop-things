@@ -69,6 +69,8 @@ Run `pnpm fallow:coverage` to measure complexity risk across the workspace.
 The command builds the test dependencies, runs the four workspace test suites
 with V8 coverage, and passes the combined coverage to `fallow health`.
 The Fallow step adds the advisory report to the CI job summary.
+The coverage build emits source maps so Vitest can attribute execution of the
+compiled contract and database packages to their TypeScript sources.
 
 Each package also writes `coverage/coverage-final.json` under its own directory.
 

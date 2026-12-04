@@ -5,12 +5,31 @@ import {join} from 'node:path';
 import {electronRoot, requireElectron, root} from './workspace.ts';
 
 const prohibitedDependency = /(?:^|\/)(?:electron|drizzle-orm|@tursodatabase|db)(?:\/|$)/;
+
+function isBackendDependency(name: string): boolean {
+  return (
+    prohibitedDependency.test(name) ||
+    builtinModules.includes(name) ||
+    name.startsWith('node:')
+  );
+}
+
+async function inspectPreloadImports(): Promise<void> {
+  const preload: {
+    outputs: Record<string, {imports: {external: boolean; path: string}[]}>;
+  } = JSON.parse(await readFile(join(electronRoot, 'dist/preload.meta.json'), 'utf8'));
+  if (
+    Object.values(preload.outputs).some(output =>
+      output.imports.some(entry => !entry.external || entry.path !== 'electron')
+    )
+  ) {
+    throw new Error('Preload bundle has an unexpected runtime import');
+  }
+}
+
 export async function inspectBrowserDependencies() {
   const {build} = await import(requireElectron.resolve('esbuild'));
-  const prohibited = prohibitedDependency;
-  const manifest: {exports: Record<string, Record<string, string>>} = JSON.parse(
-    await readFile(join(root, 'packages/contract/package.json'), 'utf8')
-  );
+  const manifestPath = join(root, 'packages/contract/package.json');
   const visited = new Set<string>();
   async function inspectManifest(path: string) {
     if (visited.has(path)) {
@@ -19,15 +38,11 @@ export async function inspectBrowserDependencies() {
 
     visited.add(path);
     const read = createRequire(path);
-    const value: {dependencies?: Record<string, string>} = JSON.parse(
+    const {dependencies = {}}: {dependencies?: Record<string, string>} = JSON.parse(
       await readFile(path, 'utf8')
     );
-    for (const dependency of Object.keys(value.dependencies ?? {})) {
-      if (
-        prohibited.test(dependency) ||
-        builtinModules.includes(dependency) ||
-        dependency.startsWith('node:')
-      ) {
+    for (const dependency of Object.keys(dependencies)) {
+      if (isBackendDependency(dependency)) {
         throw new Error(`Prohibited contract dependency: ${dependency}`);
       }
 
@@ -35,7 +50,10 @@ export async function inspectBrowserDependencies() {
     }
   }
 
-  await inspectManifest(join(root, 'packages/contract/package.json'));
+  const manifest: {exports: Record<string, Record<string, string>>} = JSON.parse(
+    await readFile(manifestPath, 'utf8')
+  );
+  await inspectManifest(manifestPath);
   if (
     Object.values(manifest.exports).some(entry =>
       Object.values(entry).some(path => !path.startsWith('./dist/'))
@@ -60,7 +78,9 @@ export async function inspectBrowserDependencies() {
     platform: 'browser',
     metafile: true,
   });
-  if (Object.keys(bundled.metafile.inputs).some(path => prohibited.test(path))) {
+  if (
+    Object.keys(bundled.metafile.inputs).some(path => prohibitedDependency.test(path))
+  ) {
     throw new Error('Backend dependency entered the browser contract');
   }
 
@@ -70,14 +90,5 @@ export async function inspectBrowserDependencies() {
     throw new Error('Contract bundle contains unresolved runtime imports');
   }
 
-  const preload: {
-    outputs: Record<string, {imports: {external: boolean; path: string}[]}>;
-  } = JSON.parse(await readFile(join(electronRoot, 'dist/preload.meta.json'), 'utf8'));
-  if (
-    Object.values(preload.outputs).some(output =>
-      output.imports.some(entry => !entry.external || entry.path !== 'electron')
-    )
-  ) {
-    throw new Error('Preload bundle has an unexpected runtime import');
-  }
+  await inspectPreloadImports();
 }
