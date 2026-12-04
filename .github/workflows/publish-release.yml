@@ -61,7 +61,7 @@ jobs:
           test "$(git rev-parse "$CRAFT_REF")" = "$RELEASE_SHA"
       - name: Install Craft
         run: |
-          curl -fsSL --retry 3 https://github.com/getsentry/craft/releases/download/2.33.1/craft -o "$RUNNER_TEMP/craft.cjs"
+          curl -fsSL --retry 3 https://github.com/getsentry/craft/releases/download/3.15.0/craft -o "$RUNNER_TEMP/craft.cjs"
           node "$RUNNER_TEMP/craft.cjs" --version
       - name: Publish the tested installer and checksums
         env:

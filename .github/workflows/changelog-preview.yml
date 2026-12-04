@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   changelog-preview:
-    uses: getsentry/craft/.github/workflows/changelog-preview.yml@2.33.1
+    uses: getsentry/craft/.github/workflows/changelog-preview.yml@3.15.0
     with:
-      craft-version: '2.33.1'
+      craft-version: '3.15.0'
     secrets: inherit
