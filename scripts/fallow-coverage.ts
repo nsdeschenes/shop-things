@@ -2,10 +2,12 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+import {mergeCoverageRanges} from './fallow-coverage-map.ts';
 import {pnpm, runIfMain} from './workspace.ts';
 
 const packages = ['contract', 'db', 'electron', 'interface'];
 const coverageReporter = ['--coverage', '--coverage.reporter=json'];
+const report = 'coverage/coverage-final.json';
 
 await runIfMain(import.meta.url, async () => {
   await pnpm(['--filter', 'electron', 'build:main'], {
@@ -48,12 +50,13 @@ await runIfMain(import.meta.url, async () => {
     await rm(blobs, {recursive: true, force: true});
   }
 
+  await mergeCoverageRanges(report);
   await pnpm([
     'exec',
     'fallow',
     'health',
     '--coverage',
-    'coverage/coverage-final.json',
+    report,
     '--report-only',
     ...process.argv.slice(2),
   ]);

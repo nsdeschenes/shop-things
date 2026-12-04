@@ -71,7 +71,8 @@ with V8 coverage, and passes the merged map to `fallow health`. The coverage
 build emits source maps for compiled contract, database, and Electron code so
 Vitest can merge hits from all suites into `coverage/coverage-final.json` at
 the workspace root. Each suite also writes its own coverage report under its
-package directory.
+package directory. The merged report reconciles function and branch ranges
+when the source and compiled forms map to the same TypeScript code.
 
 The Fallow step adds the advisory report to the CI job summary, including how
 many functions Fallow matched to measured data.
