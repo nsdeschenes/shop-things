@@ -567,7 +567,10 @@ test.runIf(process.platform === 'linux')(
     });
     expect(report.shippedBackend.status).toBe('passed');
     expect(report.packagedRenderer.status).toBe('passed');
-    expect(report.packageChecks.commit).toBe(git(['rev-parse', 'HEAD']));
+    expect(report.packageChecks).toEqual({
+      origin: 'package-proof',
+      commit: git(['rev-parse', 'HEAD']),
+    });
   }
 );
 
