@@ -114,6 +114,16 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     );
   }
 
+  function spans() {
+    return collector.envelopes.flatMap(([, items]) =>
+      items.flatMap(([header, payload]) =>
+        header.type === 'span'
+          ? (payload as {items: Array<ReturnType<typeof Sentry.spanToJSON>>}).items
+          : []
+      )
+    );
+  }
+
   test('forwards approved Effect logs with severity and safe annotations without serializing private messages', async () => {
     const main = await telemetry();
     let serialized = false;
@@ -434,17 +444,11 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     expect(executions).toBe(1);
     await main.flush();
 
-    const spans = collector.envelopes.flatMap(([, items]) =>
-      items.flatMap(([header, payload]) =>
-        header.type === 'span'
-          ? (payload as {items: Array<ReturnType<typeof Sentry.spanToJSON>>}).items
-          : []
-      )
-    );
-    expect(spans).toHaveLength(3);
-    const action = spans.find(span => span.name === 'customers.list');
-    const phase = spans.find(span => span.name === 'database.listCustomers');
-    const child = spans.find(span => span.name === 'database.getCustomer');
+    const exported = spans();
+    expect(exported).toHaveLength(3);
+    const action = exported.find(span => span.name === 'customers.list');
+    const phase = exported.find(span => span.name === 'database.listCustomers');
+    const child = exported.find(span => span.name === 'database.getCustomer');
     expect(action).toMatchObject({
       status: 'ok',
       trace_id: expect.stringMatching(traceIdPattern),
@@ -471,6 +475,46 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     const payload = JSON.stringify(collector.envelopes);
     expect(payload).not.toContain('private-effect-attribute');
     expect(payload).not.toContain('private-effect-event');
+  });
+
+  test('exports vetted query details only for the database observer span', async () => {
+    const main = await telemetry();
+    await main.observeAction('customers.list', async () => {
+      const complete = main.databaseOptions.queryObserver?.({
+        method: 'all',
+        operation: 'SELECT',
+        text: 'SELECT * FROM "customers"',
+        table: 'customers',
+      });
+      assert(complete);
+      complete({outcome: 'error', durationMs: 2.5});
+      await Sentry.startSpan(
+        {
+          name: 'database.query',
+          attributes: {'db.query.text': 'private-query-text'},
+        },
+        async () => ({status: 'success'})
+      );
+      return {status: 'success'};
+    });
+    await main.flush();
+
+    const exported = spans();
+    const query = exported.find(span => span.name === 'database.query');
+    const ordinary = exported.find(span => span.name === 'application.operation');
+    expect(query).toMatchObject({
+      status: 'error',
+      attributes: {
+        action: {value: 'customers.list'},
+        'db.collection.name': {value: 'customers'},
+        'db.query.text': {value: 'SELECT * FROM "customers"'},
+        duration_ms: {value: 2.5},
+        process: {value: 'main'},
+      },
+    });
+    expect(ordinary?.status).toBe('ok');
+    expect(ordinary?.attributes).not.toHaveProperty(['db.query.text']);
+    expect(JSON.stringify(exported)).not.toContain('private-query-text');
   });
 
   test.each(['enabled', 'disabled', 'initialization fails'])(

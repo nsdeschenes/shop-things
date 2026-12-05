@@ -5,6 +5,7 @@ import {createFileRoute, redirect} from '@tanstack/react-router';
 import {useRef, useState, useSyncExternalStore, type ComponentProps} from 'react';
 import {z} from 'zod';
 
+import {databaseTransitionPending} from '../application/availability';
 import type {Application, RequestScope} from '../application/controller';
 import {CustomerRequestError, refreshSavedCustomers} from '../application/customers';
 import {admitCustomerRoute} from '../application/routing';
@@ -56,7 +57,7 @@ type CommittedImport = {session: string; addedCount: number; skippedCount: numbe
 function importAvailability(
   database: ReturnType<Application['getState']>['database'],
   session: string
-) {
+): 'unavailable' | 'current' | 'expired' {
   if (!database?.available) {
     return 'unavailable';
   }
@@ -111,6 +112,36 @@ export const Route = createFileRoute('/customers_/import')({
   errorComponent: CustomerRouteError,
   component: ImportReview,
 });
+
+function importReviewActions({
+  state,
+  review,
+  refreshing,
+  saving,
+  updating,
+  committed,
+}: {
+  state: ReturnType<Application['getState']>;
+  review: ReturnType<typeof Route.useLoaderData>;
+  refreshing: boolean;
+  saving: boolean;
+  updating: boolean;
+  committed: CommittedImport | null;
+}) {
+  const availability = importAvailability(state.database, review.session);
+  const operationPending = refreshing || Boolean(state.pendingFile);
+  const databaseBlocked = availability !== 'current' || databaseTransitionPending(state);
+  const cancelDisabled = saving || operationPending;
+  const disabled = updating || Boolean(committed) || cancelDisabled || databaseBlocked;
+  const showReview = review.status === 'ready' && !committed;
+  return {
+    availability,
+    cancelDisabled,
+    disabled,
+    showReview,
+    retryDisabled: operationPending || databaseBlocked,
+  };
+}
 
 function ImportReview() {
   const loaded = Route.useLoaderData();
@@ -241,13 +272,15 @@ function ImportReview() {
 
   const state = useSyncExternalStore(application.subscribe, application.getState);
   const navigate = Route.useNavigate();
-  const availability = importAvailability(state.database, review.session);
-  const operationPending = refreshing || Boolean(state.pendingFile);
-  const databaseBlocked =
-    availability !== 'current' || state.pendingTransition || state.reconciling;
-  const cancelDisabled = saving || operationPending;
-  const disabled = updating || Boolean(committed) || cancelDisabled || databaseBlocked;
-  const showReview = review.status === 'ready' && !committed;
+  const {availability, cancelDisabled, disabled, showReview, retryDisabled} =
+    importReviewActions({
+      state,
+      review,
+      refreshing,
+      saving,
+      updating,
+      committed,
+    });
   return (
     <PageShell
       title="Import Customers"
@@ -306,7 +339,7 @@ function ImportReview() {
         refreshing={refreshing}
         committed={committed}
         refreshError={refreshError}
-        retryDisabled={operationPending || databaseBlocked}
+        retryDisabled={retryDisabled}
         onRetry={refresh}
       />
       <ImportReviewContent

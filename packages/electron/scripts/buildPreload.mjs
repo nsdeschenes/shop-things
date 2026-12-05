@@ -45,11 +45,8 @@ const {bundles} = await build({
             .map(path => [path, {}])
         );
 
-        for (const chunk of Object.values(output)) {
-          if (chunk.type !== 'chunk') {
-            continue;
-          }
-
+        const chunks = Object.values(output).filter(entry => entry.type === 'chunk');
+        for (const chunk of chunks) {
           const imports = [...chunk.imports, ...chunk.dynamicImports].map(path => ({
             path,
             external: !Object.hasOwn(output, path),

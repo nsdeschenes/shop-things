@@ -26,8 +26,11 @@ export default function SquareSettings({application}: {application: Application}
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const connected = connection.data?.configured === true;
-  const connectionStatus = connected ? 'Square connected' : 'Square disconnected';
+  const accessToken = token.trim();
+  const {connected, canDisconnect, feedbackError, hasError} = squareConnectionStatus(
+    connection,
+    error
+  );
 
   async function save(accessToken: string | null) {
     setSaving(true);
@@ -66,8 +69,8 @@ export default function SquareSettings({application}: {application: Application}
             {...stylex.props(styles.form)}
             onSubmit={event => {
               event.preventDefault();
-              if (!saving && token.trim()) {
-                void save(token.trim());
+              if (canSubmitSquare(saving, accessToken)) {
+                void save(accessToken);
               }
             }}
           >
@@ -90,28 +93,24 @@ export default function SquareSettings({application}: {application: Application}
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!token.trim()}
+                disabled={!accessToken}
                 busy={saving}
               >
                 {connected ? 'Replace token' : 'Connect Square'}
               </Button>
-              {(connected || connection.isError) && (
+              {canDisconnect && (
                 <Button type="button" disabled={saving} onClick={() => void save(null)}>
                   Disconnect
                 </Button>
               )}
             </div>
           </form>
-          <p role="status" {...stylex.props(settingsPanelStyles.hint)}>
-            {connection.isPending
-              ? 'Checking Square connection…'
-              : connection.data && connectionStatus}
-          </p>
-          {(error || connection.error) && (
-            <p role="alert" {...stylex.props(styles.feedback, styles.error)}>
-              {error ?? connection.error?.message}
-            </p>
-          )}
+          <SquareConnectionFeedback
+            checking={connection.isPending}
+            configured={connection.data?.configured}
+            error={feedbackError}
+            hasError={hasError}
+          />
         </>
       ) : (
         <p {...stylex.props(settingsPanelStyles.hint)}>
@@ -119,5 +118,52 @@ export default function SquareSettings({application}: {application: Application}
         </p>
       )}
     </section>
+  );
+}
+
+function squareConnectionStatus(
+  connection: {
+    data: {configured: boolean} | undefined;
+    isError: boolean;
+    error: Error | null;
+  },
+  saveError: string | undefined
+) {
+  const connected = connection.data?.configured === true;
+  return {
+    connected,
+    canDisconnect: connected || connection.isError,
+    feedbackError: saveError ?? connection.error?.message,
+    hasError: Boolean(saveError || connection.error),
+  };
+}
+
+function canSubmitSquare(saving: boolean, accessToken: string) {
+  return !saving && Boolean(accessToken);
+}
+
+function SquareConnectionFeedback({
+  checking,
+  configured,
+  error,
+  hasError,
+}: {
+  checking: boolean;
+  configured: boolean | undefined;
+  error: string | undefined;
+  hasError: boolean;
+}) {
+  const status = configured ? 'Square connected' : 'Square disconnected';
+  return (
+    <>
+      <p role="status" {...stylex.props(settingsPanelStyles.hint)}>
+        {checking ? 'Checking Square connection…' : configured !== undefined && status}
+      </p>
+      {hasError && (
+        <p role="alert" {...stylex.props(styles.feedback, styles.error)}>
+          {error}
+        </p>
+      )}
+    </>
   );
 }

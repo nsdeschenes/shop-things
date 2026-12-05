@@ -136,6 +136,29 @@ const operators = new Set([
   '!=',
   '||',
 ]);
+const binaryOperators = new Set<string | undefined>([
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '||',
+  '=',
+  '!=',
+  '<>',
+  '<',
+  '>',
+  '<=',
+  '>=',
+  'AND',
+  'OR',
+  'LIKE',
+  'GLOB',
+  'REGEXP',
+]);
+const quotes = new Set<string | undefined>(["'", '"', '`', '[']);
+const unaryPrefixes = new Set<string | undefined>(['-', '+', 'NOT']);
+const literalWords = new Set<string | undefined>(['NULL', 'TRUE', 'FALSE']);
 const whitespacePattern = /^\s+/;
 const newlinePattern = /[\r\n]/;
 const blobPrefix = /^[xX]'/;
@@ -176,42 +199,42 @@ function wordToken(word: string): Token | undefined {
   }
 }
 
+function readQuoted(source: string, quote: string, start: number) {
+  const closing = quote === '[' ? ']' : quote;
+  let position = start;
+  let contents = '';
+  while (true) {
+    const end = source.indexOf(closing, position);
+    if (end < 0) {
+      return;
+    }
+
+    if (quote === '[' || source[end + 1] !== closing) {
+      return {contents: contents + source.slice(position, end), length: end + 1};
+    }
+
+    contents += source.slice(position, end + 1);
+    position = end + 2;
+  }
+}
+
 function quotedToken(
   source: string,
   quote: string,
   blob: boolean
 ): {token: Token; length: number} | undefined {
-  const closing = quote === '[' ? ']' : quote;
-  let end = blob ? 2 : 1;
-  let contents = '';
-  while (end < source.length) {
-    if (source[end] !== closing) {
-      contents += source[end];
-      end += 1;
-      continue;
-    }
-
-    if (quote !== '[' && source[end + 1] === closing) {
-      contents += closing;
-      end += 2;
-      continue;
-    }
-
-    if (blob && !blobContents.test(contents)) {
-      return;
-    }
-
-    const length = end + 1;
-    if (quote === "'") {
-      return {token: {kind: 'value', value: '?'}, length};
-    }
-
-    const name = identifiers.get(contents.toLowerCase());
-    if (name) {
-      return {token: {kind: 'identifier', value: name}, length};
-    }
-
+  const quoted = readQuoted(source, quote, blob ? 2 : 1);
+  if (!quoted || (blob && !blobContents.test(quoted.contents))) {
     return;
+  }
+
+  if (quote === "'") {
+    return {token: {kind: 'value', value: '?'}, length: quoted.length};
+  }
+
+  const name = identifiers.get(quoted.contents.toLowerCase());
+  if (name) {
+    return {token: {kind: 'identifier', value: name}, length: quoted.length};
   }
 }
 
@@ -237,8 +260,8 @@ function triviaLength(source: string): number | undefined {
 function nextToken(source: string): {token: Token; length: number} | undefined {
   const blob = blobPrefix.test(source);
   const quote = blob ? "'" : source[0];
-  if (quote === "'" || quote === '"' || quote === '`' || quote === '[') {
-    return quotedToken(source, quote, blob);
+  if (quotes.has(quote)) {
+    return quotedToken(source, quote!, blob);
   }
 
   const value = parameter.exec(source) ?? numberLiteral.exec(source);
@@ -281,7 +304,7 @@ function tokenize(source: string): Token[] | undefined {
       continue;
     }
 
-    if (rest[0] === ';' && trailingTerminator.test(rest)) {
+    if (trailingTerminator.test(rest)) {
       return tokens;
     }
 
@@ -376,93 +399,89 @@ class QueryShape {
     }
 
     try {
-      if (this.take('(')) {
-        this.parenthesizedExpression();
-        return;
-      }
-
-      if (this.take('-') || this.take('+') || this.take('NOT')) {
-        this.unaryExpression();
-        return;
-      }
-
-      if (this.tokens[this.position]?.kind === 'value') {
-        this.position += 1;
-        return;
-      }
-
-      if (this.take('NULL') || this.take('TRUE') || this.take('FALSE')) {
-        this.tokens[this.position - 1] = {kind: 'value', value: '?'};
-        return;
-      }
-
-      if (this.take('*')) {
-        return;
-      }
-
-      if (functions.has(this.tokens[this.position]?.value ?? '')) {
-        this.functionCall();
-        return;
-      }
-
-      const name = this.identifier();
-      if (this.take('.')) {
-        if (!tables.has(name)) {
-          throw new Error();
-        }
-
-        this.identifier();
-      }
+      this.atomBody();
     } finally {
       this.depth -= 1;
     }
+  }
+
+  private atomBody() {
+    const token = this.tokens[this.position];
+    if (!token) {
+      throw new Error();
+    }
+
+    if (token.value === '(') {
+      this.position += 1;
+      this.parenthesizedExpression();
+      return;
+    }
+
+    if (unaryPrefixes.has(token.value)) {
+      this.position += 1;
+      this.unaryExpression();
+      return;
+    }
+
+    if (token.kind === 'value' || token.value === '*') {
+      this.position += 1;
+      return;
+    }
+
+    if (literalWords.has(token.value)) {
+      this.tokens[this.position++] = {kind: 'value', value: '?'};
+      return;
+    }
+
+    if (functions.has(token.value)) {
+      this.functionCall();
+      return;
+    }
+
+    this.qualifiedIdentifier();
+  }
+
+  private qualifiedIdentifier() {
+    const name = this.identifier();
+    if (!this.take('.')) {
+      return;
+    }
+
+    if (!tables.has(name)) {
+      throw new Error();
+    }
+
+    this.identifier();
+  }
+
+  private inList() {
+    this.take('NOT');
+    this.require('IN');
+    this.require('(');
+    if (this.peek('SELECT')) {
+      this.select();
+    } else {
+      this.list(() => this.expression());
+    }
+
+    this.require(')');
+  }
+  private hasInOperator() {
+    const position = this.peek('NOT') ? this.position + 1 : this.position;
+    return this.tokens[position]?.value === 'IN';
   }
   private expression() {
     this.atom();
     while (true) {
       const next = this.tokens[this.position]?.value;
-      if (
-        next &&
-        [
-          '+',
-          '-',
-          '*',
-          '/',
-          '%',
-          '||',
-          '=',
-          '!=',
-          '<>',
-          '<',
-          '>',
-          '<=',
-          '>=',
-          'AND',
-          'OR',
-          'LIKE',
-          'GLOB',
-          'REGEXP',
-        ].includes(next)
-      ) {
+      if (binaryOperators.has(next)) {
         this.position += 1;
         this.atom();
       } else if (this.take('IS')) {
         this.take('NOT');
         this.atom();
-      } else if (
-        this.peek('IN') ||
-        (this.peek('NOT') && this.tokens[this.position + 1]?.value === 'IN')
-      ) {
-        this.take('NOT');
-        this.require('IN');
-        this.require('(');
-        if (this.peek('SELECT')) {
-          this.select();
-        } else {
-          this.list(() => this.expression());
-        }
-
-        this.require(')');
+      } else if (this.hasInOperator()) {
+        this.inList();
       } else if (this.take('BETWEEN')) {
         this.atom();
         this.require('AND');
@@ -617,46 +636,42 @@ class QueryShape {
       this.take('TRANSACTION');
     }
   }
-  parse(operation: QueryOperation) {
-    switch (operation) {
-      case 'SELECT':
-        this.select();
-        break;
-      case 'INSERT':
-        this.insert();
-        break;
-      case 'UPDATE':
-        this.update();
-        break;
-      case 'DELETE':
-        this.delete();
-        break;
-      case 'VACUUM':
-        this.require('VACUUM');
-        if (this.take('INTO')) {
-          this.require('?');
-        }
+  private vacuum() {
+    this.require('VACUUM');
+    if (this.take('INTO')) {
+      this.require('?');
+    }
+  }
 
-        break;
-      case 'PRAGMA':
-        this.pragma();
-        break;
-      case 'BEGIN':
-        this.begin();
-        break;
-      case 'COMMIT':
-        this.require('COMMIT');
-        this.take('TRANSACTION');
-        break;
-      case 'ROLLBACK':
-      case 'SAVEPOINT':
-      case 'RELEASE':
-        this.savepoint(operation);
-        break;
-      default:
-        throw new Error();
+  private commit() {
+    this.require('COMMIT');
+    this.take('TRANSACTION');
+  }
+
+  private static readonly statements = new Map<
+    QueryOperation,
+    (shape: QueryShape) => void
+  >([
+    ['SELECT', shape => shape.select()],
+    ['INSERT', shape => shape.insert()],
+    ['UPDATE', shape => shape.update()],
+    ['DELETE', shape => shape.delete()],
+    ['VACUUM', shape => shape.vacuum()],
+    ['PRAGMA', shape => shape.pragma()],
+    ['BEGIN', shape => shape.begin()],
+    ['COMMIT', shape => shape.commit()],
+    ['ROLLBACK', shape => shape.savepoint('ROLLBACK')],
+    ['SAVEPOINT', shape => shape.savepoint('SAVEPOINT')],
+    ['RELEASE', shape => shape.savepoint('RELEASE')],
+  ]);
+
+  parse(operation: QueryOperation) {
+    const statement = QueryShape.statements.get(operation);
+    if (!statement) {
+      throw new Error();
     }
 
+    statement(this);
     if (this.position !== this.tokens.length) {
       throw new Error();
     }

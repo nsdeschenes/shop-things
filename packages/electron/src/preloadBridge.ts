@@ -20,6 +20,15 @@ export interface RendererIpc {
   ): unknown;
 }
 
+function matchingDraftReply(value: unknown, requestId: string, documentId: string) {
+  const reply = draftReplySchema.parse(value);
+  if (reply.requestId !== requestId || reply.documentId !== documentId) {
+    throw new Error('Mismatched draft reply.');
+  }
+
+  return reply;
+}
+
 export function createPreloadBridge(
   ipc: RendererIpc,
   nextId: () => string = () => crypto.randomUUID()
@@ -51,18 +60,31 @@ export function createPreloadBridge(
 
   function register(
     channel: string,
+    unregisterChannel: string,
     payload: Record<string, string>,
-    active: () => boolean
+    removeListeners: () => void
   ) {
     const ready = getDocument().then(async documentId => {
-      if (active() && (await ipc.invoke(channel, {documentId, ...payload})) !== true) {
+      if (
+        registrations.has(ready) &&
+        (await ipc.invoke(channel, {documentId, ...payload})) !== true
+      ) {
         throw new Error('The renderer registration is unavailable.');
       }
     });
     registrations.add(ready);
     // Retain failures until the owner disposes this registration and retries.
     void ready.catch(() => {});
-    return () => registrations.delete(ready);
+    return () => {
+      if (!registrations.delete(ready)) {
+        return;
+      }
+
+      removeListeners();
+      void getDocument()
+        .then(documentId => ipc.send(unregisterChannel, {documentId, ...payload}))
+        .catch(() => {});
+    };
   }
 
   function call<A, R>(
@@ -138,25 +160,15 @@ export function createPreloadBridge(
         }
 
         ipc.on(controls.stateChanged, listener);
-        const stopRegistration = register(
+        return register(
           controls.stateSubscribe,
+          controls.stateUnsubscribe,
           {subscriptionId},
-          () => active
-        );
-        return () => {
-          if (!active) {
-            return;
+          () => {
+            active = false;
+            ipc.removeListener(controls.stateChanged, listener);
           }
-
-          active = false;
-          stopRegistration();
-          ipc.removeListener(controls.stateChanged, listener);
-          void getDocument()
-            .then(documentId =>
-              ipc.send(controls.stateUnsubscribe, {documentId, subscriptionId})
-            )
-            .catch(() => {});
-        };
+        );
       },
     },
     imports: {
@@ -173,6 +185,10 @@ export function createPreloadBridge(
         const registrationId = nextId();
         let active = true;
         let pending: DraftRequest | null = null;
+        function canReply(request: DraftRequest) {
+          return active && pending === request;
+        }
+
         function prepare(_event: unknown, payload: unknown) {
           if (
             !active ||
@@ -196,21 +212,16 @@ export function createPreloadBridge(
             const prepared = request.data;
             pending = prepared;
             try {
-              const reply = draftReplySchema.parse(
-                await protection.prepare(request.data)
+              const reply = matchingDraftReply(
+                await protection.prepare(prepared),
+                prepared.requestId,
+                documentId
               );
-              if (
-                reply.requestId !== request.data.requestId ||
-                reply.documentId !== documentId
-              ) {
-                throw new Error('Mismatched draft reply.');
-              }
-
-              if (active && pending === prepared) {
+              if (canReply(prepared)) {
                 ipc.send(controls.draftReply, {documentId, registrationId, reply});
               }
             } catch {
-              if (active && pending === prepared) {
+              if (canReply(prepared)) {
                 ipc.send(controls.draftFailure, {
                   documentId,
                   registrationId,
@@ -244,26 +255,16 @@ export function createPreloadBridge(
 
         ipc.on(controls.draftPrepare, prepare);
         ipc.on(controls.draftResolve, resolve);
-        const stopRegistration = register(
+        return register(
           controls.draftRegister,
+          controls.draftUnregister,
           {registrationId},
-          () => active
-        );
-        return () => {
-          if (!active) {
-            return;
+          () => {
+            active = false;
+            ipc.removeListener(controls.draftPrepare, prepare);
+            ipc.removeListener(controls.draftResolve, resolve);
           }
-
-          active = false;
-          stopRegistration();
-          ipc.removeListener(controls.draftPrepare, prepare);
-          ipc.removeListener(controls.draftResolve, resolve);
-          void getDocument()
-            .then(documentId =>
-              ipc.send(controls.draftUnregister, {documentId, registrationId})
-            )
-            .catch(() => {});
-        };
+        );
       },
     },
   };

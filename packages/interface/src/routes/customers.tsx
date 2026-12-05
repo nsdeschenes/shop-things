@@ -9,11 +9,11 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {z} from 'zod';
 
 import {customerListOptions} from '../application/customers';
-import {admitCustomerRoute} from '../application/routing';
+import {admitCustomerRoute, useCustomerRouteState} from '../application/routing';
 import Button from '../components/button/button';
 import buttonStyles from '../components/button/buttonStyles';
 import {
@@ -203,11 +203,12 @@ function useCustomerSearch(routeSearch: CustomerSearch, disabled: boolean) {
 
 function RouteComponent() {
   const {application} = Route.useRouteContext();
-  const state = useSyncExternalStore(application.subscribe, application.getState);
-  const protection = useSyncExternalStore(
-    application.protection.subscribe,
-    application.protection.getState
-  );
+  const {
+    state,
+    session,
+    available,
+    disabled: customerActionsDisabled,
+  } = useCustomerRouteState(application);
   const routeSearch = Route.useSearch();
   const {q = ''} = routeSearch;
   const searching = useRouterState({
@@ -215,15 +216,8 @@ function RouteComponent() {
   });
   const location = useLocation();
   const notice = Reflect.get(location.state, 'customerNotice');
-  const session = state.database?.session ?? '';
-  const available = state.database?.available === true && !state.recoveryRequired;
   const fileOperationPending = Boolean(state.pendingFile);
-  const disabled =
-    !available ||
-    fileOperationPending ||
-    state.pendingTransition ||
-    state.reconciling ||
-    protection.frozen;
+  const disabled = customerActionsDisabled || fileOperationPending;
   const customers = useQuery({
     ...customerListOptions(application, session, q),
     enabled: !disabled,
@@ -369,9 +363,33 @@ function CustomerResults({
     );
   }
 
-  const rows = (customers.data ?? []).filter(
+  return (
+    <CustomerDirectory
+      records={customers.data ?? []}
+      hasPickup={hasPickup}
+      filtered={filtered}
+      disabled={disabled}
+    />
+  );
+}
+
+function CustomerDirectory({
+  records,
+  hasPickup,
+  filtered,
+  disabled,
+}: {
+  records: readonly CustomerRecord[];
+  hasPickup: boolean | undefined;
+  filtered: boolean;
+  disabled: boolean;
+}) {
+  const rows = records.filter(
     ({customer}) => hasPickup === undefined || customer.hasPickup === hasPickup
   );
+  const [emptyTitle, emptyDescription] = filtered
+    ? ['No Matching Customers', 'Try a different search or filter.']
+    : ['No Customers Yet', 'Add your first customer to start keeping records.'];
 
   return (
     <>
@@ -380,14 +398,8 @@ function CustomerResults({
       </p>
       {rows.length === 0 ? (
         <section {...stylex.props(styles.empty)}>
-          <h2 {...stylex.props(styles.emptyTitle)}>
-            {filtered ? 'No Matching Customers' : 'No Customers Yet'}
-          </h2>
-          <p>
-            {filtered
-              ? 'Try a different search or filter.'
-              : 'Add your first customer to start keeping records.'}
-          </p>
+          <h2 {...stylex.props(styles.emptyTitle)}>{emptyTitle}</h2>
+          <p>{emptyDescription}</p>
         </section>
       ) : (
         <ul aria-label="Customers" {...stylex.props(styles.directory)}>

@@ -7,6 +7,7 @@ export default defineConfig({
   format: 'esm',
   platform: 'node',
   target: 'es2024',
+  sourcemap: process.env.SHOP_THINGS_TEST_COVERAGE === '1' ? 'inline' : false,
   fixedExtension: false,
   dts: true,
   unbundle: true,

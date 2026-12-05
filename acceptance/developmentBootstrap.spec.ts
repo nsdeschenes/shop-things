@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {_electron, expect, test} from '@playwright/test';
+import type {Page} from '@playwright/test';
 
 import launchElectron from './launchElectron.js';
 
@@ -56,6 +57,168 @@ test('packaged application omits the developer tools menu command', async () => 
   }
 });
 
+type DevelopmentApplication = Awaited<ReturnType<typeof _electron.launch>>;
+
+async function seedWarmCache(directory: string, cacheDir: string) {
+  const imports = new Set(['react/jsx-runtime', 'react/jsx-dev-runtime']);
+  for await (const path of glob('**/*.{ts,tsx}', {
+    cwd: join(root, 'packages/interface/src'),
+  })) {
+    if (path.includes('.test.')) {
+      continue;
+    }
+
+    const source = await readFile(join(root, 'packages/interface/src', path), 'utf8');
+    for (const match of source.matchAll(/\b(?:from\s+|import\s*)['"]([^'"\s]+)['"]/g)) {
+      const name = match[1]!;
+      if (
+        !name.startsWith('.') &&
+        !name.startsWith('@shop-things/') &&
+        name !== '@base-ui/react/tabs'
+      ) {
+        imports.add(name);
+      }
+    }
+  }
+
+  const entry = join(directory, 'before-tabs.ts');
+  await symlink(
+    join(root, 'packages/interface/node_modules'),
+    join(directory, 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  await writeFile(
+    entry,
+    [...imports]
+      .sort()
+      .map(name => `import '${name}';`)
+      .join('\n')
+  );
+  const seed = await createServer({
+    root: join(root, 'packages/interface'),
+    configFile: join(root, 'packages/interface/vite.config.ts'),
+    cacheDir,
+    optimizeDeps: {entries: [entry]},
+    server: {host: '127.0.0.1', port: 0, strictPort: true},
+  });
+  try {
+    await seed.listen();
+    await expect
+      .poll(
+        async () => {
+          const metadata = JSON.parse(
+            await readFile(join(cacheDir, 'deps/_metadata.json'), 'utf8').catch(
+              () => '{}'
+            )
+          );
+          return Boolean(metadata.optimized?.react);
+        },
+        {timeout: 60000}
+      )
+      .toBe(true);
+  } finally {
+    await seed.close();
+  }
+}
+
+async function verifyDevTools(
+  application: DevelopmentApplication,
+  page: Page,
+  warm: boolean
+) {
+  if (process.env.SHOP_THINGS_REACT_DEVTOOLS === 'true') {
+    expect(
+      await application.evaluate(
+        ({session}) =>
+          session.defaultSession.extensions
+            .getAllExtensions()
+            .find(extension => extension.name === 'React Developer Tools')?.name
+      )
+    ).toBe('React Developer Tools');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => Reflect.get(window, '__REACT_DEVTOOLS_GLOBAL_HOOK__')?.renderers?.size > 0
+        )
+      )
+      .toBe(true);
+  }
+
+  if (!warm) {
+    for (const opened of [true, false]) {
+      await application.evaluate(({BrowserWindow, Menu}) => {
+        const window = BrowserWindow.getAllWindows()[0]!;
+        const command = Menu.getApplicationMenu()!
+          .items.find(item => item.label === 'View')!
+          .submenu!.items.find(item => item.role?.toLowerCase() === 'toggledevtools');
+        if (!command) {
+          throw new Error('The development View menu is missing Developer Tools');
+        }
+
+        command.click({}, window, window.webContents);
+      });
+      await expect
+        .poll(() =>
+          application.evaluate(({BrowserWindow}) =>
+            BrowserWindow.getAllWindows()[0]!.webContents.isDevToolsOpened()
+          )
+        )
+        .toBe(opened);
+      if (opened && process.env.SHOP_THINGS_REACT_DEVTOOLS === 'true') {
+        await expect
+          .poll(
+            () =>
+              application.evaluate(async ({BrowserWindow}) => {
+                const devtools =
+                  BrowserWindow.getAllWindows()[0]!.webContents.devToolsWebContents;
+                if (!devtools || devtools.isLoading()) {
+                  return [];
+                }
+
+                return devtools.executeJavaScript(`(async () => {
+                const {ViewManager} = await import('devtools://devtools/bundled/ui/legacy/legacy.js');
+                return [...ViewManager.ViewManager.instance().views.values()].map(view => view.title());
+              })()`);
+              }),
+            {timeout: 30000}
+          )
+          .toEqual(
+            expect.arrayContaining([
+              expect.stringContaining('Components'),
+              expect.stringContaining('Profiler'),
+            ])
+          );
+      }
+    }
+  }
+}
+
+async function closeDevelopmentProbe(
+  application: DevelopmentApplication,
+  diagnostics: string[]
+) {
+  await application
+    .evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true))
+    .catch(() => {});
+  const closed = await Promise.race([
+    application
+      .close()
+      .then(() => true)
+      .catch(() => false),
+    delay(3000).then(() => false),
+  ]);
+  if (!closed) {
+    diagnostics.push(
+      'Failed probe cleanup: exit only its own Electron child; no protected shutdown proof.'
+    );
+    await application
+      .evaluate(({app}) => app.exit(0))
+      .catch(() => application.process().kill('SIGKILL'));
+  }
+
+  return closed;
+}
+
 async function verifyDevelopmentBoot(warm: boolean) {
   const testInfo = test.info();
   test.setTimeout(120000);
@@ -70,67 +233,7 @@ async function verifyDevelopmentBoot(warm: boolean) {
     process.chdir(join(root, 'packages/interface'));
     const cacheDir = join(directory, 'vite-cache');
     if (warm) {
-      const imports = new Set(['react/jsx-runtime', 'react/jsx-dev-runtime']);
-      for await (const path of glob('**/*.{ts,tsx}', {
-        cwd: join(root, 'packages/interface/src'),
-      })) {
-        if (path.includes('.test.')) {
-          continue;
-        }
-
-        const source = await readFile(join(root, 'packages/interface/src', path), 'utf8');
-        for (const match of source.matchAll(
-          /\b(?:from\s+|import\s*)['"]([^'"\s]+)['"]/g
-        )) {
-          const name = match[1]!;
-          if (
-            !name.startsWith('.') &&
-            !name.startsWith('@shop-things/') &&
-            name !== '@base-ui/react/tabs'
-          ) {
-            imports.add(name);
-          }
-        }
-      }
-
-      const entry = join(directory, 'before-tabs.ts');
-      await symlink(
-        join(root, 'packages/interface/node_modules'),
-        join(directory, 'node_modules'),
-        process.platform === 'win32' ? 'junction' : 'dir'
-      );
-      await writeFile(
-        entry,
-        [...imports]
-          .sort()
-          .map(name => `import '${name}';`)
-          .join('\n')
-      );
-      const seed = await createServer({
-        root: join(root, 'packages/interface'),
-        configFile: join(root, 'packages/interface/vite.config.ts'),
-        cacheDir,
-        optimizeDeps: {entries: [entry]},
-        server: {host: '127.0.0.1', port: 0, strictPort: true},
-      });
-      try {
-        await seed.listen();
-        await expect
-          .poll(
-            async () => {
-              const metadata = JSON.parse(
-                await readFile(join(cacheDir, 'deps/_metadata.json'), 'utf8').catch(
-                  () => '{}'
-                )
-              );
-              return Boolean(metadata.optimized?.react);
-            },
-            {timeout: 60000}
-          )
-          .toBe(true);
-      } finally {
-        await seed.close();
-      }
+      await seedWarmCache(directory, cacheDir);
     }
 
     server = await createServer({
@@ -184,72 +287,7 @@ async function verifyDevelopmentBoot(warm: boolean) {
     await expect(page.getByRole('link', {name: 'Alpha One'})).toBeVisible({
       timeout: 15000,
     });
-    if (process.env.SHOP_THINGS_REACT_DEVTOOLS === 'true') {
-      expect(
-        await application.evaluate(
-          ({session}) =>
-            session.defaultSession.extensions
-              .getAllExtensions()
-              .find(extension => extension.name === 'React Developer Tools')?.name
-        )
-      ).toBe('React Developer Tools');
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () =>
-              Reflect.get(window, '__REACT_DEVTOOLS_GLOBAL_HOOK__')?.renderers?.size > 0
-          )
-        )
-        .toBe(true);
-    }
-
-    if (!warm) {
-      for (const opened of [true, false]) {
-        await application.evaluate(({BrowserWindow, Menu}) => {
-          const window = BrowserWindow.getAllWindows()[0]!;
-          const command = Menu.getApplicationMenu()!
-            .items.find(item => item.label === 'View')!
-            .submenu!.items.find(item => item.role?.toLowerCase() === 'toggledevtools');
-          if (!command) {
-            throw new Error('The development View menu is missing Developer Tools');
-          }
-
-          command.click({}, window, window.webContents);
-        });
-        await expect
-          .poll(() =>
-            application!.evaluate(({BrowserWindow}) =>
-              BrowserWindow.getAllWindows()[0]!.webContents.isDevToolsOpened()
-            )
-          )
-          .toBe(opened);
-        if (opened && process.env.SHOP_THINGS_REACT_DEVTOOLS === 'true') {
-          await expect
-            .poll(
-              () =>
-                application!.evaluate(async ({BrowserWindow}) => {
-                  const devtools =
-                    BrowserWindow.getAllWindows()[0]!.webContents.devToolsWebContents;
-                  if (!devtools || devtools.isLoading()) {
-                    return [];
-                  }
-
-                  return devtools.executeJavaScript(`(async () => {
-                  const {ViewManager} = await import('devtools://devtools/bundled/ui/legacy/legacy.js');
-                  return [...ViewManager.ViewManager.instance().views.values()].map(view => view.title());
-                })()`);
-                }),
-              {timeout: 30000}
-            )
-            .toEqual(
-              expect.arrayContaining([
-                expect.stringContaining('Components'),
-                expect.stringContaining('Profiler'),
-              ])
-            );
-        }
-      }
-    }
+    await verifyDevTools(application, page, warm);
 
     await expect(page.getByText('Live mode', {exact: false})).toHaveCount(0);
     expect(page.url()).toBe(url + '#/customers');
@@ -347,26 +385,8 @@ async function verifyDevelopmentBoot(warm: boolean) {
     expect(diagnostics.join('\n')).not.toContain('Invalid hook call');
     passed = true;
   } finally {
-    if (application) {
-      await application
-        .evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true))
-        .catch(() => {});
-      const closed = await Promise.race([
-        application
-          .close()
-          .then(() => true)
-          .catch(() => false),
-        delay(3000).then(() => false),
-      ]);
-      if (!closed) {
-        diagnostics.push(
-          'Failed probe cleanup: exit only its own Electron child; no protected shutdown proof.'
-        );
-        await application
-          .evaluate(({app}) => app.exit(0))
-          .catch(() => application!.process().kill('SIGKILL'));
-        passed = false;
-      }
+    if (application && !(await closeDevelopmentProbe(application, diagnostics))) {
+      passed = false;
     }
 
     await server?.close();

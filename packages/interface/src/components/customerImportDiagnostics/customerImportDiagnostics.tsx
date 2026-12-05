@@ -20,14 +20,16 @@ const styles = stylex.create({
   },
 });
 
-type Props = {
+export type CustomerImportDiagnosticsProps = {
   review: Pick<
     ImportReview,
     'invalidRecordCount' | 'diagnostics' | 'omittedDiagnosticCount'
   >;
 };
 
-export default function CustomerImportDiagnostics({review}: Props) {
+export default function CustomerImportDiagnostics({
+  review,
+}: CustomerImportDiagnosticsProps) {
   return (
     <section role="alert" {...stylex.props(styles.errors)}>
       <p>

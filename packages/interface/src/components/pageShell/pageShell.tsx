@@ -6,7 +6,7 @@ import {colors} from '../../styles/colors.stylex';
 import {spacing} from '../../styles/spacing.stylex';
 import {typography} from '../../styles/typography.stylex';
 
-type Props = {
+export type PageShellProps = {
   title: string;
   actions?: ReactNode;
   back?: ReactNode;
@@ -45,7 +45,7 @@ export default function PageShell({
   notice,
   stickyHeader = false,
   children,
-}: Props) {
+}: PageShellProps) {
   return (
     <main {...stylex.props(styles.page)}>
       {notice}

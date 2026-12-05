@@ -35,6 +35,21 @@ import {native, originalCause, runBoundary} from './effectBoundary.js';
 import {createQuerySpans} from './querySpans.js';
 import {FileTelemetrySettings} from './telemetrySettings.js';
 
+function actionOutcome(result: unknown): {outcome: string; code?: unknown} {
+  if (typeof result !== 'object' || result === null || !('status' in result)) {
+    return {outcome: 'error'};
+  }
+
+  const error = 'error' in result ? result.error : undefined;
+  return {
+    outcome: String(result.status),
+    code:
+      typeof error === 'object' && error !== null && 'code' in error
+        ? error.code
+        : undefined,
+  };
+}
+
 export function createMainTelemetry(settings: FileTelemetrySettings, release: string) {
   let enabled = settings.startupDsn !== null;
   const actionContext = new AsyncLocalStorage<
@@ -287,22 +302,8 @@ export function createMainTelemetry(settings: FileTelemetrySettings, release: st
   ) {
     return Effect.gen(function* () {
       const elapsed = Number((yield* Clock.monotonicTimeNanos) - start) / 1_000_000;
-      let outcome = 'error';
-      let code: unknown;
-      if (Exit.isSuccess(exit)) {
-        const result = exit.value;
-        if (typeof result === 'object' && result !== null && 'status' in result) {
-          outcome = String(result.status);
-          if (
-            'error' in result &&
-            typeof result.error === 'object' &&
-            result.error !== null &&
-            'code' in result.error
-          ) {
-            code = result.error.code;
-          }
-        }
-      } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+      const {outcome, code} = actionOutcome(Exit.isSuccess(exit) ? exit.value : null);
+      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
         captureException(originalCause(exit.cause), actionAttributes);
       }
 

@@ -42,7 +42,7 @@ const styles = stylex.create({
   },
 });
 
-interface Props {
+export interface DeleteCustomerProps {
   application: Application;
   record: CustomerRecord;
   disabled: boolean;
@@ -54,17 +54,26 @@ interface Props {
   showReload?: boolean;
 }
 
-export default function DeleteCustomer({
+const blockingErrors = new Set([
+  'STALE_REVISION',
+  'CUSTOMER_DELETED',
+  'STALE_SESSION',
+  'DATABASE_UNAVAILABLE',
+]);
+
+function requestErrorCode(failure: unknown) {
+  return failure instanceof CustomerRequestError ? failure.error.code : undefined;
+}
+
+function useCustomerDeletion({
   application,
   record,
   disabled,
-  busy = false,
   onDeleted,
   onMissing,
   onStale,
   onReloaded,
-  showReload = true,
-}: Props) {
+}: DeleteCustomerProps) {
   const [selected, setSelected] = useState<CustomerRecord | null>(null);
   const mounted = useRef(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
@@ -78,15 +87,8 @@ export default function DeleteCustomer({
   }, []);
   const failure =
     mutation.variables?.revision === record.reference.revision ? mutation.error : null;
-  const error = failure instanceof CustomerRequestError ? failure.error : null;
-  const blocked =
-    error !== null &&
-    [
-      'STALE_REVISION',
-      'CUSTOMER_DELETED',
-      'STALE_SESSION',
-      'DATABASE_UNAVAILABLE',
-    ].includes(error.code);
+  const errorCode = requestErrorCode(failure);
+  const blocked = errorCode !== undefined && blockingErrors.has(errorCode);
   const reloadDisabled = disabled || reloading;
   const deleteDisabled = disabled || mutation.isPending || blocked;
   const deleteButtonDisabled = deleteDisabled || reloading;
@@ -98,25 +100,28 @@ export default function DeleteCustomer({
     const reference = selected.reference;
     const scope = application.captureSession(reference.session);
     setSelected(null);
+    function current() {
+      return scope.isCurrent() && mounted.current;
+    }
+
     try {
       await mutation.mutateAsync(reference);
-      if (scope.isCurrent() && mounted.current) {
+      if (current()) {
         onDeleted();
       }
     } catch (failure) {
-      if (
-        !scope.isCurrent() ||
-        !mounted.current ||
-        !(failure instanceof CustomerRequestError)
-      ) {
-        return;
+      if (current()) {
+        reportDeleteFailure(failure);
       }
+    }
+  }
 
-      if (failure.error.code === 'STALE_REVISION') {
-        onStale?.();
-      } else if (failure.error.code === 'CUSTOMER_DELETED') {
-        onMissing?.();
-      }
+  function reportDeleteFailure(failure: unknown) {
+    const code = requestErrorCode(failure);
+    if (code === 'STALE_REVISION') {
+      onStale?.();
+    } else if (code === 'CUSTOMER_DELETED') {
+      onMissing?.();
     }
   }
 
@@ -137,10 +142,7 @@ export default function DeleteCustomer({
         onReloaded?.();
       });
     } catch (failure) {
-      if (
-        failure instanceof CustomerRequestError &&
-        failure.error.code === 'CUSTOMER_DELETED'
-      ) {
+      if (requestErrorCode(failure) === 'CUSTOMER_DELETED') {
         onMissing?.();
       }
 
@@ -154,6 +156,35 @@ export default function DeleteCustomer({
     }
   }
 
+  return {
+    selected,
+    setSelected,
+    reloadError,
+    confirmDelete,
+    reload,
+    failure,
+    errorCode,
+    reloadDisabled,
+    deleteButtonDisabled,
+    deleting: mutation.isPending,
+  };
+}
+
+export default function DeleteCustomer(props: DeleteCustomerProps) {
+  const {record, disabled, busy = false, onMissing, showReload = true} = props;
+  const deletion = useCustomerDeletion(props);
+  const {
+    selected,
+    setSelected,
+    reloadError,
+    confirmDelete,
+    reload,
+    failure,
+    errorCode,
+    reloadDisabled,
+    deleteButtonDisabled,
+    deleting,
+  } = deletion;
   return (
     <>
       <Button
@@ -162,10 +193,10 @@ export default function DeleteCustomer({
         disabled={deleteButtonDisabled}
         onClick={() => setSelected(record)}
       >
-        {mutation.isPending ? 'Deleting customer…' : 'Delete customer'}
+        {deleting ? 'Deleting customer…' : 'Delete customer'}
       </Button>
       {failure && !isCancelledError(failure) && <p role="alert">{failure.message}</p>}
-      {error?.code === 'STALE_REVISION' && showReload && (
+      {errorCode === 'STALE_REVISION' && showReload && (
         <section>
           <p>The saved customer changed. Reload before deleting again.</p>
           <Button
@@ -178,7 +209,7 @@ export default function DeleteCustomer({
           </Button>
         </section>
       )}
-      {error?.code === 'CUSTOMER_DELETED' && (
+      {errorCode === 'CUSTOMER_DELETED' && (
         <section>
           <p>This customer no longer exists.</p>
           <Button disabled={disabled} onClick={() => onMissing?.()}>
@@ -187,45 +218,67 @@ export default function DeleteCustomer({
         </section>
       )}
       {reloadError && <p role="alert">{reloadError}</p>}
-      <Dialog.Root
-        open={selected !== null}
-        onOpenChange={open => {
-          if (!open) {
-            setSelected(null);
-          }
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Backdrop {...stylex.props(styles.backdrop)} />
-          <Dialog.Popup
-            initialFocus={() => document.getElementById('delete-cancel')}
-            {...stylex.props(styles.dialog)}
-          >
-            <Dialog.Title>Delete Customer?</Dialog.Title>
-            <Dialog.Description>
-              Delete{' '}
-              <strong>
-                {selected?.customer.firstName} {selected?.customer.lastName}
-              </strong>{' '}
-              (# {selected?.customer.customerNumber})? This cannot be undone.
-            </Dialog.Description>
-            <div {...stylex.props(styles.actions)}>
-              <Button id="delete-cancel" onClick={() => setSelected(null)}>
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                disabled={deleteButtonDisabled}
-                onClick={() => {
-                  void confirmDelete();
-                }}
-              >
-                Delete customer
-              </Button>
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <DeleteConfirmation
+        selected={selected}
+        disabled={deleteButtonDisabled}
+        onClose={() => setSelected(null)}
+        onConfirm={confirmDelete}
+      />
     </>
+  );
+}
+
+function DeleteConfirmation({
+  selected,
+  disabled,
+  onClose,
+  onConfirm,
+}: {
+  selected: CustomerRecord | null;
+  disabled: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const customer = selected?.customer;
+  return (
+    <Dialog.Root
+      open={selected !== null}
+      onOpenChange={open => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop {...stylex.props(styles.backdrop)} />
+        <Dialog.Popup
+          initialFocus={() => document.getElementById('delete-cancel')}
+          {...stylex.props(styles.dialog)}
+        >
+          <Dialog.Title>Delete Customer?</Dialog.Title>
+          <Dialog.Description>
+            Delete{' '}
+            <strong>
+              {customer?.firstName} {customer?.lastName}
+            </strong>{' '}
+            (# {customer?.customerNumber})? This cannot be undone.
+          </Dialog.Description>
+          <div {...stylex.props(styles.actions)}>
+            <Button id="delete-cancel" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={disabled}
+              onClick={() => {
+                void onConfirm();
+              }}
+            >
+              Delete customer
+            </Button>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

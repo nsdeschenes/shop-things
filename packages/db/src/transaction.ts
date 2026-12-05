@@ -5,7 +5,7 @@ import type {AppDatabase} from './database.js';
 import {native} from './failure.js';
 import type {DatabaseFailure} from './failure.js';
 
-interface TransactionOptions<A> {
+export interface TransactionOptions<A> {
   begin?: string;
   rollbackResult?: (result: A) => boolean;
   retryRollbackFailure?: boolean;

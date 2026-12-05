@@ -59,7 +59,7 @@ export interface CustomerChanges extends CustomerValues {
 type Row = typeof customers.$inferSelect;
 
 export type CustomerData = Omit<
-  Row,
+  typeof customers.$inferSelect,
   | 'revision'
   | 'balance'
   | 'previousBalance'
@@ -106,62 +106,58 @@ function money(value: unknown): number {
   return Number(moneyCents(value)) / 100;
 }
 
+function normalizedText(row: Row): Record<(typeof textFields)[number], string> {
+  return Object.fromEntries(textFields.map(field => [field, row[field] ?? ''])) as Record<
+    (typeof textFields)[number],
+    string
+  >;
+}
+
 function normalize(row: Row): CustomerData {
   return {
     ...row,
-    firstName: row.firstName ?? '',
-    lastName: row.lastName ?? '',
-    address: row.address ?? '',
-    city: row.city ?? '',
-    province: row.province ?? '',
-    postalCode: row.postalCode ?? '',
-    phone: row.phone ?? '',
-    email: row.email ?? '',
-    comments: row.comments ?? '',
-    stock: row.stock ?? 0,
-    balance: (row.balance ?? 0).toFixed(2),
-    previousBalance: (row.previousBalance ?? 0).toFixed(2),
-    donate: row.donate ?? false,
+    ...normalizedText(row),
+    stock: row.stock ?? customerDefaults.stock,
+    balance: (row.balance ?? customerDefaults.balance).toFixed(2),
+    previousBalance: (row.previousBalance ?? customerDefaults.previousBalance).toFixed(2),
+    donate: row.donate ?? customerDefaults.donate,
     revision: String(row.revision),
   };
 }
 
-function validateField(key: string, value: unknown): void {
-  if ((textFields as readonly string[]).includes(key)) {
-    if (typeof value !== 'string') {
-      throw new DatabaseError('VALIDATION', `${key} must be text`);
-    }
-
-    return;
+function validateText(key: string, value: unknown) {
+  if (typeof value !== 'string') {
+    throw new DatabaseError('VALIDATION', `${key} must be text`);
   }
+}
 
-  switch (key) {
-    case 'stock':
-    case 'customerNumber':
-      if (
-        typeof value !== 'number' ||
-        !Number.isSafeInteger(value) ||
-        value < (key === 'stock' ? 0 : 1)
-      ) {
-        throw new DatabaseError('VALIDATION', `${key} must be a safe whole number`);
-      }
-
-      break;
-    case 'donate':
-    case 'hasPickup':
-      if (typeof value !== 'boolean') {
-        throw new DatabaseError(
-          'VALIDATION',
-          key === 'donate' ? 'Donate must be boolean' : 'Has pickup must be boolean'
-        );
-      }
-
-      break;
-    case 'balance':
-    case 'previousBalance':
-      money(value);
-      break;
+function validateWholeNumber(key: string, value: unknown, minimum: number) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
+    throw new DatabaseError('VALIDATION', `${key} must be a safe whole number`);
   }
+}
+
+function validateBoolean(label: string, value: unknown) {
+  if (typeof value !== 'boolean') {
+    throw new DatabaseError('VALIDATION', `${label} must be boolean`);
+  }
+}
+
+const customerFieldValidators = new Map<string, (key: string, value: unknown) => void>([
+  ...textFields.map(field => [field, validateText] as const),
+  ['stock', (key, value) => validateWholeNumber(key, value, 0)],
+  ['customerNumber', (key, value) => validateWholeNumber(key, value, 1)],
+  ['donate', (_, value) => validateBoolean('Donate', value)],
+  ['hasPickup', (_, value) => validateBoolean('Has pickup', value)],
+  ['balance', (_, value) => money(value)],
+  ['previousBalance', (_, value) => money(value)],
+]);
+
+function storedMoney(balance: string | undefined, previousBalance: string | undefined) {
+  return {
+    ...(balance !== undefined ? {balance: money(balance)} : {}),
+    ...(previousBalance !== undefined ? {previousBalance: money(previousBalance)} : {}),
+  };
 }
 
 function validate(values: CustomerChanges, creation: boolean) {
@@ -169,17 +165,9 @@ function validate(values: CustomerChanges, creation: boolean) {
     throw new DatabaseError('VALIDATION', 'Customer values must be an object');
   }
 
-  const allowed: readonly string[] = [
-    ...textFields,
-    'stock',
-    'balance',
-    'previousBalance',
-    'donate',
-    'hasPickup',
-    ...(creation ? [] : ['customerNumber']),
-  ];
   for (const [key, value] of Object.entries(values)) {
-    if (!allowed.includes(key)) {
+    const validateField = customerFieldValidators.get(key);
+    if (!validateField || (creation && key === 'customerNumber')) {
       throw new DatabaseError('VALIDATION', `Unknown customer field: ${key}`);
     }
 
@@ -187,11 +175,7 @@ function validate(values: CustomerChanges, creation: boolean) {
   }
 
   const {balance, previousBalance, ...rest} = values;
-  return {
-    ...rest,
-    ...(balance !== undefined ? {balance: money(balance)} : {}),
-    ...(previousBalance !== undefined ? {previousBalance: money(previousBalance)} : {}),
-  };
+  return {...rest, ...storedMoney(balance, previousBalance)};
 }
 
 function requireName(values: {firstName?: string | null; lastName?: string | null}) {

@@ -1,10 +1,10 @@
-import type {SpawnOptions} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {runCommand} from './processes.ts';
+import type {CommandOptions} from './processes.ts';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const electronRoot = join(root, 'packages/electron');
@@ -24,7 +24,7 @@ export function checkBuildTypes(configUrl: string): Promise<void> {
 
 const pnpmScript = process.env.npm_execpath;
 const javascriptExtension = /\.[cm]?js$/;
-export function pnpm(args: string[], options: SpawnOptions = {}) {
+export function pnpm(args: string[], options: CommandOptions = {}) {
   return pnpmScript && javascriptExtension.test(pnpmScript)
     ? runCommand(process.execPath, [pnpmScript, ...args], {cwd: root, ...options})
     : runCommand('pnpm', args, {cwd: root, ...options});

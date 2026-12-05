@@ -160,14 +160,18 @@ async function installerReport(
 }
 
 async function packageApplication() {
+  const target = supporting
+    ? {
+        args: ['--mac', 'dir', '--arm64', '-c.mac.identity=null'],
+        renderer: 'darwin-arm64-supporting',
+      }
+    : {args: ['--linux', 'deb', `--${process.arch}`], renderer: `linux-${process.arch}`};
   await command('package', 'pnpm', [
     '--filter',
     'electron',
     'exec',
     'electron-builder',
-    ...(supporting
-      ? ['--mac', 'dir', '--arm64', '-c.mac.identity=null']
-      : ['--linux', 'deb', `--${process.arch}`]),
+    ...target.args,
     '--publish',
     'never',
   ]);
@@ -187,9 +191,7 @@ async function packageApplication() {
     process.execPath,
     ['acceptance/packagedRenderer.mjs'],
     {
-      PACKAGED_RENDERER_TARGET: supporting
-        ? 'darwin-arm64-supporting'
-        : `linux-${process.arch}`,
+      PACKAGED_RENDERER_TARGET: target.renderer,
     }
   );
   report.packagedRenderer = await successfulReport('packaged-renderer.json');

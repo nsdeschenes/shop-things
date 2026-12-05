@@ -129,9 +129,9 @@ const styles = stylex.create({
 
 type MatchGroup = ImportReview['matchGroups'][number];
 
-type Props = {
+export type CustomerImportRecordProps = {
   row: ImportRow;
-  groups: ReadonlyMap<string, MatchGroup>;
+  groups: ReadonlyMap<string, ImportReview['matchGroups'][number]>;
   recordsByNumber: ReadonlyMap<number, ImportRow>;
   disabled: boolean;
   onResolve: (
@@ -146,12 +146,11 @@ export default function CustomerImportRecord({
   recordsByNumber,
   disabled,
   onResolve,
-}: Props) {
+}: CustomerImportRecordProps) {
   const [open, setOpen] = useState(false);
   const unresolved = row.choice === 'unresolved';
   const hasMatches = row.matches.length > 0;
-  const showConfirmation =
-    hasMatches || Boolean(row.collisionFields?.length) || row.choice !== 'include';
+  const rowDisplay = importRowDisplay(row, hasMatches);
   return (
     <details
       {...stylex.props(styles.row, unresolved && [styles.attention, styles.reviewRow])}
@@ -163,7 +162,7 @@ export default function CustomerImportRecord({
       {open && (
         <div {...stylex.props(styles.body)}>
           <ImportNumberPlan row={row} />
-          {showConfirmation ? (
+          {rowDisplay.confirmation ? (
             <ImportRecordConfirmation
               row={row}
               groups={groups}
@@ -174,12 +173,38 @@ export default function CustomerImportRecord({
           ) : (
             <p>Included automatically</p>
           )}
-          {(row.choice === 'include' || (hasMatches && !row.editedFields?.length)) && (
-            <ImportCustomerDetails row={row} />
-          )}
+          {rowDisplay.details && <ImportCustomerDetails row={row} />}
         </div>
       )}
     </details>
+  );
+}
+
+function importRowDisplay(row: ImportRow, hasMatches: boolean) {
+  return {
+    confirmation:
+      hasMatches || Boolean(row.collisionFields?.length) || row.choice !== 'include',
+    details: row.choice === 'include' || (hasMatches && !row.editedFields?.length),
+  };
+}
+
+function ImportNumberSummary({row}: {row: ImportRow}) {
+  if (row.proposedCustomerNumber !== undefined) {
+    return (
+      <>
+        If added: customer #{row.proposedCustomerNumber}
+        {row.proposedCustomerNumber === row.sourceCustomerNumber
+          ? ' (same as CSV)'
+          : ' (new number)'}
+      </>
+    );
+  }
+
+  return (
+    <>
+      Source to assigned number: {row.sourceCustomerNumber ?? 'Blank'} →{' '}
+      {row.assignedCustomerNumber ?? 'Not included'}
+    </>
   );
 }
 
@@ -205,19 +230,7 @@ function ImportRecordSummary({row, open}: {row: ImportRow; open: boolean}) {
         </span>
         <span {...stylex.props(styles.rowMeta)}>
           <span {...stylex.props(styles.number)}>
-            {row.proposedCustomerNumber !== undefined ? (
-              <>
-                If added: customer #{row.proposedCustomerNumber}
-                {row.proposedCustomerNumber === row.sourceCustomerNumber
-                  ? ' (same as CSV)'
-                  : ' (new number)'}
-              </>
-            ) : (
-              <>
-                Source to assigned number: {row.sourceCustomerNumber ?? 'Blank'} →{' '}
-                {row.assignedCustomerNumber ?? 'Not included'}
-              </>
-            )}
+            <ImportNumberSummary row={row} />
           </span>
           {unresolved && !hasMatches && (
             <span {...stylex.props(styles.badge, styles.positive)}>No collision</span>
@@ -287,7 +300,7 @@ function ImportMatchGroup({
   group,
   row,
   recordsByNumber,
-}: Pick<Props, 'row' | 'recordsByNumber'> & {group: MatchGroup}) {
+}: Pick<CustomerImportRecordProps, 'row' | 'recordsByNumber'> & {group: MatchGroup}) {
   return (
     <li {...stylex.props(styles.match)}>
       <div {...stylex.props(styles.matchTitle)}>Matching {group.reason}:</div>
@@ -339,7 +352,7 @@ function ImportContactEdits({
   groups,
   disabled,
   onResolve,
-}: Pick<Props, 'row' | 'groups' | 'disabled' | 'onResolve'>) {
+}: Pick<CustomerImportRecordProps, 'row' | 'groups' | 'disabled' | 'onResolve'>) {
   return (
     <>
       {Array.from(
@@ -389,34 +402,47 @@ function ImportContactEdits({
   );
 }
 
+const confirmationCopy = {
+  match: {
+    add: 'Add anyway',
+    legend: 'Possible matches',
+    prompt:
+      'This record may be a duplicate. It shares the details below with another CSV record or a saved customer. Check the matches before deciding whether to add it.',
+    decision: 'includes this record in the import.',
+  },
+  edited: {
+    add: 'Confirm and add',
+    legend: 'Confirm customer',
+    prompt:
+      'No email or phone collision remains. Review the updated customer details below, then confirm that this is the correct record to import.',
+    decision: 'imports this record using the customer number shown above.',
+  },
+  unmatched: {
+    add: 'Add customer',
+    legend: 'Confirm customer',
+    prompt:
+      'No email or phone collision remains. The matching record was edited. Confirm whether to add this customer or skip it.',
+    decision: 'imports this record using the customer number shown above.',
+  },
+};
+
 function ImportRecordConfirmation({
   row,
   groups,
   recordsByNumber,
   disabled,
   onResolve,
-}: Props) {
+}: CustomerImportRecordProps) {
   const hasMatches = row.matches.length > 0;
   const hasEdits = Boolean(row.editedFields?.length);
-  const addLabel = hasMatches
-    ? 'Add anyway'
-    : hasEdits
-      ? 'Confirm and add'
-      : 'Add customer';
+  const copy = confirmationCopy[hasMatches ? 'match' : hasEdits ? 'edited' : 'unmatched'];
 
   return (
     <fieldset disabled={disabled} {...stylex.props(styles.matches)}>
       <legend>
-        {hasMatches ? 'Possible matches' : 'Confirm customer'} for record{' '}
-        {row.recordNumber}
+        {copy.legend} for record {row.recordNumber}
       </legend>
-      <p>
-        {hasMatches
-          ? 'This record may be a duplicate. It shares the details below with another CSV record or a saved customer. Check the matches before deciding whether to add it.'
-          : hasEdits
-            ? 'No email or phone collision remains. Review the updated customer details below, then confirm that this is the correct record to import.'
-            : 'No email or phone collision remains. The matching record was edited. Confirm whether to add this customer or skip it.'}
-      </p>
+      <p>{copy.prompt}</p>
       <ul {...stylex.props(styles.matchList)}>
         {row.matches.map(id => (
           <ImportMatchGroup
@@ -435,11 +461,8 @@ function ImportRecordConfirmation({
       />
       {(hasEdits || !hasMatches) && <ImportCustomerDetails row={row} />}
       <p {...stylex.props(styles.decisionHelp)}>
-        <strong>{addLabel}</strong>{' '}
-        {hasMatches
-          ? 'includes this record in the import.'
-          : 'imports this record using the customer number shown above.'}{' '}
-        <strong>Skip</strong> leaves this record out of the import.
+        <strong>{copy.add}</strong> {copy.decision} <strong>Skip</strong> leaves this
+        record out of the import.
       </p>
       <button
         type="button"
@@ -450,7 +473,7 @@ function ImportRecordConfirmation({
           void onResolve(row.recordNumber, 'add');
         }}
       >
-        {addLabel}
+        {copy.add}
       </button>
       <button
         type="button"

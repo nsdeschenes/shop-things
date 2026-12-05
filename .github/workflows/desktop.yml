@@ -120,40 +120,49 @@ jobs:
             run: pnpm typecheck
           - name: React Doctor
             run: pnpm run doctor --scope full --blocking error --no-score --yes
-          - name: Fallow
-            env:
-              BASE_SHA: ${{ github.event.pull_request.base.sha }}
-              FALLOW_TELEMETRY_DISABLED: '1'
-            run: |
-              pnpm fallow doctor
-              pnpm fallow security --format github-summary >> "$GITHUB_STEP_SUMMARY"
-              pnpm fallow flags --retirement --format markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Fallow
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FALLOW_TELEMETRY_DISABLED: '1'
+        run: |
+          pnpm fallow doctor
+          pnpm fallow security --format github-summary >> "$GITHUB_STEP_SUMMARY"
+          pnpm fallow flags --retirement --format markdown >> "$GITHUB_STEP_SUMMARY"
 
-              if [ -z "$BASE_SHA" ]; then
-                report="$RUNNER_TEMP/fallow-workspace.json"
-                pnpm fallow --format json > "$report"
-                echo "This whole-workspace report is advisory." >> "$GITHUB_STEP_SUMMARY"
-                pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
-                pnpm fallow health --css --report-only --format markdown >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
+          coverage_report="$RUNNER_TEMP/fallow-coverage.json"
+          pnpm fallow:coverage --format json --output-file "$coverage_report"
+          pnpm fallow report --from "$coverage_report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+          jq -er '
+            .summary
+            | select(.istanbul_matched != null and .istanbul_total != null)
+            | "\n**Measured coverage attribution.** Fallow matched \(.istanbul_matched) of \(.istanbul_total) functions to Istanbul data (model \(.coverage_model))."
+          ' "$coverage_report" >> "$GITHUB_STEP_SUMMARY"
 
-              gate=new-only
-              if ! git cat-file -e "$BASE_SHA:.fallowrc.json" 2>/dev/null; then
-                gate=all
-              fi
-              report="$RUNNER_TEMP/fallow-audit.json"
-              status=0
-              pnpm fallow audit --base "$BASE_SHA" --gate "$gate" --format json > "$report" || status=$?
-              if [ "$status" -gt 1 ]; then
-                exit "$status"
-              fi
-              pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
-              if [ "$gate" = all ]; then
-                echo "Fallow policy is new to this branch. The first audit is advisory." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-              exit "$status"
+          if [ -z "$BASE_SHA" ]; then
+            report="$RUNNER_TEMP/fallow-workspace.json"
+            pnpm fallow --format json > "$report"
+            echo "This whole-workspace report is advisory." >> "$GITHUB_STEP_SUMMARY"
+            pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+            pnpm fallow health --css --report-only --format markdown >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gate=new-only
+          if ! git cat-file -e "$BASE_SHA:.fallowrc.json" 2>/dev/null; then
+            gate=all
+          fi
+          report="$RUNNER_TEMP/fallow-audit.json"
+          status=0
+          pnpm fallow audit --base "$BASE_SHA" --gate "$gate" --format json > "$report" || status=$?
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+          pnpm fallow report --from "$report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+          if [ "$gate" = all ]; then
+            echo "Fallow policy is new to this branch. The first audit is advisory." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$status"
 
   unit-tests:
     name: Unit tests

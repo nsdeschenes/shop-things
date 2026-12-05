@@ -32,12 +32,13 @@ import {
 } from './files.js';
 import {matchCustomerImportRows, summarizeCustomerImport} from './importMatches.js';
 
-type EffectHandlers = {
+export type BackendEffectHandlers = {
   [K in Exclude<keyof ActionHandlers, `telemetry.${string}` | `square.${string}`>]: (
     ...args: Parameters<ActionHandlers[K]>
   ) => Effect.Effect<Awaited<ReturnType<ActionHandlers[K]>>>;
 };
-type BackendFailure = ActionError | NativeFailure | DatabaseFailure;
+export type BackendFailure = ActionError | NativeFailure | DatabaseFailure;
+export type {ActionError};
 
 type DatabasePort = {
   [K in keyof typeof nativeDatabase & keyof DatabaseOperations]: (
@@ -70,7 +71,7 @@ function databasePort(injected?: DatabaseOperations): DatabasePort {
   ) as DatabasePort;
 }
 
-type Outcome<T> =
+export type BackendOutcome<T> =
   | {status: 'success'; value: T}
   | Exclude<ActionResults['database.status'], {status: 'success'}>;
 
@@ -110,8 +111,68 @@ function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
   );
 }
 
+const databaseFailureMessages = new Map<string, ContractError>([
+  [
+    'NOT_FOUND',
+    {
+      code: 'CUSTOMER_DELETED',
+      message: 'This customer no longer exists. Reload the list.',
+    },
+  ],
+  [
+    'STALE_CUSTOMER',
+    {
+      code: 'STALE_REVISION',
+      message: 'This customer changed. Reload before editing.',
+    },
+  ],
+  [
+    'READ_ONLY',
+    {
+      code: 'DATABASE_UNAVAILABLE',
+      message: 'The database is read-only. Choose a writable copy.',
+    },
+  ],
+  [
+    'UNSUPPORTED_DATABASE',
+    {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'Choose a supported Shop Things database. Legacy or unrelated files cannot be opened.',
+    },
+  ],
+]);
+const databaseValidationErrors = new Set([
+  'VALIDATION',
+  'CUSTOMER_NUMBER_CONFLICT',
+  'MONEY_PRECISION',
+]);
+const unwritableFileErrors = new Set<unknown>(['EACCES', 'EROFS', 'ENOENT']);
+
+function safeFileError(error: unknown): ContractError | undefined {
+  if (!(error instanceof Error) || !('code' in error)) {
+    return;
+  }
+
+  if (error.code === 'EEXIST') {
+    return {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'A file already exists at this destination. Choose another name or location.',
+    };
+  }
+
+  if (unwritableFileErrors.has(error.code)) {
+    return {
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'The file could not be saved. Choose a writable folder and a new filename, then try again.',
+    };
+  }
+}
+
 export class Backend {
-  readonly handlers: EffectHandlers;
+  readonly handlers: BackendEffectHandlers;
   private readonly database: DatabasePort;
   private readonly owned: OwnedState = {
     active: null,
@@ -550,51 +611,19 @@ export class Backend {
     }
 
     if (error instanceof DatabaseError) {
-      switch (error.code) {
-        case 'NOT_FOUND':
-          return {
-            code: 'CUSTOMER_DELETED',
-            message: 'This customer no longer exists. Reload the list.',
-          };
-        case 'STALE_CUSTOMER':
-          return {
-            code: 'STALE_REVISION',
-            message: 'This customer changed. Reload before editing.',
-          };
-        case 'VALIDATION':
-        case 'CUSTOMER_NUMBER_CONFLICT':
-        case 'MONEY_PRECISION':
-          return {code: 'VALIDATION', message: error.message};
-        case 'READ_ONLY':
-          return {
-            code: 'DATABASE_UNAVAILABLE',
-            message: 'The database is read-only. Choose a writable copy.',
-          };
-        case 'UNSUPPORTED_DATABASE':
-          return {
-            code: 'DATABASE_UNAVAILABLE',
-            message:
-              'Choose a supported Shop Things database. Legacy or unrelated files cannot be opened.',
-          };
+      if (databaseValidationErrors.has(error.code)) {
+        return {code: 'VALIDATION', message: error.message};
+      }
+
+      const message = databaseFailureMessages.get(error.code);
+      if (message) {
+        return {...message};
       }
     }
 
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'EEXIST') {
-        return {
-          code: 'DATABASE_UNAVAILABLE',
-          message:
-            'A file already exists at this destination. Choose another name or location.',
-        };
-      }
-
-      if (error.code === 'EACCES' || error.code === 'EROFS' || error.code === 'ENOENT') {
-        return {
-          code: 'DATABASE_UNAVAILABLE',
-          message:
-            'The file could not be saved. Choose a writable folder and a new filename, then try again.',
-        };
-      }
+    const fileError = safeFileError(error);
+    if (fileError) {
+      return fileError;
     }
 
     this.logError(error);
@@ -673,7 +702,7 @@ export class Backend {
     return this.owned.lifecycle !== 'open';
   }
 
-  requestClose(): Effect.Effect<Outcome<{closed: true}>> {
+  requestClose(): Effect.Effect<BackendOutcome<{closed: true}>> {
     return this.lifecycle('closing', () =>
       this.transition(
         lease =>
@@ -689,7 +718,7 @@ export class Backend {
 
   requestReload(
     scheduleReload: () => void | Promise<void>
-  ): Effect.Effect<Outcome<{reloaded: true}>> {
+  ): Effect.Effect<BackendOutcome<{reloaded: true}>> {
     return this.lifecycle('reloading', () =>
       this.transition(
         lease =>
@@ -719,9 +748,9 @@ export class Backend {
   private lifecycle<T>(
     kind: Lifecycle,
     work: () => Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return Effect.uninterruptibleMask(restore =>
-      Effect.suspend((): Effect.Effect<Outcome<T>> => {
+      Effect.suspend((): Effect.Effect<BackendOutcome<T>> => {
         if (this.owned.lifecycle !== 'open') {
           return Effect.succeed({
             status: 'error' as const,
@@ -746,9 +775,9 @@ export class Backend {
 
   private ordinary<T>(
     work: () => Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return Effect.uninterruptibleMask(restore =>
-      Effect.suspend((): Effect.Effect<Outcome<T>> => {
+      Effect.suspend((): Effect.Effect<BackendOutcome<T>> => {
         if (this.owned.admission || this.owned.lifecycle !== 'open') {
           return Effect.succeed({
             status: 'error' as const,
@@ -780,7 +809,7 @@ export class Backend {
 
   private outcome<T>(
     work: Effect.Effect<T | null, BackendFailure>
-  ): Effect.Effect<Outcome<T>> {
+  ): Effect.Effect<BackendOutcome<T>> {
     return work.pipe(
       Effect.map(value =>
         value === null

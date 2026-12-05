@@ -3,12 +3,16 @@ import * as stylex from '@stylexjs/stylex';
 
 import buttonStyles from './buttonStyles';
 
-type Props = Omit<BaseButton.Props, 'className' | 'style'> & {
+export type ButtonProps = Omit<BaseButton.Props, 'className' | 'style'> & {
   variant?: 'primary' | 'secondary' | 'danger';
   busy?: boolean;
 };
 
-export default function Button({variant = 'secondary', busy = false, ...props}: Props) {
+export default function Button({
+  variant = 'secondary',
+  busy = false,
+  ...props
+}: ButtonProps) {
   return (
     <BaseButton
       {...props}

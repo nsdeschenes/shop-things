@@ -3,8 +3,26 @@ import {formOptions} from '@tanstack/react-form';
 
 import customerFormSchema from './customerFormSchema';
 
+const newCustomerFields = {
+  firstName: '',
+  lastName: '',
+  address: '',
+  city: '',
+  province: 'NS',
+  postalCode: '',
+  phone: '',
+  email: '',
+  stock: 0,
+  previousBalance: '0.00',
+  balance: '0.00',
+  donate: false,
+  hasPickup: false,
+  comments: '',
+} satisfies Omit<Customer, 'id' | 'customerNumber'>;
+
 export default function customerFormOptions(customer?: Customer) {
   const schema = customerFormSchema(Boolean(customer));
+  const fields = customer ?? newCustomerFields;
   return formOptions({
     validators: {
       onMount: schema,
@@ -14,20 +32,20 @@ export default function customerFormOptions(customer?: Customer) {
     },
     defaultValues: {
       customerNumber: customer ? String(customer.customerNumber) : '',
-      firstName: customer?.firstName ?? '',
-      lastName: customer?.lastName ?? '',
-      address: customer?.address ?? '',
-      city: customer?.city ?? '',
-      province: customer?.province.toUpperCase() || 'NS',
-      postalCode: (customer?.postalCode ?? '').toUpperCase(),
-      phone: customer?.phone ?? '',
-      email: customer?.email ?? '',
-      stock: String(customer?.stock ?? 0),
-      previousBalance: customer?.previousBalance ?? '0.00',
-      balance: customer?.balance ?? '0.00',
-      donate: customer?.donate ?? false,
-      hasPickup: customer?.hasPickup ?? false,
-      comments: customer?.comments ?? '',
+      firstName: fields.firstName,
+      lastName: fields.lastName,
+      address: fields.address,
+      city: fields.city,
+      province: fields.province.toUpperCase() || newCustomerFields.province,
+      postalCode: fields.postalCode.toUpperCase(),
+      phone: fields.phone,
+      email: fields.email,
+      stock: String(fields.stock),
+      previousBalance: fields.previousBalance,
+      balance: fields.balance,
+      donate: fields.donate,
+      hasPickup: fields.hasPickup,
+      comments: fields.comments,
     },
   });
 }

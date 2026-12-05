@@ -114,7 +114,7 @@ export function sampleAppointments(weekStart: string): readonly Appointment[] {
   ];
 }
 
-type DayEntry = {appointment: Appointment} | {start: number; end: number};
+export type DayEntry = {appointment: Appointment} | {start: number; end: number};
 
 export function dayEntries(
   appointments: readonly Appointment[],

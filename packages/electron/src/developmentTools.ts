@@ -6,6 +6,23 @@ import {installExtension} from 'electron-devtools-installer';
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let timedOut = false;
 let readinessView: WebContentsView | undefined;
+
+async function waitForDevToolsScripts(view: WebContentsView) {
+  while (!timedOut && !view.webContents.isDestroyed()) {
+    const ready = await view.webContents.executeJavaScript(`
+      chrome.scripting.getRegisteredContentScripts().then(scripts =>
+        scripts.some(script => script.id === '@react-devtools/hook' && script.world === 'MAIN') &&
+        scripts.some(script => script.id === '@react-devtools/proxy')
+      )
+    `);
+    if (ready) {
+      return;
+    }
+
+    await delay(25);
+  }
+}
+
 try {
   await Promise.race([
     (async () => {
@@ -19,19 +36,7 @@ try {
       });
       readinessView = view;
       await view.webContents.loadURL(`${extension.url}popups/disabled.html`);
-      while (!timedOut && !view.webContents.isDestroyed()) {
-        const ready = await view.webContents.executeJavaScript(`
-          chrome.scripting.getRegisteredContentScripts().then(scripts =>
-            scripts.some(script => script.id === '@react-devtools/hook' && script.world === 'MAIN') &&
-            scripts.some(script => script.id === '@react-devtools/proxy')
-          )
-        `);
-        if (ready) {
-          return;
-        }
-
-        await delay(25);
-      }
+      await waitForDevToolsScripts(view);
     })(),
     new Promise((_, reject) => {
       timeout = setTimeout(() => {

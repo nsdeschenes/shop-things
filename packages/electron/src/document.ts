@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {ApprovedDocument} from './ipc.js';
 
-type DocumentContents = ApprovedDocument['webContents'];
+export type DocumentContents = ApprovedDocument['webContents'];
 
 export interface DocumentWebContents extends DocumentContents {
   mainFrame: {url: string};

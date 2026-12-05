@@ -2,6 +2,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {app, BrowserWindow, ipcMain, Menu, dialog, safeStorage} from 'electron';
+import type {Input} from 'electron';
 
 import {ActionService} from './actionService.js';
 import {effectDatabaseOperations as databaseOperations} from './backend.js';
@@ -39,6 +40,13 @@ function logError(error: unknown) {
   telemetry.captureException(error);
 }
 
+function isReloadShortcut(input: Input): boolean {
+  return (
+    input.key === 'F5' ||
+    (input.key.toLowerCase() === 'r' && (input.control || input.meta))
+  );
+}
+
 function onDocumentChanged(callback: () => void) {
   documentListeners.add(callback);
   return () => {
@@ -73,11 +81,7 @@ function createWindow() {
     void closeBackend(false);
   });
   win.webContents.on('before-input-event', (event, input) => {
-    if (
-      input.type === 'keyDown' &&
-      ((input.key.toLowerCase() === 'r' && (input.control || input.meta)) ||
-        input.key === 'F5')
-    ) {
+    if (input.type === 'keyDown' && isReloadShortcut(input)) {
       event.preventDefault();
       void reloadWindow(win);
     }
@@ -149,13 +153,18 @@ async function showProtectionFailure() {
   }
 }
 
+function activeWindowService(win: BrowserWindow): ActionService | null {
+  return service && !shutdown && !win.isDestroyed() ? service : null;
+}
+
 async function reloadWindow(win: BrowserWindow) {
-  if (!service || shutdown || win.isDestroyed()) {
+  const backend = activeWindowService(win);
+  if (!backend) {
     return;
   }
 
   const result = await telemetry.phase('application.reload', () =>
-    service!.requestReload(() => {
+    backend.requestReload(() => {
       if (win.isDestroyed() || win.webContents.isDestroyed()) {
         throw new Error('The renderer is unavailable.');
       }
@@ -176,6 +185,112 @@ async function reloadWindow(win: BrowserWindow) {
   }
 }
 
+function startBackend() {
+  const drafts = new DraftCoordinator();
+  service = new ActionService({
+    effectDatabase: {
+      createDatabase: (path, options) =>
+        telemetry.phaseEffect('database.createDatabase', () =>
+          databaseOperations.createDatabase(path, {
+            ...options,
+            ...telemetry.databaseOptions,
+          })
+        ),
+      openExistingDatabase: (path, options) =>
+        telemetry.phaseEffect('database.openExistingDatabase', () =>
+          databaseOperations.openExistingDatabase(path, {
+            ...options,
+            ...telemetry.databaseOptions,
+          })
+        ),
+      listCustomers: (...args) =>
+        telemetry.phaseEffect('database.listCustomers', () =>
+          databaseOperations.listCustomers(...args)
+        ),
+      getCustomer: (...args) =>
+        telemetry.phaseEffect('database.getCustomer', () =>
+          databaseOperations.getCustomer(...args)
+        ),
+      createCustomer: (...args) =>
+        telemetry.phaseEffect('database.createCustomer', () =>
+          databaseOperations.createCustomer(...args)
+        ),
+      updateCustomer: (...args) =>
+        telemetry.phaseEffect('database.updateCustomer', () =>
+          databaseOperations.updateCustomer(...args)
+        ),
+      deleteCustomer: (...args) =>
+        telemetry.phaseEffect('database.deleteCustomer', () =>
+          databaseOperations.deleteCustomer(...args)
+        ),
+      importCustomerBatch: (...args) =>
+        telemetry.phaseEffect('database.importCustomerBatch', () =>
+          databaseOperations.importCustomerBatch(...args)
+        ),
+      backupDatabase: (...args) =>
+        telemetry.phaseEffect('database.backupDatabase', () =>
+          databaseOperations.backupDatabase(...args)
+        ),
+    },
+    settings: new FileDatabaseSettings(join(app.getPath('userData'), 'database.json')),
+    migrationsFolder: app.isPackaged
+      ? join(process.resourcesPath, 'migrations')
+      : join(dirname(fileURLToPath(import.meta.url)), '../../db/migrations'),
+    dialogs: createNativeDialogs(() => window),
+    phase: telemetry.phase,
+    effectPhase: telemetry.phaseEffect,
+    drafts,
+    logError,
+  });
+
+  stopIpc = registerIpc({
+    ipc: ipcMain,
+    telemetrySettings,
+    square: new SquareAppointments(
+      join(app.getPath('userData'), 'square.enc'),
+      safeStorage
+    ),
+    observeAction: telemetry.observeAction,
+    service,
+    drafts,
+    currentDocument: () => documentTracker?.currentDocument() ?? null,
+    onDocumentChanged,
+    ready: async () => {
+      await starting;
+    },
+    logError,
+  });
+  starting = telemetry
+    .phase('application.startup', () => service!.start())
+    .catch(logError);
+}
+
+function installApplicationMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(process.platform === 'darwin' ? [{role: 'appMenu' as const}] : []),
+      {label: 'File', submenu: [{role: 'quit'}]},
+      {role: 'editMenu'},
+      {
+        label: 'View',
+        submenu: [
+          ...(app.isPackaged ? [] : [{role: 'toggleDevTools' as const}]),
+          {
+            label: 'Reload',
+            accelerator: 'CmdOrCtrl+R',
+            click: () => {
+              if (window) {
+                void reloadWindow(window);
+              }
+            },
+          },
+        ],
+      },
+      {role: 'windowMenu'},
+    ])
+  );
+}
+
 void app
   .whenReady()
   .then(async () => {
@@ -183,83 +298,7 @@ void app
       return;
     }
 
-    const drafts = new DraftCoordinator();
-    service = new ActionService({
-      effectDatabase: {
-        createDatabase: (path, options) =>
-          telemetry.phaseEffect('database.createDatabase', () =>
-            databaseOperations.createDatabase(path, {
-              ...options,
-              ...telemetry.databaseOptions,
-            })
-          ),
-        openExistingDatabase: (path, options) =>
-          telemetry.phaseEffect('database.openExistingDatabase', () =>
-            databaseOperations.openExistingDatabase(path, {
-              ...options,
-              ...telemetry.databaseOptions,
-            })
-          ),
-        listCustomers: (...args) =>
-          telemetry.phaseEffect('database.listCustomers', () =>
-            databaseOperations.listCustomers(...args)
-          ),
-        getCustomer: (...args) =>
-          telemetry.phaseEffect('database.getCustomer', () =>
-            databaseOperations.getCustomer(...args)
-          ),
-        createCustomer: (...args) =>
-          telemetry.phaseEffect('database.createCustomer', () =>
-            databaseOperations.createCustomer(...args)
-          ),
-        updateCustomer: (...args) =>
-          telemetry.phaseEffect('database.updateCustomer', () =>
-            databaseOperations.updateCustomer(...args)
-          ),
-        deleteCustomer: (...args) =>
-          telemetry.phaseEffect('database.deleteCustomer', () =>
-            databaseOperations.deleteCustomer(...args)
-          ),
-        importCustomerBatch: (...args) =>
-          telemetry.phaseEffect('database.importCustomerBatch', () =>
-            databaseOperations.importCustomerBatch(...args)
-          ),
-        backupDatabase: (...args) =>
-          telemetry.phaseEffect('database.backupDatabase', () =>
-            databaseOperations.backupDatabase(...args)
-          ),
-      },
-      settings: new FileDatabaseSettings(join(app.getPath('userData'), 'database.json')),
-      migrationsFolder: app.isPackaged
-        ? join(process.resourcesPath, 'migrations')
-        : join(dirname(fileURLToPath(import.meta.url)), '../../db/migrations'),
-      dialogs: createNativeDialogs(() => window),
-      phase: telemetry.phase,
-      effectPhase: telemetry.phaseEffect,
-      drafts,
-      logError,
-    });
-
-    stopIpc = registerIpc({
-      ipc: ipcMain,
-      telemetrySettings,
-      square: new SquareAppointments(
-        join(app.getPath('userData'), 'square.enc'),
-        safeStorage
-      ),
-      observeAction: telemetry.observeAction,
-      service,
-      drafts,
-      currentDocument: () => documentTracker?.currentDocument() ?? null,
-      onDocumentChanged,
-      ready: async () => {
-        await starting;
-      },
-      logError,
-    });
-    starting = telemetry
-      .phase('application.startup', () => service!.start())
-      .catch(logError);
+    startBackend();
     if (!app.isPackaged && process.env.SHOP_THINGS_REACT_DEVTOOLS === 'true') {
       await import('./developmentTools.js');
       if (shuttingDown) {
@@ -268,29 +307,7 @@ void app
     }
 
     createWindow();
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        ...(process.platform === 'darwin' ? [{role: 'appMenu' as const}] : []),
-        {label: 'File', submenu: [{role: 'quit'}]},
-        {role: 'editMenu'},
-        {
-          label: 'View',
-          submenu: [
-            ...(app.isPackaged ? [] : [{role: 'toggleDevTools' as const}]),
-            {
-              label: 'Reload',
-              accelerator: 'CmdOrCtrl+R',
-              click: () => {
-                if (window) {
-                  void reloadWindow(window);
-                }
-              },
-            },
-          ],
-        },
-        {role: 'windowMenu'},
-      ])
-    );
+    installApplicationMenu();
     app.on('activate', () => {
       if (!shuttingDown && BrowserWindow.getAllWindows().length === 0) {
         createWindow();
@@ -342,16 +359,18 @@ app.on('window-all-closed', () => {
   }
 });
 
+function handleDevelopmentMessage(message: unknown) {
+  if (
+    typeof message === 'object' &&
+    message !== null &&
+    'type' in message &&
+    message.type === 'shop-things:quit'
+  ) {
+    app.quit();
+  }
+}
+
 // Development shutdown requests travel only over the parent process IPC channel.
 if (process.env.VITE_DEV_SERVER_URL && process.send) {
-  process.on('message', (message: unknown) => {
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      'type' in message &&
-      message.type === 'shop-things:quit'
-    ) {
-      app.quit();
-    }
-  });
+  process.on('message', handleDevelopmentMessage);
 }

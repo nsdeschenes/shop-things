@@ -1,6 +1,7 @@
 import {execFile, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {constants, lstatSync, realpathSync} from 'node:fs';
+import {constants, realpathSync} from 'node:fs';
+import type {BigIntStats} from 'node:fs';
 import {
   chmod,
   lstat,
@@ -34,9 +35,9 @@ type Entry = {path: string; stamp: string; mode: number} & (
   | {kind: 'file'; bytes: Buffer}
   | {kind: 'link'; target: string}
 );
-type CommandResult = {stdout: string; stderr: string};
-type CommandOptions = {cwd?: string};
-type BuildFixture = {
+export type CommandResult = {stdout: string; stderr: string};
+export type CommandOptions = {cwd?: string};
+export type BuildFixture = {
   path: (path: string) => string;
   pnpm: (args: readonly string[], options?: CommandOptions) => Promise<CommandResult>;
   nodeFile: (
@@ -45,7 +46,12 @@ type BuildFixture = {
     options?: CommandOptions
   ) => Promise<CommandResult>;
 };
-type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
+export type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
+type FixtureCommand = (
+  executable: string,
+  args: readonly string[],
+  cwd: string
+) => Promise<CommandResult>;
 
 const execute = promisify(execFile);
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -56,9 +62,21 @@ const foreignAbsolute = /^(?:[a-z]:|\\)/i;
 const safeLabel = /[^a-z0-9-]/gi;
 const pathSeparator = /[\\/]/;
 const npmConfiguration = /^npm_config_/i;
+const inheritedEnvironmentExclusions = new Set([
+  'NODE_PATH',
+  'NODE_OPTIONS',
+  'NODE_COMPILE_CACHE',
+  'NAPI_RS_NATIVE_LIBRARY_PATH',
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+]);
 const whitespace = /\s+/;
 const sensitiveName =
   /^(?:\.env(?!\.example$).*|.*\.(?:pem|key|p12|pfx)|id_(?:rsa|ed25519))$/i;
+
+function isErrno(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
 
 function contained(root: string, path: string): boolean {
   const name = relative(root, path);
@@ -67,38 +85,40 @@ function contained(root: string, path: string): boolean {
   );
 }
 
-function privatePath(root: string, name: string): string {
+function assertLocalPath(root: string, name: string, path: string): void {
   if (
     isAbsolute(name) ||
     foreignAbsolute.test(name) ||
-    name.split(pathSeparator).includes('..')
+    name.split(pathSeparator).includes('..') ||
+    !contained(root, path)
   ) {
     throw new Error(`Escaping fixture path: ${name}`);
   }
+}
 
-  const path = resolve(root, name);
-  if (!contained(root, path)) {
-    throw new Error(`Escaping fixture path: ${name}`);
-  }
-
+function assertLocalAncestor(root: string, path: string, name: string): void {
   let ancestor = path;
   while (contained(root, ancestor)) {
     try {
-      lstatSync(ancestor);
       if (!contained(root, realpathSync(ancestor))) {
         throw new Error(`Escaping fixture link: ${name}`);
       }
 
-      break;
+      return;
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      if (!isErrno(error, 'ENOENT')) {
         throw error;
       }
     }
 
     ancestor = dirname(ancestor);
   }
+}
 
+function privatePath(root: string, name: string): string {
+  const path = resolve(root, name);
+  assertLocalPath(root, name, path);
+  assertLocalAncestor(root, path, name);
   return path;
 }
 
@@ -106,69 +126,87 @@ function hash(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+function fileStamp(stat: BigIntStats): string {
+  return [stat.dev, stat.ino, stat.size, stat.mode, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+function sourceStat(path: string): Promise<BigIntStats | null> {
+  return lstat(path, {bigint: true}).catch(error => {
+    if (error.code === 'ENOENT') {
+      return null;
+    }
+
+    throw error;
+  });
+}
+
+async function sourcePath(root: string, name: string): Promise<string> {
+  if (
+    name
+      .split(pathSeparator)
+      .some(part => forbiddenComponent.test(part) || sensitiveName.test(part))
+  ) {
+    throw new Error(`Excluded source path: ${name}`);
+  }
+
+  const path = privatePath(root, name);
+  for (let parent = dirname(path); parent !== root; parent = dirname(parent)) {
+    if ((await sourceStat(parent))?.isSymbolicLink()) {
+      throw new Error(`Source has a symlink ancestor: ${name}`);
+    }
+  }
+
+  return path;
+}
+
+async function capturedLink(root: string, path: string, names: ReadonlySet<string>) {
+  const target = await readlink(path);
+  const resolved = await realpath(path);
+  if (
+    !contained(root, resolved) ||
+    !(await lstat(resolved)).isFile() ||
+    !names.has(relative(root, resolved))
+  ) {
+    throw new Error(`Uncaptured or escaping source link: ${relative(root, path)}`);
+  }
+
+  return target;
+}
+
+async function capturedBytes(path: string, stamp: string, name: string): Promise<Buffer> {
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const before = await file.stat({bigint: true});
+    const bytes = await file.readFile();
+    const after = await file.stat({bigint: true});
+    if (fileStamp(before) !== stamp || fileStamp(after) !== stamp) {
+      throw new Error(`Source changed during capture: ${name}`);
+    }
+
+    return bytes;
+  } finally {
+    await file.close();
+  }
+}
+
 async function snapshot(root: string, names: readonly string[]): Promise<Entry[]> {
   const entries: Entry[] = [];
+  const selected = new Set(names);
   const metadata = await Promise.all(
-    names.map(async name => {
-      const path = privatePath(root, name);
-      return lstat(path, {bigint: true}).catch(error => {
-        if (error.code === 'ENOENT') {
-          return null;
-        }
-
-        throw error;
-      });
-    })
+    names.map(async name => sourceStat(privatePath(root, name)))
   );
   for (const [index, name] of names.entries()) {
-    if (
-      name
-        .split(pathSeparator)
-        .some(part => forbiddenComponent.test(part) || sensitiveName.test(part))
-    ) {
-      throw new Error(`Excluded source path: ${name}`);
-    }
-
-    const path = privatePath(root, name);
-    for (let parent = dirname(path); parent !== root; parent = dirname(parent)) {
-      const stat = await lstat(parent).catch(error => {
-        if (error.code === 'ENOENT') {
-          return null;
-        }
-
-        throw error;
-      });
-      if (stat?.isSymbolicLink()) {
-        throw new Error(`Source has a symlink ancestor: ${name}`);
-      }
-    }
-
+    const path = await sourcePath(root, name);
     const stat = metadata[index];
     if (!stat) {
       entries.push({path: name, kind: 'missing', stamp: '', mode: 0});
       continue;
     }
 
-    const stamp = [
-      stat.dev,
-      stat.ino,
-      stat.size,
-      stat.mode,
-      stat.mtimeNs,
-      stat.ctimeNs,
-    ].join(':');
+    const stamp = fileStamp(stat);
     const mode = Number(stat.mode & 0o777n);
     if (stat.isSymbolicLink()) {
-      const target = await readlink(path);
-      const resolved = await realpath(path);
-      if (
-        !contained(root, resolved) ||
-        !(await lstat(resolved)).isFile() ||
-        !names.includes(relative(root, resolved))
-      ) {
-        throw new Error(`Uncaptured or escaping source link: ${name}`);
-      }
-
+      const target = await capturedLink(root, path, selected);
       entries.push({path: name, kind: 'link', stamp, mode, target});
       continue;
     }
@@ -177,30 +215,8 @@ async function snapshot(root: string, names: readonly string[]): Promise<Entry[]
       throw new Error(`Unsupported source file: ${name}`);
     }
 
-    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try {
-      const before = await file.stat({bigint: true});
-      const bytes = await file.readFile();
-      const after = await file.stat({bigint: true});
-      for (const current of [before, after]) {
-        if (
-          [
-            current.dev,
-            current.ino,
-            current.size,
-            current.mode,
-            current.mtimeNs,
-            current.ctimeNs,
-          ].join(':') !== stamp
-        ) {
-          throw new Error(`Source changed during capture: ${name}`);
-        }
-      }
-
-      entries.push({path: name, kind: 'file', stamp, mode, bytes});
-    } finally {
-      await file.close();
-    }
+    const bytes = await capturedBytes(path, stamp, name);
+    entries.push({path: name, kind: 'file', stamp, mode, bytes});
   }
 
   return entries;
@@ -233,6 +249,112 @@ async function fileNames(root: string, directory = root): Promise<string[]> {
   return names.sort();
 }
 
+async function selectedSourceFiles(caller: string, command: FixtureCommand) {
+  const selected = await command(
+    'git',
+    [
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      '.',
+      ':!:repos',
+    ],
+    caller
+  );
+  return [...new Set(selected.stdout.split('\0').filter(Boolean))].sort();
+}
+
+async function copyCapturedEntries(
+  caller: string,
+  root: string,
+  entries: readonly Entry[]
+) {
+  for (const entry of entries) {
+    if (entry.kind === 'missing') {
+      continue;
+    }
+
+    const destination = privatePath(root, entry.path);
+    await mkdir(dirname(destination), {recursive: true});
+    if (entry.kind === 'file') {
+      await writeFile(destination, entry.bytes, {flag: 'wx'});
+      await chmod(destination, entry.mode);
+    } else {
+      const target = await realpath(join(caller, entry.path));
+      await symlink(
+        relative(dirname(destination), join(root, relative(caller, target))),
+        destination
+      );
+    }
+  }
+}
+
+async function verifyCopiedFiles(root: string, entries: readonly Entry[]) {
+  for (const entry of entries) {
+    if (entry.kind !== 'file') {
+      continue;
+    }
+
+    if (
+      !entry.bytes.equals(await readFile(privatePath(root, entry.path))) ||
+      Number((await lstat(privatePath(root, entry.path))).mode & 0o777) !== entry.mode
+    ) {
+      throw new Error(`Copied source differs: ${entry.path}`);
+    }
+  }
+}
+
+async function captureSource(caller: string, root: string, command: FixtureCommand) {
+  const names = await selectedSourceFiles(caller, command);
+  const head = (await command('git', ['rev-parse', 'HEAD'], caller)).stdout.trim();
+  const before = await snapshot(caller, names);
+  await copyCapturedEntries(caller, root, before);
+
+  const after = await snapshot(caller, names);
+  const currentNames = await selectedSourceFiles(caller, command);
+  const files = inventory(before);
+  const fingerprint = JSON.stringify(files);
+  if (
+    JSON.stringify(currentNames) !== JSON.stringify(names) ||
+    JSON.stringify(inventory(after)) !== fingerprint ||
+    before.some((entry, index) => entry.stamp !== after[index]?.stamp)
+  ) {
+    throw new Error(
+      'Source changed during capture: bytes, modes, links, or file set differ'
+    );
+  }
+
+  const copiedNames = await fileNames(root);
+  if (
+    JSON.stringify(copiedNames) !==
+    JSON.stringify(
+      before.filter(entry => entry.kind !== 'missing').map(entry => entry.path)
+    )
+  ) {
+    throw new Error('Copied source file set differs from captured source');
+  }
+
+  if ((await command('git', ['rev-parse', 'HEAD'], caller)).stdout.trim() !== head) {
+    throw new Error('Source HEAD changed during capture');
+  }
+
+  await verifyCopiedFiles(root, before);
+  return {root: caller, head, digest: hash(fingerprint), files};
+}
+
+function signalProcess(pid: number, started: number): void {
+  try {
+    process.kill(pid, performance.now() - started < 2000 ? 'SIGTERM' : 'SIGKILL');
+  } catch (error) {
+    if (!isErrno(error, 'ESRCH')) {
+      throw error;
+    }
+  }
+}
+
 async function stopTree(pid: number | undefined): Promise<void> {
   if (!pid) {
     return;
@@ -257,14 +379,11 @@ async function stopTree(pid: number | undefined): Promise<void> {
         const [child, parent, state] = line.trim().split(whitespace);
         return {pid: Number(child), parent: Number(parent), state};
       });
-    let added = true;
-    while (added) {
-      added = false;
-      for (const row of rows) {
-        if (descendants.has(row.parent) && !descendants.has(row.pid)) {
-          descendants.add(row.pid);
-          added = true;
-        }
+    const childrenByParent = Map.groupBy(rows, row => row.parent);
+    // Set iteration visits newly discovered children as parents in the same pass.
+    for (const parent of descendants) {
+      for (const child of childrenByParent.get(parent) ?? []) {
+        descendants.add(child.pid);
       }
     }
 
@@ -277,13 +396,7 @@ async function stopTree(pid: number | undefined): Promise<void> {
   let pids = await living();
   while (pids.length !== 0) {
     for (const target of pids.toReversed()) {
-      try {
-        process.kill(target, performance.now() - started < 2000 ? 'SIGTERM' : 'SIGKILL');
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
-          throw error;
-        }
-      }
+      signalProcess(target, started);
     }
 
     if (performance.now() - started > 5000) {
@@ -308,6 +421,66 @@ async function inspectLinks(root: string, directory = root): Promise<void> {
   }
 }
 
+function fixtureEnvironment(root: string, caller: string): NodeJS.ProcessEnv {
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !npmConfiguration.test(key) && !inheritedEnvironmentExclusions.has(key)
+    )
+  );
+  const temporary = join(root, '.tmp');
+  const path = (inherited.PATH ?? '')
+    .split(delimiter)
+    .filter(
+      entry =>
+        !contained(caller, resolve(entry)) && !contained(sourceRoot, resolve(entry))
+    )
+    .join(delimiter);
+  return {
+    ...inherited,
+    NODE_OPTIONS: '--experimental-strip-types',
+    TMPDIR: temporary,
+    TMP: temporary,
+    TEMP: temporary,
+    PATH: path,
+  };
+}
+
+async function installFixtureRuntime(
+  root: string,
+  pnpm: (args: readonly string[]) => Promise<CommandResult>
+) {
+  const lockfile = await readFile(join(root, 'pnpm-lock.yaml'));
+  const started = performance.now();
+  await pnpm([
+    'install',
+    '--frozen-lockfile',
+    '--package-import-method=copy',
+    '--virtual-store-dir=node_modules/.pnpm',
+    '--config.enable-global-virtual-store=false',
+    '--config.side-effects-cache-readonly=true',
+    '--reporter=ndjson',
+  ]);
+  if (!lockfile.equals(await readFile(join(root, 'pnpm-lock.yaml')))) {
+    throw new Error('Frozen fixture install changed its lockfile');
+  }
+
+  await inspectLinks(root);
+  const {devEngines} = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const probe = await pnpm([
+    'exec',
+    'node',
+    '-p',
+    'JSON.stringify({path:process.execPath,version:process.versions.node})',
+  ]);
+  const selected: {path: string; version: string} = JSON.parse(probe.stdout);
+  const runtime = await realpath(selected.path);
+  if (!contained(root, runtime) || selected.version !== devEngines.runtime.version) {
+    throw new Error(`Fixture runtime differs from locked Node: ${runtime}`);
+  }
+
+  return {runtime, installMs: performance.now() - started};
+}
+
 export async function withBuildFixture<T>(
   label: string,
   callback: (fixture: BuildFixture) => Promise<T>,
@@ -326,33 +499,7 @@ export async function withBuildFixture<T>(
     join(diagnostics, 'result.json'),
     JSON.stringify({state: 'running', root})
   );
-  const environment = {...process.env};
-  for (const key of Object.keys(environment)) {
-    if (
-      npmConfiguration.test(key) ||
-      [
-        'NODE_PATH',
-        'NODE_OPTIONS',
-        'NODE_COMPILE_CACHE',
-        'NAPI_RS_NATIVE_LIBRARY_PATH',
-        'GIT_DIR',
-        'GIT_WORK_TREE',
-      ].includes(key)
-    ) {
-      delete environment[key];
-    }
-  }
-
-  environment.NODE_OPTIONS = '--experimental-strip-types';
-  environment.TMPDIR = join(root, '.tmp');
-  environment.TMP = environment.TMPDIR;
-  environment.TEMP = environment.TMPDIR;
-  environment.PATH = (environment.PATH ?? '')
-    .split(delimiter)
-    .filter(
-      path => !contained(caller, resolve(path)) && !contained(sourceRoot, resolve(path))
-    )
-    .join(delimiter);
+  const environment = fixtureEnvironment(root, caller);
   const stoppingChildren = new Set<Promise<void>>();
   const active = new Map<Promise<CommandResult>, () => Promise<void>>();
   let admission = true;
@@ -376,9 +523,17 @@ export async function withBuildFixture<T>(
 
   options.signal?.addEventListener('abort', cancel, {once: true});
   process.on('SIGTERM', terminate);
+  function checkInterruption(message: string): void {
+    if (interrupted || options.signal?.aborted) {
+      throw interrupted ?? new Error(message);
+    }
+  }
+
   function checkAdmission() {
-    if (interrupted || options.signal?.aborted || !admission) {
-      throw interrupted ?? new Error('Build fixture callback has ended or was aborted');
+    const unavailable = 'Build fixture callback has ended or was aborted';
+    checkInterruption(unavailable);
+    if (!admission) {
+      throw new Error(unavailable);
     }
   }
 
@@ -478,105 +633,10 @@ export async function withBuildFixture<T>(
       : command(entry ?? 'pnpm', args, cwd);
   }
 
-  let sourceIdentity: unknown;
+  let sourceIdentity: Awaited<ReturnType<typeof captureSource>> | undefined;
   const started = performance.now();
   try {
-    const selected = await command(
-      'git',
-      [
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-        '--',
-        '.',
-        ':!:repos',
-      ],
-      caller
-    );
-    const names = [...new Set(selected.stdout.split('\0').filter(Boolean))].sort();
-    const head = (await command('git', ['rev-parse', 'HEAD'], caller)).stdout.trim();
-    const before = await snapshot(caller, names);
-    for (const entry of before) {
-      if (entry.kind === 'missing') {
-        continue;
-      }
-
-      const destination = privatePath(root, entry.path);
-      await mkdir(dirname(destination), {recursive: true});
-      if (entry.kind === 'file') {
-        await writeFile(destination, entry.bytes, {flag: 'wx'});
-        await chmod(destination, entry.mode);
-      } else {
-        const target = await realpath(join(caller, entry.path));
-        await symlink(
-          relative(dirname(destination), join(root, relative(caller, target))),
-          destination
-        );
-      }
-    }
-
-    const after = await snapshot(caller, names);
-    const currentNames = (
-      await command(
-        'git',
-        [
-          'ls-files',
-          '--cached',
-          '--others',
-          '--exclude-standard',
-          '-z',
-          '--',
-          '.',
-          ':!:repos',
-        ],
-        caller
-      )
-    ).stdout
-      .split('\0')
-      .filter(Boolean);
-    if (
-      JSON.stringify([...new Set(currentNames)].sort()) !== JSON.stringify(names) ||
-      JSON.stringify(inventory(before)) !== JSON.stringify(inventory(after)) ||
-      before.some((entry, index) => entry.stamp !== after[index]?.stamp)
-    ) {
-      throw new Error(
-        'Source changed during capture: bytes, modes, links, or file set differ'
-      );
-    }
-
-    const copiedNames = await fileNames(root);
-    if (
-      JSON.stringify(copiedNames) !==
-      JSON.stringify(
-        before.filter(entry => entry.kind !== 'missing').map(entry => entry.path)
-      )
-    ) {
-      throw new Error('Copied source file set differs from captured source');
-    }
-
-    if ((await command('git', ['rev-parse', 'HEAD'], caller)).stdout.trim() !== head) {
-      throw new Error('Source HEAD changed during capture');
-    }
-
-    for (const entry of before) {
-      if (
-        entry.kind === 'file' &&
-        (!entry.bytes.equals(await readFile(privatePath(root, entry.path))) ||
-          Number((await lstat(privatePath(root, entry.path))).mode & 0o777) !==
-            entry.mode)
-      ) {
-        throw new Error(`Copied source differs: ${entry.path}`);
-      }
-    }
-
-    sourceIdentity = {
-      root: caller,
-      head,
-      digest: hash(JSON.stringify(inventory(before))),
-      files: inventory(before),
-    };
+    sourceIdentity = await captureSource(caller, root, command);
     await writeFile(
       join(diagnostics, 'source.json'),
       JSON.stringify(sourceIdentity, null, 2)
@@ -584,38 +644,8 @@ export async function withBuildFixture<T>(
     const capturedMs = performance.now() - started;
     await mkdir(join(root, '.tmp'));
     environment.NODE_COMPILE_CACHE = join(root, '.tmp/node-compile-cache');
-    const lockfile = await readFile(join(root, 'pnpm-lock.yaml'));
-    const installStarted = performance.now();
-    await pnpm([
-      'install',
-      '--frozen-lockfile',
-      '--package-import-method=copy',
-      '--virtual-store-dir=node_modules/.pnpm',
-      '--config.enable-global-virtual-store=false',
-      '--config.side-effects-cache-readonly=true',
-      '--reporter=ndjson',
-    ]);
-    if (!lockfile.equals(await readFile(join(root, 'pnpm-lock.yaml')))) {
-      throw new Error('Frozen fixture install changed its lockfile');
-    }
-
-    await inspectLinks(root);
-    const {devEngines} = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-    const probe = await pnpm([
-      'exec',
-      'node',
-      '-p',
-      'JSON.stringify({path:process.execPath,version:process.versions.node})',
-    ]);
-    const selectedRuntime: {path: string; version: string} = JSON.parse(probe.stdout);
-    runtime = await realpath(selectedRuntime.path);
-    if (
-      !contained(root, runtime) ||
-      selectedRuntime.version !== devEngines.runtime.version
-    ) {
-      throw new Error(`Fixture runtime differs from locked Node: ${runtime}`);
-    }
-
+    const installed = await installFixtureRuntime(root, pnpm);
+    runtime = installed.runtime;
     environment.PATH = [
       dirname(runtime),
       join(root, 'node_modules/.bin'),
@@ -626,7 +656,7 @@ export async function withBuildFixture<T>(
       JSON.stringify({
         root,
         capturedMs,
-        installMs: performance.now() - installStarted,
+        installMs: installed.installMs,
         runtime,
         installCount: 1,
       })
@@ -655,9 +685,7 @@ export async function withBuildFixture<T>(
       throw new Error('Build fixture callback returned with unfinished commands');
     }
 
-    if (interrupted || options.signal?.aborted) {
-      throw interrupted ?? new Error('Build fixture aborted');
-    }
+    checkInterruption('Build fixture aborted');
 
     await rm(root, {recursive: true, force: true});
     await writeFile(

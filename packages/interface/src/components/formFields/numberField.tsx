@@ -7,9 +7,13 @@ import inputStyles from '../input/inputStyles';
 import FieldLayout from './fieldLayout';
 import styles from './fieldStyles';
 
-type Props = {label: string; style?: stylex.StyleXStyles};
-
-export default function NumberField({label, style}: Props) {
+export default function NumberField({
+  label,
+  style,
+}: {
+  label: string;
+  style?: stylex.StyleXStyles;
+}) {
   const field = formContexts.useFieldContext<number | null>();
 
   return (

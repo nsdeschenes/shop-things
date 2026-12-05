@@ -10,8 +10,9 @@ import {
 import * as stylex from '@stylexjs/stylex';
 import {Link, useNavigate, useRouterState} from '@tanstack/react-router';
 import {useRef, useSyncExternalStore} from 'react';
-import type {ComponentProps} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 
+import {databaseFileActionsBlocked} from '../../application/availability';
 import type {Application} from '../../application/controller';
 import {colors} from '../../styles/colors.stylex';
 import AppearanceSettings from '../appearanceSettings/appearanceSettings';
@@ -210,15 +211,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
   const back = database
     ? ({to: '/customers', label: 'Back to customers'} as const)
     : ({to: '/', label: 'Back to setup'} as const);
-  const disabled =
-    state.phase !== 'ready' ||
-    state.mode !== 'live' ||
-    Boolean(state.pendingFile) ||
-    state.refreshingCustomers ||
-    state.pendingTransition ||
-    state.reconciling ||
-    protection.frozen ||
-    protection.saving;
+  const disabled = state.mode !== 'live' || databaseFileActionsBlocked(state, protection);
   const currentDisabled = disabled || state.recoveryRequired;
 
   function run(action: 'create' | 'open' | 'backup' | 'restore' | 'export') {
@@ -303,19 +296,11 @@ export default function DatabaseSettings({application}: {application: Applicatio
                 onCreate={() => run('create')}
               />
               <div {...stylex.props(styles.columns)}>
-                <section {...stylex.props(styles.group)}>
-                  <div {...stylex.props(styles.groupHeader)}>
-                    <div {...stylex.props(styles.groupTitle)}>
-                      <ShieldCheckIcon
-                        aria-hidden="true"
-                        {...stylex.props(styles.icon)}
-                      />
-                      <h2 {...stylex.props(styles.title)}>Backups</h2>
-                    </div>
-                    <p {...stylex.props(styles.description)}>
-                      Save a copy of your database, or open a restored copy.
-                    </p>
-                  </div>
+                <DatabaseActionGroup
+                  icon={ShieldCheckIcon}
+                  title="Backups"
+                  description="Save a copy of your database, or open a restored copy."
+                >
                   <DatabaseAction
                     disabled={currentDisabled}
                     onClick={() => run('backup')}
@@ -329,20 +314,12 @@ export default function DatabaseSettings({application}: {application: Applicatio
                   >
                     Restore backup
                   </DatabaseAction>
-                </section>
-                <section {...stylex.props(styles.group)}>
-                  <div {...stylex.props(styles.groupHeader)}>
-                    <div {...stylex.props(styles.groupTitle)}>
-                      <ArrowDownTrayIcon
-                        aria-hidden="true"
-                        {...stylex.props(styles.icon)}
-                      />
-                      <h2 {...stylex.props(styles.title)}>Customer Files</h2>
-                    </div>
-                    <p {...stylex.props(styles.description)}>
-                      Review an import, or export your customers to CSV.
-                    </p>
-                  </div>
+                </DatabaseActionGroup>
+                <DatabaseActionGroup
+                  icon={ArrowDownTrayIcon}
+                  title="Customer Files"
+                  description="Review an import, or export your customers to CSV."
+                >
                   <DatabaseAction disabled={currentDisabled} onClick={importCustomers}>
                     Import customers
                   </DatabaseAction>
@@ -352,7 +329,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
                   >
                     Export all customers
                   </DatabaseAction>
-                </section>
+                </DatabaseActionGroup>
               </div>
             </>
           )}
@@ -422,6 +399,31 @@ function ActiveDatabase({
           </Button>
         </div>
       </div>
+    </section>
+  );
+}
+
+function DatabaseActionGroup({
+  icon: Icon,
+  title,
+  description,
+  children,
+}: {
+  icon: typeof ShieldCheckIcon;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section {...stylex.props(styles.group)}>
+      <div {...stylex.props(styles.groupHeader)}>
+        <div {...stylex.props(styles.groupTitle)}>
+          <Icon aria-hidden="true" {...stylex.props(styles.icon)} />
+          <h2 {...stylex.props(styles.title)}>{title}</h2>
+        </div>
+        <p {...stylex.props(styles.description)}>{description}</p>
+      </div>
+      {children}
     </section>
   );
 }

@@ -13,7 +13,12 @@ import {
 } from '@tanstack/react-query';
 import {Link, useNavigate} from '@tanstack/react-router';
 import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import type {ReactNode} from 'react';
 
+import {
+  customerDatabaseAvailable,
+  databaseTransitionPending,
+} from '../../application/availability';
 import type {Application, ApplicationState} from '../../application/controller';
 import {
   createCustomerOptions,
@@ -121,7 +126,7 @@ function focusInvalidField() {
   );
 }
 
-type CustomerFormProps = {
+export type CustomerFormProps = {
   application: Application;
   session: string;
   initialRecord?: CustomerRecord;
@@ -153,6 +158,46 @@ function useCustomerDraft({
       : (null as CustomerRecord | null),
     submitting: false,
   });
+  function reportSaveFailure(failure: unknown, submitted: typeof defaults) {
+    const requestError = failure instanceof CustomerRequestError ? failure.error : null;
+    if (
+      requestError?.code === 'STALE_REVISION' ||
+      requestError?.code === 'CUSTOMER_DELETED'
+    ) {
+      setBlocked(requestError.code === 'CUSTOMER_DELETED' ? 'deleted' : 'stale');
+      void queryClient.invalidateQueries({
+        queryKey: customerKeys.session(session),
+        refetchType: 'none',
+      });
+    }
+
+    applyFieldErrors(requestError?.fieldErrors, submitted);
+    reportSaveErrorMessage(failure);
+  }
+
+  function applyFieldErrors(
+    fields: Record<string, string> | undefined,
+    submitted: typeof defaults
+  ) {
+    for (const [name, message] of Object.entries(fields ?? {})) {
+      if (name in submitted) {
+        form.setFieldMeta(name as keyof typeof submitted, previous => ({
+          ...previous,
+          errorMap: {...previous.errorMap, onSubmit: {message}},
+        }));
+      }
+    }
+  }
+
+  function reportSaveErrorMessage(failure: unknown) {
+    const message =
+      failure instanceof Error
+        ? failure.message
+        : 'Could not save the customer. Try again.';
+    setError(message);
+    application.toasts.error({title: 'Could not save customer', description: message});
+  }
+
   const form = useAppForm({
     ...customerFormOptions(initialRecord?.customer),
     defaultValues: defaults,
@@ -205,41 +250,7 @@ function useCustomerDraft({
             completed = result;
           } catch (failure) {
             if (captured.isCurrent() && !isCancelledError(failure)) {
-              if (
-                failure instanceof CustomerRequestError &&
-                ['STALE_REVISION', 'CUSTOMER_DELETED'].includes(failure.error.code)
-              ) {
-                setBlocked(
-                  failure.error.code === 'CUSTOMER_DELETED' ? 'deleted' : 'stale'
-                );
-                void queryClient.invalidateQueries({
-                  queryKey: customerKeys.session(session),
-                  refetchType: 'none',
-                });
-              }
-
-              const fields =
-                failure instanceof CustomerRequestError
-                  ? failure.error.fieldErrors
-                  : undefined;
-              for (const [name, message] of Object.entries(fields ?? {})) {
-                if (name in submitted) {
-                  form.setFieldMeta(name as keyof typeof submitted, previous => ({
-                    ...previous,
-                    errorMap: {...previous.errorMap, onSubmit: {message}},
-                  }));
-                }
-              }
-
-              const message =
-                failure instanceof Error
-                  ? failure.message
-                  : 'Could not save the customer. Try again.';
-              setError(message);
-              application.toasts.error({
-                title: 'Could not save customer',
-                description: message,
-              });
+              reportSaveFailure(failure, submitted);
             }
 
             throw failure;
@@ -248,9 +259,7 @@ function useCustomerDraft({
         const navigationState = application.getState();
         if (
           completed &&
-          !navigationState.pendingTransition &&
-          !navigationState.reconciling &&
-          !navigationState.recoveryRequired &&
+          canNavigateAfterCustomerSave(navigationState) &&
           captured.isCurrent()
         ) {
           application.protection.navigateAfterSave(() => {
@@ -266,86 +275,20 @@ function useCustomerDraft({
       }
     },
   });
-  const editor = useMemo(
-    () => ({
-      values: () => form.store.state.values,
-      baseline: () => draftRef.current.baseline,
-      reset: () => {
-        form.reset(draftRef.current.baseline);
-        void form.validate('mount');
-      },
-    }),
-    [form]
-  );
-  const protection = useDraftProtection(application, editor);
-  useEffect(() => {
-    const subscription = form.store.subscribe(() => application.protection.changed());
-    return () => subscription.unsubscribe();
-  }, [application, form]);
-  const submitting = useStore(form.store, state => state.isSubmitting);
+  const {protection, submitting} = useCustomerDraftEditor(application, form, draftRef);
   const pending = submitting || create.isPending || update.isPending || protection.saving;
 
-  useEffect(
-    () =>
-      application.onCustomersRefreshed(async () => {
-        const reference = draftRef.current.saved?.reference;
-        if (!reference || application.protection.isDirty()) {
-          return;
-        }
-
-        const captured = application.captureSession(session);
-        try {
-          const refreshed = queryClient.getQueryState<CustomerRecord>(
-            customerKeys.detail(session, reference.id)
-          );
-          if (
-            refreshed?.status === 'error' &&
-            queryClient
-              .getQueryCache()
-              .find({queryKey: customerKeys.detail(session, reference.id), exact: true})
-              ?.isActive()
-          ) {
-            throw refreshed.error;
-          }
-
-          const record = await queryClient.fetchQuery(
-            customerDetailOptions(application, session, reference.id)
-          );
-          if (!captured.isCurrent() || application.protection.isDirty()) {
-            return;
-          }
-
-          const baseline = customerFormOptions(record.customer).defaultValues;
-          draftRef.current.saved = record;
-          draftRef.current.baseline = baseline;
-          setSavedRecord(record);
-          setDefaults(baseline);
-          form.reset(baseline);
-          void form.validate('mount');
-          setBlocked(null);
-          setError(null);
-          application.protection.changed();
-        } catch (failure) {
-          if (captured.isCurrent() && !isCancelledError(failure)) {
-            if (
-              failure instanceof CustomerRequestError &&
-              failure.error.code === 'CUSTOMER_DELETED'
-            ) {
-              setBlocked('deleted');
-            }
-
-            setError(
-              failure instanceof Error
-                ? failure.message
-                : 'Could not refresh the customer. Try again.'
-            );
-          }
-
-          throw failure;
-        }
-      }),
-    [application, form, queryClient, session]
-  );
+  useCustomerDraftRefresh({
+    application,
+    queryClient,
+    session,
+    draftRef,
+    form,
+    setSavedRecord,
+    setDefaults,
+    setBlocked,
+    setError,
+  });
 
   function onDeleted() {
     form.reset(draftRef.current.baseline);
@@ -369,6 +312,146 @@ function useCustomerDraft({
   };
 }
 
+function canNavigateAfterCustomerSave(state: ApplicationState) {
+  return !databaseTransitionPending(state) && !state.recoveryRequired;
+}
+
+function useCustomerDraftEditor(
+  application: Application,
+  form: ReturnType<typeof useCustomerDraft>['form'],
+  draftRef: {current: {baseline: ReturnType<typeof customerFormOptions>['defaultValues']}}
+): {protection: ReturnType<typeof useDraftProtection>; submitting: boolean} {
+  const editor = useMemo(
+    () => ({
+      values: () => form.store.state.values,
+      baseline: () => draftRef.current.baseline,
+      reset: () => {
+        form.reset(draftRef.current.baseline);
+        void form.validate('mount');
+      },
+    }),
+    [draftRef, form]
+  );
+  const protection = useDraftProtection(application, editor);
+  useEffect(() => {
+    const subscription = form.store.subscribe(() => application.protection.changed());
+    return () => subscription.unsubscribe();
+  }, [application, form]);
+  const submitting = useStore(form.store, state => state.isSubmitting);
+  return {protection, submitting};
+}
+
+function customerWasDeleted(failure: unknown) {
+  return (
+    failure instanceof CustomerRequestError && failure.error.code === 'CUSTOMER_DELETED'
+  );
+}
+
+function canAdoptRefresh(application: Application, isCurrent: boolean) {
+  return isCurrent && !application.protection.isDirty();
+}
+
+function requireSuccessfulActiveQuery(
+  queryClient: ReturnType<typeof useQueryClient>,
+  session: string,
+  id: number
+) {
+  const queryKey = customerKeys.detail(session, id);
+  const refreshed = queryClient.getQueryState<CustomerRecord>(queryKey);
+  if (
+    refreshed?.status === 'error' &&
+    queryClient.getQueryCache().find({queryKey, exact: true})?.isActive()
+  ) {
+    throw refreshed.error;
+  }
+}
+
+function customerRefreshError(failure: unknown) {
+  return failure instanceof Error
+    ? failure.message
+    : 'Could not refresh the customer. Try again.';
+}
+
+function useCustomerDraftRefresh({
+  application,
+  queryClient,
+  session,
+  draftRef,
+  form,
+  setSavedRecord,
+  setDefaults,
+  setBlocked,
+  setError,
+}: {
+  application: Application;
+  queryClient: ReturnType<typeof useQueryClient>;
+  session: string;
+  draftRef: {
+    current: {
+      baseline: ReturnType<typeof customerFormOptions>['defaultValues'];
+      saved: CustomerRecord | null;
+    };
+  };
+  form: ReturnType<typeof useCustomerDraft>['form'];
+  setSavedRecord: (value: CustomerRecord) => void;
+  setDefaults: (value: ReturnType<typeof customerFormOptions>['defaultValues']) => void;
+  setBlocked: (value: 'deleted' | null) => void;
+  setError: (value: string | null) => void;
+}) {
+  useEffect(
+    () =>
+      application.onCustomersRefreshed(async () => {
+        const reference = draftRef.current.saved?.reference;
+        if (!reference || application.protection.isDirty()) {
+          return;
+        }
+
+        const captured = application.captureSession(session);
+        try {
+          requireSuccessfulActiveQuery(queryClient, session, reference.id);
+          const record = await queryClient.fetchQuery(
+            customerDetailOptions(application, session, reference.id)
+          );
+          if (!canAdoptRefresh(application, captured.isCurrent())) {
+            return;
+          }
+
+          const baseline = customerFormOptions(record.customer).defaultValues;
+          draftRef.current.saved = record;
+          draftRef.current.baseline = baseline;
+          setSavedRecord(record);
+          setDefaults(baseline);
+          form.reset(baseline);
+          void form.validate('mount');
+          setBlocked(null);
+          setError(null);
+          application.protection.changed();
+        } catch (failure) {
+          if (captured.isCurrent() && !isCancelledError(failure)) {
+            if (customerWasDeleted(failure)) {
+              setBlocked('deleted');
+            }
+
+            setError(customerRefreshError(failure));
+          }
+
+          throw failure;
+        }
+      }),
+    [
+      application,
+      draftRef,
+      form,
+      queryClient,
+      session,
+      setBlocked,
+      setDefaults,
+      setError,
+      setSavedRecord,
+    ]
+  );
+}
+
 function customerFormAvailability(
   state: ApplicationState,
   session: string,
@@ -376,13 +459,31 @@ function customerFormAvailability(
   saving: boolean
 ) {
   const unavailable =
-    !state.database?.available ||
-    state.database.session !== session ||
-    state.recoveryRequired;
-  const recoveryDisabled = state.reconciling || state.pendingTransition || frozen;
+    !customerDatabaseAvailable(state) || state.database?.session !== session;
+  const recoveryDisabled = databaseTransitionPending(state) || frozen;
   const disabled =
     unavailable || recoveryDisabled || saving || state.refreshingCustomers || !registered;
   return {unavailable, recoveryDisabled, disabled};
+}
+
+function CustomerFieldset({
+  legend,
+  disabled,
+  help,
+  children,
+}: {
+  legend: string;
+  disabled: boolean;
+  help?: string;
+  children: ReactNode;
+}) {
+  return (
+    <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
+      <legend {...stylex.props(styles.legend)}>{legend}</legend>
+      <div {...stylex.props(styles.grid)}>{children}</div>
+      {help && <p {...stylex.props(styles.help)}>{help}</p>}
+    </fieldset>
+  );
 }
 
 function CustomerFormFields({
@@ -402,95 +503,87 @@ function CustomerFormFields({
   return (
     <div {...stylex.props(styles.topSections)}>
       <div {...stylex.props(styles.column)}>
-        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Contact details</legend>
-          <div {...stylex.props(styles.grid)}>
-            {identityFields.map(config => (
-              <form.AppField key={config.name} name={config.name}>
-                {field =>
-                  config.name === 'province' ? (
-                    <field.ProvinceField disabled={writeDisabled} />
-                  ) : (
-                    <field.TextField
-                      readOnly={readOnly}
-                      label={config.label}
-                      inputMode={config.inputMode}
-                      uppercase={config.name === 'postalCode'}
-                      style={
-                        config.name === 'address' || config.name === 'postalCode'
-                          ? styles.wide
-                          : undefined
-                      }
-                    />
-                  )
-                }
-              </form.AppField>
-            ))}
-          </div>
-          <p {...stylex.props(styles.help)}>
-            Enter a first name, a last name, or both for a customer.
-          </p>
-        </fieldset>
-      </div>
-      <div {...stylex.props(styles.column)}>
-        <fieldset disabled={disabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Account details</legend>
-          <div {...stylex.props(styles.grid)}>
-            {editing ? (
-              <form.AppField name="customerNumber">
-                {field => (
-                  <field.TextField
-                    readOnly={readOnly}
-                    label="Customer number"
-                    inputMode="numeric"
-                  />
-                )}
-              </form.AppField>
-            ) : (
-              <Field.Root disabled {...stylex.props(fieldStyles.field)}>
-                <Field.Label {...stylex.props(fieldStyles.label)}>
-                  Customer number
-                </Field.Label>
-                <Input disabled value={customerNumber} />
-                <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
-                  Automatically assigned when you save.
-                </Field.Description>
-              </Field.Root>
-            )}
-            {balanceFields.map(config => (
-              <form.AppField key={config.name} name={config.name}>
-                {field => (
+        <CustomerFieldset
+          legend="Contact details"
+          disabled={disabled}
+          help="Enter a first name, a last name, or both for a customer."
+        >
+          {identityFields.map(config => (
+            <form.AppField key={config.name} name={config.name}>
+              {field =>
+                config.name === 'province' ? (
+                  <field.ProvinceField disabled={writeDisabled} />
+                ) : (
                   <field.TextField
                     readOnly={readOnly}
                     label={config.label}
                     inputMode={config.inputMode}
+                    uppercase={config.name === 'postalCode'}
+                    style={
+                      config.name === 'address' || config.name === 'postalCode'
+                        ? styles.wide
+                        : undefined
+                    }
                   />
-                )}
-              </form.AppField>
-            ))}
-          </div>
-          <p {...stylex.props(styles.help)}>
-            Enter balances manually. Negative amounts are allowed; use at most two decimal
-            places for new values.
-          </p>
-        </fieldset>
-
-        <fieldset disabled={writeDisabled} {...stylex.props(styles.fieldset)}>
-          <legend {...stylex.props(styles.legend)}>Pickup and donation</legend>
-          <div {...stylex.props(styles.grid)}>
-            <form.AppField name="donate">
-              {field => <field.CheckboxField disabled={writeDisabled} label="Donate" />}
+                )
+              }
             </form.AppField>
-            <form.AppField name="hasPickup">
+          ))}
+        </CustomerFieldset>
+      </div>
+      <div {...stylex.props(styles.column)}>
+        <CustomerFieldset
+          legend="Account details"
+          disabled={disabled}
+          help="Enter balances manually. Negative amounts are allowed; use at most two decimal places for new values."
+        >
+          {editing ? (
+            <form.AppField name="customerNumber">
               {field => (
-                <field.CheckboxField
-                  disabled={writeDisabled}
-                  label="Has items to pick up"
+                <field.TextField
+                  readOnly={readOnly}
+                  label="Customer number"
+                  inputMode="numeric"
                 />
               )}
             </form.AppField>
-          </div>
-        </fieldset>
+          ) : (
+            <Field.Root disabled {...stylex.props(fieldStyles.field)}>
+              <Field.Label {...stylex.props(fieldStyles.label)}>
+                Customer number
+              </Field.Label>
+              <Input disabled value={customerNumber} />
+              <Field.Description {...stylex.props(styles.help, styles.fieldHelp)}>
+                Automatically assigned when you save.
+              </Field.Description>
+            </Field.Root>
+          )}
+          {balanceFields.map(config => (
+            <form.AppField key={config.name} name={config.name}>
+              {field => (
+                <field.TextField
+                  readOnly={readOnly}
+                  label={config.label}
+                  inputMode={config.inputMode}
+                />
+              )}
+            </form.AppField>
+          ))}
+        </CustomerFieldset>
+
+        <CustomerFieldset legend="Pickup and donation" disabled={writeDisabled}>
+          <form.AppField name="donate">
+            {field => <field.CheckboxField disabled={writeDisabled} label="Donate" />}
+          </form.AppField>
+          <form.AppField name="hasPickup">
+            {field => (
+              <field.CheckboxField
+                disabled={writeDisabled}
+                label="Has items to pick up"
+              />
+            )}
+          </form.AppField>
+        </CustomerFieldset>
 
         <form.AppField name="comments">
           {field => (
@@ -558,42 +651,21 @@ export default function CustomerForm(props: CustomerFormProps) {
     staleTime: 0,
     enabled: !initialRecord && !unavailable,
   });
-  const nextCustomerNumber = useMemo(() => {
-    if (!customerList.data) {
-      return '';
-    }
-
-    const usedNumbers = new Set(
-      customerList.data.map(record => record.customer.customerNumber)
-    );
-    let number = 1;
-    while (usedNumbers.has(number)) {
-      number++;
-    }
-
-    return String(number);
-  }, [customerList.data]);
+  const nextCustomerNumber = useMemo(
+    () => nextUnusedCustomerNumber(customerList.data),
+    [customerList.data]
+  );
   const deleted = blocked === 'deleted';
   const saveDisabled = disabled || blocked !== null;
   const editing = Boolean(initialRecord);
   const customerNumber = String(
     savedRecord?.customer.customerNumber ?? nextCustomerNumber
   );
-  useEffect(() => {
-    if (error && !disabled) {
-      focusInvalidField();
-    }
-  }, [error, disabled]);
+  useFocusInvalidField(error, disabled);
 
   return (
     <PageShell
-      title={
-        deleted
-          ? 'Customer Not Found'
-          : editing
-            ? `${savedRecord?.customer.firstName ?? ''} ${savedRecord?.customer.lastName ?? ''}`.trim()
-            : 'New Customer'
-      }
+      title={customerFormTitle(deleted, editing, savedRecord)}
       stickyHeader
       back={
         editing && (
@@ -604,68 +676,26 @@ export default function CustomerForm(props: CustomerFormProps) {
         )
       }
       actions={
-        <div {...stylex.props(styles.actions)}>
-          <form.Subscribe selector={state => state.canSubmit}>
-            {canSubmit => (
-              <Button
-                variant="primary"
-                busy={pending}
-                disabled={saveDisabled || !canSubmit}
-                type="submit"
-                form={formId}
-              >
-                Save
-              </Button>
-            )}
-          </form.Subscribe>
-
-          {!editing && (
-            <Link to="/customers" {...stylex.props(buttonStyles.base)}>
-              Cancel
-            </Link>
-          )}
-          {editing && savedRecord && !deleted && (
-            <DeleteCustomer
-              key={`${savedRecord.reference.session}:${savedRecord.reference.id}`}
-              application={application}
-              record={savedRecord}
-              disabled={disabled}
-              busy={pending}
-              onStale={() => setBlocked('stale')}
-              onMissing={() => setBlocked('deleted')}
-              showReload={false}
-              onDeleted={onDeleted}
-            />
-          )}
-        </div>
+        <CustomerFormActions
+          application={application}
+          form={form}
+          formId={formId}
+          pending={pending}
+          saveDisabled={saveDisabled}
+          disabled={disabled}
+          editing={editing}
+          draft={{savedRecord, onDeleted, setBlocked, deleted}}
+        />
       }
     >
       <CustomerDraftFeedback pending={pending} error={error} blocked={blocked} />
       {unavailable && (
-        <section role="alert">
-          <p>The database is unavailable. Your edits are retained.</p>
-          <p>{state.error}</p>
-          <Button
-            disabled={recoveryDisabled}
-            onClick={() => {
-              void application.reconcile();
-            }}
-          >
-            Check database status
-          </Button>
-          <Button
-            disabled={recoveryDisabled}
-            onClick={() => {
-              void application.transition('retry').then(result => {
-                if (result.status === 'error') {
-                  setError(result.error.message);
-                }
-              });
-            }}
-          >
-            Retry database
-          </Button>
-        </section>
+        <CustomerDatabaseRecovery
+          application={application}
+          error={state.error}
+          disabled={recoveryDisabled}
+          onError={setError}
+        />
       )}
       <Form
         id={formId}
@@ -688,5 +718,146 @@ export default function CustomerForm(props: CustomerFormProps) {
         />
       </Form>
     </PageShell>
+  );
+}
+
+function CustomerFormActions({
+  application,
+  form,
+  formId,
+  pending,
+  saveDisabled,
+  disabled,
+  editing,
+  draft,
+}: {
+  application: Application;
+  form: ReturnType<typeof useCustomerDraft>['form'];
+  formId: string;
+  pending: boolean;
+  saveDisabled: boolean;
+  disabled: boolean;
+  editing: boolean;
+  draft: Pick<
+    ReturnType<typeof useCustomerDraft>,
+    'savedRecord' | 'onDeleted' | 'setBlocked'
+  > & {
+    deleted: boolean;
+  };
+}) {
+  const {savedRecord, deleted, onDeleted, setBlocked} = draft;
+  return (
+    <div {...stylex.props(styles.actions)}>
+      <form.Subscribe selector={state => state.canSubmit}>
+        {canSubmit => (
+          <Button
+            variant="primary"
+            busy={pending}
+            disabled={saveDisabled || !canSubmit}
+            type="submit"
+            form={formId}
+          >
+            Save
+          </Button>
+        )}
+      </form.Subscribe>
+
+      {!editing && (
+        <Link to="/customers" {...stylex.props(buttonStyles.base)}>
+          Cancel
+        </Link>
+      )}
+      {editing && savedRecord && !deleted && (
+        <DeleteCustomer
+          key={`${savedRecord.reference.session}:${savedRecord.reference.id}`}
+          application={application}
+          record={savedRecord}
+          disabled={disabled}
+          busy={pending}
+          onStale={() => setBlocked('stale')}
+          onMissing={() => setBlocked('deleted')}
+          showReload={false}
+          onDeleted={onDeleted}
+        />
+      )}
+    </div>
+  );
+}
+
+function useFocusInvalidField(error: string | null, disabled: boolean) {
+  useEffect(() => {
+    if (error && !disabled) {
+      focusInvalidField();
+    }
+  }, [error, disabled]);
+}
+
+function customerFormTitle(
+  deleted: boolean,
+  editing: boolean,
+  savedRecord: CustomerRecord | null
+) {
+  if (deleted) {
+    return 'Customer Not Found';
+  }
+
+  if (!editing) {
+    return 'New Customer';
+  }
+
+  const {firstName = '', lastName = ''} = savedRecord?.customer ?? {};
+  return `${firstName} ${lastName}`.trim();
+}
+
+function nextUnusedCustomerNumber(records: readonly CustomerRecord[] | undefined) {
+  if (!records) {
+    return '';
+  }
+
+  const usedNumbers = new Set(records.map(record => record.customer.customerNumber));
+  let number = 1;
+  while (usedNumbers.has(number)) {
+    number++;
+  }
+
+  return String(number);
+}
+
+function CustomerDatabaseRecovery({
+  application,
+  error,
+  disabled,
+  onError,
+}: {
+  application: Application;
+  error: string | null;
+  disabled: boolean;
+  onError: (message: string) => void;
+}) {
+  return (
+    <section role="alert">
+      <p>The database is unavailable. Your edits are retained.</p>
+      <p>{error}</p>
+      <Button
+        disabled={disabled}
+        onClick={() => {
+          void application.reconcile();
+        }}
+      >
+        Check database status
+      </Button>
+      <Button
+        disabled={disabled}
+        onClick={() => {
+          void application.transition('retry').then(result => {
+            if (result.status === 'error') {
+              onError(result.error.message);
+            }
+          });
+        }}
+      >
+        Retry database
+      </Button>
+    </section>
   );
 }

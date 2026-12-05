@@ -14,7 +14,7 @@ import {darkTheme, lightTheme} from '../styles/themes';
 
 export type AppearancePreference = 'light' | 'dark' | 'system';
 
-interface AppearanceContext {
+export interface AppearanceContext {
   preference: AppearancePreference;
   setPreference: (preference: AppearancePreference) => void;
 }

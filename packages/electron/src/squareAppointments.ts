@@ -69,6 +69,7 @@ const upstreamErrors = Schema.Struct({
 });
 type Booking = typeof booking.Type;
 type Customer = typeof customer.Type;
+type CatalogObject = typeof catalogObject.Type;
 
 class SquareFailure extends Error {
   constructor(
@@ -80,11 +81,96 @@ class SquareFailure extends Error {
 }
 
 const whitespace = /\s/;
+const inactiveBookingStatuses = new Set([
+  'CANCELLED_BY_CUSTOMER',
+  'CANCELLED_BY_SELLER',
+  'DECLINED',
+]);
+const unauthorizedResponses = new Map([
+  [401, 'Square rejected the access token. Reconnect with a valid production token.'],
+  [
+    403,
+    'Square access is missing permissions. Enable appointments, customers, and catalog read access.',
+  ],
+]);
+
+function bookingName(customer: Customer | undefined) {
+  const fullName = [customer?.given_name, customer?.family_name]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  return fullName || customer?.company_name || 'Unknown customer';
+}
+
+function bookingServices(
+  segments: readonly (typeof segment.Type)[],
+  services: ReadonlyMap<string, string>
+): string {
+  const labels = segments.map(
+    value =>
+      (value.service_variation_id
+        ? services.get(value.service_variation_id)
+        : undefined) ?? 'Appointment'
+  );
+  return [...new Set(labels)].join(', ') || 'Appointment';
+}
+
+function projectBooking(
+  booking: Booking,
+  customers: ReadonlyMap<string, Customer>,
+  services: ReadonlyMap<string, string>
+): SquareAppointment {
+  const customer = booking.customer_id ? customers.get(booking.customer_id) : undefined;
+  const segments = booking.appointment_segments ?? [];
+  const duration = segments.reduce(
+    (total, value) => total + value.duration_minutes + (value.intermission_minutes ?? 0),
+    0
+  );
+  const appointment: SquareAppointment = {
+    id: booking.id,
+    startAt: new Date(booking.start_at).toISOString(),
+    durationMinutes: segments.length ? duration : null,
+    name: bookingName(customer),
+    service: bookingServices(segments, services),
+  };
+  if (booking.transition_time_minutes) {
+    appointment.transitionMinutes = booking.transition_time_minutes;
+  }
+
+  if (customer?.email_address) {
+    appointment.customerEmail = customer.email_address;
+  }
+
+  return appointment;
+}
+
+function serviceLabel(value: CatalogObject, objects: ReadonlyMap<string, CatalogObject>) {
+  const variation = value.item_variation_data;
+  const item = variation?.item_id
+    ? objects.get(variation.item_id)?.item_data?.name
+    : undefined;
+  return [...new Set([item, variation?.name].filter(Boolean))].join(' / ');
+}
 
 function unavailable() {
   return new SquareFailure(
     'INTERNAL',
     'Square is unavailable. Check your connection and try again.'
+  );
+}
+
+function isActiveBookingInRange(
+  booking: Booking,
+  startAt: number,
+  endAt: number
+): boolean {
+  const start = Date.parse(booking.start_at);
+  if (!Number.isFinite(start)) {
+    throw unavailable();
+  }
+
+  return (
+    !inactiveBookingStatuses.has(booking.status) && start >= startAt && start < endAt
   );
 }
 
@@ -192,39 +278,7 @@ export class SquareAppointments {
       }
 
       this.requireSecureStorage();
-      const bookings = new Map<string, Booking>();
-      const cursors = new Set<string>();
-      let cursor: string | undefined;
-      do {
-        const page = await this.bookingsPage(accessToken, range, cursor);
-        for (const value of page.bookings ?? []) {
-          const start = Date.parse(value.start_at);
-          if (!Number.isFinite(start)) {
-            throw unavailable();
-          }
-
-          if (
-            !['CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_SELLER', 'DECLINED'].includes(
-              value.status
-            ) &&
-            start >= Date.parse(range.startAt) &&
-            start < Date.parse(range.endAt)
-          ) {
-            bookings.set(value.id, value);
-          }
-        }
-
-        cursor = page.cursor || undefined;
-        if (cursor && cursors.has(cursor)) {
-          throw unavailable();
-        }
-
-        if (cursor) {
-          cursors.add(cursor);
-        }
-      } while (cursor);
-
-      const values = [...bookings.values()];
+      const values = await this.bookings(accessToken, range);
       const customerIds = [
         ...new Set(
           values.flatMap(value => (value.customer_id ? [value.customer_id] : []))
@@ -244,45 +298,7 @@ export class SquareAppointments {
         this.services(accessToken, serviceIds),
       ]);
       return values
-        .map((value): SquareAppointment => {
-          const customer = value.customer_id
-            ? customers.get(value.customer_id)
-            : undefined;
-          const name =
-            [customer?.given_name, customer?.family_name]
-              .filter(Boolean)
-              .join(' ')
-              .trim() ||
-            customer?.company_name ||
-            'Unknown customer';
-          const segments = value.appointment_segments ?? [];
-          return {
-            id: value.id,
-            startAt: new Date(value.start_at).toISOString(),
-            durationMinutes: segments.length
-              ? segments.reduce(
-                  (total, value) =>
-                    total + value.duration_minutes + (value.intermission_minutes ?? 0),
-                  0
-                )
-              : null,
-            ...(value.transition_time_minutes
-              ? {transitionMinutes: value.transition_time_minutes}
-              : {}),
-            name,
-            service:
-              [
-                ...new Set(
-                  segments.map(value =>
-                    value.service_variation_id
-                      ? (services.get(value.service_variation_id) ?? 'Appointment')
-                      : 'Appointment'
-                  )
-                ),
-              ].join(', ') || 'Appointment',
-            ...(customer?.email_address ? {customerEmail: customer.email_address} : {}),
-          };
-        })
+        .map(value => projectBooking(value, customers, services))
         .sort(
           (left, right) =>
             left.startAt.localeCompare(right.startAt) || left.id.localeCompare(right.id)
@@ -338,18 +354,9 @@ export class SquareAppointments {
         signal: AbortSignal.timeout(15000),
         redirect: 'error',
       });
-      if (response.status === 401) {
-        throw new SquareFailure(
-          'UNAUTHORIZED',
-          'Square rejected the access token. Reconnect with a valid production token.'
-        );
-      }
-
-      if (response.status === 403) {
-        throw new SquareFailure(
-          'UNAUTHORIZED',
-          'Square access is missing permissions. Enable appointments, customers, and catalog read access.'
-        );
+      const unauthorized = unauthorizedResponses.get(response.status);
+      if (unauthorized) {
+        throw new SquareFailure('UNAUTHORIZED', unauthorized);
       }
 
       if (!response.ok) {
@@ -382,6 +389,34 @@ export class SquareAppointments {
     }
 
     return this.api(accessToken, `/v2/bookings?${query.toString()}`, bookingsResponse);
+  }
+
+  private async bookings(accessToken: string, range: SquareAppointmentsRange) {
+    const bookings = new Map<string, Booking>();
+    const cursors = new Set<string>();
+    const startAt = Date.parse(range.startAt);
+    const endAt = Date.parse(range.endAt);
+    let cursor: string | undefined;
+
+    while (true) {
+      const page = await this.bookingsPage(accessToken, range, cursor);
+      for (const booking of page.bookings ?? []) {
+        if (isActiveBookingInRange(booking, startAt, endAt)) {
+          bookings.set(booking.id, booking);
+        }
+      }
+
+      cursor = page.cursor || undefined;
+      if (!cursor) {
+        return [...bookings.values()];
+      }
+
+      if (cursors.has(cursor)) {
+        throw unavailable();
+      }
+
+      cursors.add(cursor);
+    }
   }
 
   private async customers(accessToken: string, ids: string[]) {
@@ -419,11 +454,7 @@ export class SquareAppointments {
         ])
       );
       for (const value of response.objects ?? []) {
-        const variation = value.item_variation_data;
-        const item = variation?.item_id
-          ? objects.get(variation.item_id)?.item_data?.name
-          : undefined;
-        const name = [...new Set([item, variation?.name].filter(Boolean))].join(' / ');
+        const name = serviceLabel(value, objects);
         if (name) {
           result.set(value.id, name);
         }
