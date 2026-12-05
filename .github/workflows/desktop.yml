@@ -191,9 +191,9 @@ jobs:
           pnpm test --packages-only
           git rev-parse HEAD > "$ACCEPTANCE_REPORT_DIR/source-checks.commit"
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: source-checks-${{ github.sha }}
+          retention-days: 7
           overwrite: true
           path: ${{ runner.temp }}/shop-things-acceptance
           if-no-files-found: error
@@ -225,6 +225,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: renderer-build-${{ github.sha }}
+          retention-days: 7
           overwrite: true
           path: |
             ${{ runner.temp }}/renderer-build.tar
@@ -272,6 +273,7 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install chromium
       - name: Run renderer shard
+        id: renderer
         env:
           SHARD: ${{ matrix.shard }}
           PLAYWRIGHT_BLOB_OUTPUT_DIR: ${{ runner.temp }}/renderer-shard
@@ -279,16 +281,17 @@ jobs:
           xvfb-run -a pnpm exec playwright test --config acceptance/playwright.config.ts --shard="$SHARD/4" --reporter=list,blob
           git rev-parse HEAD > "$RUNNER_TEMP/renderer-shard/renderer-checks.commit"
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: renderer-shard-${{ github.sha }}-${{ matrix.shard }}
+          retention-days: 7
           overwrite: true
           path: ${{ runner.temp }}/renderer-shard
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() && steps.renderer.outcome == 'failure'
         with:
           name: renderer-artifacts-${{ github.sha }}-${{ matrix.shard }}
+          retention-days: 7
           overwrite: true
           path: acceptance-reports/renderer
           if-no-files-found: warn
@@ -334,6 +337,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ github.sha }}
+          retention-days: 7
           overwrite: true
           path: ${{ runner.temp }}/shop-things-acceptance
           if-no-files-found: error
@@ -376,75 +380,23 @@ jobs:
           test "$(cat "$RUNNER_TEMP/renderer-build.commit")" = "$(git rev-parse HEAD)"
           tar -xpf "$RUNNER_TEMP/renderer-build.tar"
       - name: Run development watcher acceptance
+        id: watcher
         run: xvfb-run -a pnpm exec node acceptance/watcher.mjs
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success() || steps.watcher.outcome == 'failure'
         with:
           name: watcher-${{ github.sha }}
+          retention-days: 7
           overwrite: true
           path: ${{ runner.temp }}/shop-things-acceptance
           if-no-files-found: warn
 
-  package-proof:
-    name: Linux arm64 package proof
-    needs: [install, build]
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Restore installed dependencies
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-          key: ${{ needs.install.outputs.cache-key }}
-          fail-on-cache-miss: true
-      - name: Set acceptance report directory
-        run: |
-          echo "ACCEPTANCE_REPORT_DIR=$RUNNER_TEMP/shop-things-acceptance" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/shop-things-acceptance"
-      - name: Install desktop dependencies and enable the Electron sandbox
-        run: |
-          pnpm exec playwright install-deps chromium
-          sudo apt-get install -y libgtk-3-0
-          # Ubuntu 24.04 blocks unprivileged user namespaces for unpacked Electron.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          unshare --user --map-root-user true
-      - uses: actions/download-artifact@v4
-        with:
-          name: renderer-build-${{ github.sha }}
-          path: ${{ runner.temp }}
-      - name: Restore same-commit renderer build
-        run: |
-          test "$(cat "$RUNNER_TEMP/renderer-build.commit")" = "$(git rev-parse HEAD)"
-          tar -xpf "$RUNNER_TEMP/renderer-build.tar"
-      - name: Package the shared build and run smoke tests
-        run: xvfb-run -a pnpm exec node --experimental-strip-types scripts/acceptance.ts --package-only
-        env:
-          BUILD_COMMIT_FILE: ${{ runner.temp }}/renderer-build.commit
-          SMOKE_EXECUTION_ENVIRONMENT: github-actions-ubuntu-24.04-arm-native-linux-arm64
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: package-checks-${{ github.sha }}
-          overwrite: true
-          path: ${{ runner.temp }}/shop-things-acceptance
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tested-installer-${{ github.sha }}
-          overwrite: true
-          path: release/*.deb
-          compression-level: 0
-          if-no-files-found: error
-
   linux-arm64:
     name: Linux arm64 build and acceptance
-    needs: [install, checks, unit-tests, e2e, watcher, package-proof]
+    permissions:
+      contents: read
+      pull-requests: read
+    needs: [install, checks, unit-tests, build, e2e, watcher]
     if: always()
     runs-on: ubuntu-24.04-arm
     steps:
@@ -455,14 +407,14 @@ jobs:
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           WATCHER_RESULT: ${{ needs.watcher.result }}
-          PACKAGE_RESULT: ${{ needs.package-proof.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
           test "$INSTALL_RESULT" = success
           test "$CHECKS_RESULT" = success
           test "$UNIT_RESULT" = success
           test "$E2E_RESULT" = success
           test "$WATCHER_RESULT" = success
-          test "$PACKAGE_RESULT" = success
+          test "$BUILD_RESULT" = success
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -492,34 +444,60 @@ jobs:
         with:
           name: watcher-${{ github.sha }}
           path: ${{ runner.temp }}/shop-things-acceptance
+      - name: Install desktop dependencies and enable the Electron sandbox
+        run: |
+          pnpm exec playwright install-deps chromium
+          sudo apt-get install -y libgtk-3-0
+          # Ubuntu 24.04 blocks unprivileged user namespaces for unpacked Electron.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare --user --map-root-user true
       - uses: actions/download-artifact@v4
         with:
-          pattern: renderer-artifacts-${{ github.sha }}-*
-          path: ${{ runner.temp }}/shop-things-acceptance/renderer-artifacts
-      - uses: actions/download-artifact@v4
-        with:
-          name: package-checks-${{ github.sha }}
-          path: ${{ runner.temp }}/shop-things-acceptance
-      - uses: actions/download-artifact@v4
-        with:
-          name: tested-installer-${{ github.sha }}
-          path: release
+          name: renderer-build-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Restore same-commit renderer build
+        run: |
+          test "$(cat "$RUNNER_TEMP/renderer-build.commit")" = "$(git rev-parse HEAD)"
+          tar -xpf "$RUNNER_TEMP/renderer-build.tar"
+      - name: Package the shared build and run smoke tests
+        id: package-proof
+        run: xvfb-run -a pnpm exec node --experimental-strip-types scripts/acceptance.ts --package-only
+        env:
+          BUILD_COMMIT_FILE: ${{ runner.temp }}/renderer-build.commit
+          SMOKE_EXECUTION_ENVIRONMENT: github-actions-ubuntu-24.04-arm-native-linux-arm64
       - name: Validate complete acceptance and the tested installer
+        id: finalize
         run: pnpm exec node --experimental-strip-types scripts/acceptance.ts --finalize --reuse-source-checks --reuse-renderer-checks
+      - name: Identify the merged release PR
+        id: release-pr
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          is_release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -s --arg branch "release/$version" --arg sha "$GITHUB_SHA" \
+              'any(.[][]; .merged_at != null and .base.ref == "main" and .head.ref == $branch and .merge_commit_sha == $sha)')
+          echo "is-release=$is_release" >> "$GITHUB_OUTPUT"
       - name: Stage the tested Linux arm64 release
-        if: github.event_name == 'push'
+        if: steps.release-pr.outputs.is-release == 'true'
         run: pnpm exec node --experimental-strip-types scripts/stage-release.ts
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: steps.release-pr.outputs.is-release == 'true'
         with:
           name: ${{ github.sha }}
           path: release/assets/*
+          retention-days: 30
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() && (steps.package-proof.outcome == 'failure' || steps.finalize.outcome == 'failure')
         with:
           name: renderer-acceptance-linux-arm64-${{ github.sha }}
+          retention-days: 7
           path: ${{ runner.temp }}/shop-things-acceptance
           if-no-files-found: warn
           overwrite: true
