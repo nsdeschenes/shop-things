@@ -101,6 +101,7 @@ export class RestartSupervisor {
     while (version !== this.attempted) {
       this.attempted = version;
       if (!(await this.options.stop())) {
+        this.attempted = await this.options.version();
         this.options.report(
           new Error('Restart was not approved. The application remains open.')
         );

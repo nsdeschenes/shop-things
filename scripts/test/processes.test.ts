@@ -122,6 +122,33 @@ test('edits during a real build reject obsolete output and serialize concurrent 
   }
 });
 
+test('a denied restart waits for an edit after the pending save completes', async () => {
+  let version = 'partial save';
+  let prompts = 0;
+  const supervisor = new RestartSupervisor({
+    version: () => version,
+    stop: () => {
+      prompts++;
+      if (version === 'partial save') {
+        version = 'completed save';
+      }
+
+      return false;
+    },
+    build: () => {},
+    start: () => {},
+    report: () => {},
+  });
+
+  await supervisor.refresh();
+  await supervisor.refresh();
+  expect(prompts).toBe(1);
+
+  version = 'later edit';
+  await supervisor.refresh();
+  expect(prompts).toBe(2);
+});
+
 test('a denied real application shutdown prevents destructive rebuild or replacement launch', async () => {
   const child = await childProcess('deny');
   let builds = 0,
