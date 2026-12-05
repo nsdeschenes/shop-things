@@ -182,12 +182,17 @@ test('quit waits startup and missing participant keeps the backend and window op
   }
 });
 
-test('development parent quit requests enter the ordinary application shutdown path', async () => {
+test('a cancelled development quit replies to the requesting parent', async () => {
   vi.stubEnv('VITE_DEV_SERVER_URL', 'http://127.0.0.1:5173');
+  const {ActionService} = await import('../src/actionService.js');
+  const close = vi
+    .spyOn(ActionService.prototype, 'requestClose')
+    .mockResolvedValue({status: 'cancelled'});
   const descriptor = Object.getOwnPropertyDescriptor(process, 'send');
-  if (typeof process.send !== 'function') {
-    Object.defineProperty(process, 'send', {configurable: true, value: () => true});
-  }
+  const connected = Object.getOwnPropertyDescriptor(process, 'connected');
+  const send = vi.fn(() => true);
+  Object.defineProperty(process, 'send', {configurable: true, value: send});
+  Object.defineProperty(process, 'connected', {configurable: true, value: true});
 
   const originalOn = process.on.bind(process);
   let messageListener: ((message: unknown) => void) | null = null;
@@ -205,16 +210,42 @@ test('development parent quit requests enter the ordinary application shutdown p
       throw new Error('Missing development control listener');
     }
 
+    const quitting = electron.app.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1];
+    if (!quitting) {
+      throw new Error('Missing shutdown listener');
+    }
+
+    electron.app.quit.mockImplementation(() => {
+      Reflect.apply(quitting, undefined, [{preventDefault: vi.fn()}]);
+    });
     Reflect.apply(messageListener, undefined, [{type: 'unrelated'}]);
     expect(electron.app.quit).not.toHaveBeenCalled();
-    Reflect.apply(messageListener, undefined, [{type: 'shop-things:quit'}]);
+    Reflect.apply(messageListener, undefined, [
+      {type: 'shop-things:quit', requestId: 'restart-1'},
+    ]);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        {type: 'shop-things:quit-declined', requestId: 'restart-1'},
+        expect.any(Function)
+      )
+    );
     expect(electron.app.quit).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
   } finally {
     on.mockRestore();
+    close.mockRestore();
     if (descriptor) {
       Object.defineProperty(process, 'send', descriptor);
     } else {
       Reflect.deleteProperty(process, 'send');
+    }
+
+    if (connected) {
+      Object.defineProperty(process, 'connected', connected);
+    } else {
+      Reflect.deleteProperty(process, 'connected');
     }
   }
 });
