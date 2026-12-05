@@ -311,18 +311,29 @@ jobs:
             packages/*/node_modules
           key: ${{ needs.install.outputs.cache-key }}
           fail-on-cache-miss: true
-      - uses: actions/download-artifact@v4
+      - name: Download renderer shards
+        id: download-shards
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           pattern: renderer-shard-${{ github.sha }}-*
           path: ${{ runner.temp }}/renderer-shards
+      - name: Retry renderer shard download
+        id: retry-download-shards
+        if: steps.download-shards.outcome == 'failure'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: renderer-shard-${{ github.sha }}-*
+          path: ${{ runner.temp }}/renderer-shards-retry
       - name: Validate and merge all renderer shards
         env:
           SOURCE_COMMIT: ${{ github.sha }}
+          SHARDS_DIR: ${{ steps.download-shards.outputs.download-path || steps.retry-download-shards.outputs.download-path }}
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/shop-things-acceptance/renderer-results.json
         run: |
           mkdir -p "$RUNNER_TEMP/renderer-blobs" "$RUNNER_TEMP/shop-things-acceptance"
           for shard in 1 2 3 4; do
-            shard_directory="$RUNNER_TEMP/renderer-shards/renderer-shard-$SOURCE_COMMIT-$shard"
+            shard_directory="$SHARDS_DIR/renderer-shard-$SOURCE_COMMIT-$shard"
             test "$(cat "$shard_directory/renderer-checks.commit")" = "$(git rev-parse HEAD)"
             shopt -s nullglob
             reports=("$shard_directory"/*.zip)

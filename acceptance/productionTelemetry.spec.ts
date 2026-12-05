@@ -94,6 +94,7 @@ test('packaged mode labels every signal from both processes as production', asyn
       )
     ).toMatchObject({status: 'error', error: {code: 'INTERNAL'}});
     expect(await readFile(settingsPath, 'utf8')).toBe(hostileSettings);
+    await expect(page.getByRole('status', {name: 'Loading customers…'})).toHaveCount(0);
     await page.getByRole('link', {name: 'Settings', exact: true}).click();
     await page.getByRole('tab', {name: 'Monitoring'}).click();
     const input = page.getByRole('textbox', {name: 'Sentry DSN'});

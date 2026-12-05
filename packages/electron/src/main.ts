@@ -5,6 +5,7 @@ import {app, BrowserWindow, ipcMain, Menu, dialog, safeStorage} from 'electron';
 import type {Input} from 'electron';
 
 import {ActionService} from './actionService.js';
+import type {CloseOutcome} from './actionService.js';
 import {effectDatabaseOperations as databaseOperations} from './backend.js';
 import {isTrustedRendererUrl, trackAuthorizedDocument} from './document.js';
 import {DraftCoordinator} from './draftCoordinator.js';
@@ -19,7 +20,7 @@ let window: BrowserWindow | null = null;
 let service: ActionService | null = null;
 let stopIpc: (() => void) | null = null;
 let starting: Promise<void> | null = null;
-let shutdown: Promise<void> | null = null;
+let shutdown: Promise<CloseOutcome['status'] | undefined> | null = null;
 let shuttingDown = false;
 let backendClosed = false;
 let quitRequested = false;
@@ -316,7 +317,7 @@ void app
   })
   .catch(logError);
 
-function closeBackend(quit: boolean): Promise<void> {
+function closeBackend(quit: boolean): Promise<CloseOutcome['status'] | undefined> {
   quitRequested ||= quit;
   shutdown ??= (async () => {
     await starting;
@@ -337,6 +338,8 @@ function closeBackend(quit: boolean): Promise<void> {
     } else if (result?.status === 'error') {
       await showProtectionFailure();
     }
+
+    return result?.status;
   })().finally(() => {
     shutdown = null;
     quitRequested = false;
@@ -364,9 +367,19 @@ function handleDevelopmentMessage(message: unknown) {
     typeof message === 'object' &&
     message !== null &&
     'type' in message &&
-    message.type === 'shop-things:quit'
+    message.type === 'shop-things:quit' &&
+    'requestId' in message &&
+    typeof message.requestId === 'string'
   ) {
+    const {requestId} = message;
     app.quit();
+    void shutdown
+      ?.then(status => {
+        if (status === 'cancelled' && process.connected) {
+          process.send?.({type: 'shop-things:quit-declined', requestId}, () => {});
+        }
+      })
+      .catch(logError);
   }
 }
 

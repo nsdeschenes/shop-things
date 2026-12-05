@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess, SpawnOptions} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 
 export type CommandOptions = Pick<SpawnOptions, 'cwd' | 'env' | 'stdio'>;
 
@@ -21,43 +22,64 @@ export function runCommand(
   });
 }
 
-export function requestOrderlyExit(child: ChildProcess, timeoutMs = 10_000) {
+type ExitOutcome = 'exited' | 'declined' | 'unconfirmed';
+
+export function requestOrderlyExit(
+  child: ChildProcess,
+  timeoutMs = 10_000
+): Promise<ExitOutcome> {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve(true);
+    return Promise.resolve('exited');
   }
 
   if (!child.connected) {
-    return Promise.resolve(false);
+    return Promise.resolve('unconfirmed');
   }
 
-  return new Promise<boolean>(resolve => {
-    function finish(exited: boolean) {
+  const requestId = randomUUID();
+  return new Promise(resolve => {
+    function finish(outcome: ExitOutcome) {
       clearTimeout(timer);
       child.removeListener('exit', onExit);
-      resolve(exited);
+      child.removeListener('message', onMessage);
+      resolve(outcome);
     }
 
     function onExit() {
-      finish(true);
+      finish('exited');
     }
 
-    const timer = setTimeout(finish, timeoutMs, false);
+    function onMessage(message: unknown) {
+      if (
+        typeof message === 'object' &&
+        message !== null &&
+        'type' in message &&
+        message.type === 'shop-things:quit-declined' &&
+        'requestId' in message &&
+        message.requestId === requestId
+      ) {
+        finish('declined');
+      }
+    }
+
+    const timer = setTimeout(finish, timeoutMs, 'unconfirmed');
     child.once('exit', onExit);
+    child.on('message', onMessage);
     try {
-      child.send({type: 'shop-things:quit'}, error => {
+      child.send({type: 'shop-things:quit', requestId}, error => {
         if (error) {
-          finish(false);
+          finish('unconfirmed');
         }
       });
     } catch {
-      finish(false);
+      finish('unconfirmed');
     }
   });
 }
 
 export type SupervisorOptions = {
   version: () => string | Promise<string>;
-  stop: () => boolean | Promise<boolean>;
+  stop: () => ExitOutcome | Promise<ExitOutcome>;
   build: () => void | Promise<unknown>;
   start: () => void | Promise<unknown>;
   report?: (error: unknown) => void;
@@ -100,7 +122,12 @@ export class RestartSupervisor {
   async cycle(version: string) {
     while (version !== this.attempted) {
       this.attempted = version;
-      if (!(await this.options.stop())) {
+      const outcome = await this.options.stop();
+      if (outcome !== 'exited') {
+        if (outcome === 'declined') {
+          this.attempted = await this.options.version();
+        }
+
         this.options.report(
           new Error('Restart was not approved. The application remains open.')
         );
