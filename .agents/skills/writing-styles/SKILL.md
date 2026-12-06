@@ -269,6 +269,7 @@ Import and use variables and constants in your styles:
 
 ```tsx
 import * as stylex from '@stylexjs/stylex';
+
 import {colors, spacing} from './tokens.stylex';
 
 const styles = stylex.create({
@@ -294,6 +295,7 @@ Override variable values for DOM sub-trees using `stylex.createTheme()`:
 
 ```tsx
 import * as stylex from '@stylexjs/stylex';
+
 import {colors} from './tokens.stylex';
 
 export const darkTheme = stylex.createTheme(colors, {
@@ -478,6 +480,7 @@ Types for variable groups:
 
 ```tsx
 import type {VarGroup} from '@stylexjs/stylex';
+
 import {colors} from './tokens.stylex';
 
 function ThemeProvider({theme}: {theme: VarGroup<typeof colors>}) {

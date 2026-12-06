@@ -65,6 +65,7 @@ const identifiers = new Map(
     'comments',
     'hash',
     'created_at',
+    'applied_at',
     'name',
     'type',
     'sql',

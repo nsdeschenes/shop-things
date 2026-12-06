@@ -44,11 +44,11 @@ jobs:
     name: Script tooling checks
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: 24
+          node-version: 26.14.0
           cache: pnpm
       - name: Install locked workspace
         run: pnpm install --frozen-lockfile
@@ -63,7 +63,7 @@ jobs:
             run: pnpm test:scripts
       - name: Retain failed build fixture diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: script-fixture-diagnostics-${{ github.sha }}
           overwrite: true

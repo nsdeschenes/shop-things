@@ -1,7 +1,7 @@
 import type {CustomerRecord} from '@shop-things/contract';
 import {queryOptions, useQuery} from '@tanstack/react-query';
 import {createFileRoute, Link} from '@tanstack/react-router';
-import {useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 import {z} from 'zod';
 
 import {
@@ -162,7 +162,8 @@ function AppointmentsRoute() {
   );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const date = search.date ?? localDate(new Date());
+  const [initialDate] = useState(() => localDate(new Date()));
+  const date = search.date ?? initialDate;
   const preview = state.mode === 'preview';
   const week = useAppointmentWeek(application, date, preview);
   const customers = useLinkedCustomers(application, state, protection.frozen);

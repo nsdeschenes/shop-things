@@ -29,12 +29,12 @@
     "test:conformance": "pnpm --filter electron exec tsc -p tsconfig.contract.json && pnpm --filter @shop-things/interface exec tsc -p tsconfig.contract.json"
   },
   "dependencies": {
-    "effect": "4.0.6",
-    "zod": "4.6.5"
+    "effect": "4.2.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "tsdown": "^0.23.0",
+    "tsdown": "^0.23.8",
     "typescript": "^7",
-    "vitest": "^5.0.2"
+    "vitest": "^5.1.2"
   }
 }
