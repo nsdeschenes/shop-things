@@ -38,8 +38,13 @@ export async function develop() {
   let timer: ReturnType<typeof setInterval> | undefined;
   const supervisor = new RestartSupervisor({
     version: sourceVersion,
-    stop: async () =>
-      !stopping && (electron === null || (await requestOrderlyExit(electron))),
+    stop: () => {
+      if (stopping) {
+        return 'unconfirmed';
+      }
+
+      return electron === null ? 'exited' : requestOrderlyExit(electron);
+    },
     build: () => buildAll(),
     report: error => {
       console.error(error);
@@ -101,7 +106,7 @@ export async function develop() {
 
     stopping = true;
     clearInterval(timer);
-    if (electron && !(await requestOrderlyExit(electron))) {
+    if (electron && (await requestOrderlyExit(electron)) !== 'exited') {
       stopping = false;
       resumeWatching();
       console.error(
