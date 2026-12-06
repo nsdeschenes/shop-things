@@ -6,7 +6,10 @@ import {createGunzip} from 'node:zlib';
 
 import {expect, test} from '@playwright/test';
 
+import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
+
+const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
 
 interface BrowserSignal {
   event_id?: string;
@@ -149,8 +152,8 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
       paints: performance.getEntriesByType('paint').map(entry => entry.name),
       navigationTiming: performance.getEntriesByType('navigation').length > 0,
     }));
-    await page.evaluate(() => {
-      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
+    await page.evaluate(version => {
+      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
       const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
       scope.setAttributes({
         'browser.secret.value': 123,
@@ -160,7 +163,7 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
       });
       scope.setExtras({email: 'PRIVATE_SENTINEL_extra', diagnostic: 'native-extra'});
       scope.setUser({email: 'PRIVATE_SENTINEL_email'});
-    });
+    }, rendererSdkVersion);
     await page.evaluate(async origin => {
       const module = await import(
         `${origin}/telemetry-work.js?private=PRIVATE_SENTINEL_query`
@@ -275,7 +278,7 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
     for (const event of events) {
       expect(event.sdk).toMatchObject({
         name: 'sentry.javascript.react',
-        version: '11.4.0',
+        version: rendererSdkVersion,
         settings: {infer_ip: 'never'},
       });
       expect(event.sdk.integrations).toEqual(

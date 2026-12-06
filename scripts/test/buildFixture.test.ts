@@ -26,6 +26,9 @@ import {withBuildFixture} from './buildFixture.ts';
 
 const execute = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+const runtimeVersion = manifest.devEngines.runtime.version;
+const pnpmVersion = manifest.packageManager.split('@')[1];
 const cache = join(homedir(), '.cache/agent-work/shop-things/build-fixtures');
 const captureChanged = /Source changed during capture/;
 const retained = /Build fixture retained at ([^;]+);/;
@@ -37,7 +40,6 @@ const interrupted = /interrupted/;
 async function input() {
   await mkdir(join(cache, 'worktrees'), {recursive: true});
   const source = await mkdtemp(join(cache, 'worktrees/source-test-'));
-  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   await writeFile(
     join(source, 'package.json'),
     JSON.stringify({
@@ -145,7 +147,7 @@ test('capture includes current dirty bytes, deletions, renames, modes and eligib
         const node = JSON.parse((await fixture.nodeFile('probe.mjs')).stdout);
         expect(node).toEqual({
           cwd: fixture.path('.'),
-          node: '26.11.0',
+          node: runtimeVersion,
           path: await realpath(node.path),
         });
         expect(node.path.startsWith(fixture.path('.') + '/')).toBe(true);
@@ -393,8 +395,8 @@ console.log(JSON.stringify({workspace, esbuild, native, child:child.stdout.trim(
       expect(result.esbuild.startsWith(fixture.path('.') + '/')).toBe(true);
       expect(result.native.startsWith(fixture.path('.') + '/')).toBe(true);
       expect({node: result.node, child: result.child, code: result.code}).toEqual({
-        node: '26.11.0',
-        child: '26.11.0',
+        node: runtimeVersion,
+        child: runtimeVersion,
         code: 0,
       });
       expect(await readFile(callerEsbuild)).toStrictEqual(original);
@@ -455,9 +457,9 @@ test('fixture bootstrap keeps an action-managed pnpm executable without npm_exec
     await withBuildFixture(
       'ci-bootstrap',
       async fixture => {
-        expect((await fixture.pnpm(['--version'])).stdout.trim()).toBe('12.4.2');
+        expect((await fixture.pnpm(['--version'])).stdout.trim()).toBe(pnpmVersion);
         const runtime = JSON.parse((await fixture.nodeFile('probe.mjs')).stdout);
-        expect(runtime.node).toBe('26.11.0');
+        expect(runtime.node).toBe(runtimeVersion);
         expect(runtime.cwd).toBe(fixture.path('.'));
         expect(runtime.path.startsWith(fixture.path('.') + '/')).toBe(true);
       },
@@ -491,8 +493,8 @@ import {withBuildFixture} from ${JSON.stringify(join(root, 'scripts/test/buildFi
 await withBuildFixture('linked-home', async fixture => {
   assert.throws(() => fixture.path('../outside'), /Escaping fixture path/);
   const node = JSON.parse((await fixture.nodeFile('probe.mjs')).stdout);
-  assert.equal(node.node, '26.11.0');
-  assert.equal((await fixture.pnpm(['--version'])).stdout.trim(), '12.4.2');
+  assert.equal(node.node, ${JSON.stringify(runtimeVersion)});
+  assert.equal((await fixture.pnpm(['--version'])).stdout.trim(), ${JSON.stringify(pnpmVersion)});
   console.log(JSON.stringify({cwd:node.cwd, path:node.path, fixture:fixture.path('.')}));
 }, {sourceRoot: ${JSON.stringify(source)}});
 `

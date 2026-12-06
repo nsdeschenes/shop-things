@@ -17,7 +17,7 @@ export async function conformance(bridge: ShopThingsBridge, handlers: ActionHand
   }
 
   // @ts-expect-error Result must be narrowed before reading success value.
-  void result.value;
+  const value = result.value;
   // @ts-expect-error List requires a session.
   await client.customers.list({query: 'Smith'});
   await client.customers.update({
@@ -68,17 +68,12 @@ export async function conformance(bridge: ShopThingsBridge, handlers: ActionHand
     };
   }
 
-  void incompatible;
   // @ts-expect-error Complete handler map is required.
   const incomplete: ActionHandlers = {'customers.list': handlers['customers.list']};
-  void incomplete;
-  client.database.onStateChanged(state => {
-    void state.version;
-  });
+  client.database.onStateChanged(state => state.version);
   client.drafts.registerProtection({
     prepare: async request => ({...request, hasUnsavedDraft: true}),
-    resolve: payload => {
-      void payload.outcome;
-    },
+    resolve: payload => payload.outcome,
   });
+  return {value, incompatible, incomplete};
 }

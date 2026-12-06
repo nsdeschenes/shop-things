@@ -1,4 +1,4 @@
-import type {Database} from '@tursodatabase/database';
+import type {Database, Transaction} from '@tursodatabase/database';
 
 import {safeQueryDetails} from './queryTelemetry.js';
 import type {QueryObserver, SafeQueryDetails, QueryMethod} from './queryTelemetry.js';
@@ -71,26 +71,47 @@ export function observeQueries(client: Database, observer: QueryObserver): Datab
     });
   }
 
-  return methodFacade(client, (method, property, facade) => {
-    if (executionMethods.has(String(property)) || property === 'exec') {
-      return (source: unknown, ...args: unknown[]) =>
-        execute(safeQueryDetails(source, property as QueryMethod), () =>
-          Reflect.apply(method, client, [source, ...args])
-        );
-    }
+  function observeConnection<T extends Database | Transaction>(connection: T): T {
+    return methodFacade(connection, (method, property, facade) => {
+      if (executionMethods.has(String(property)) || property === 'exec') {
+        return (source: unknown, ...args: unknown[]) =>
+          execute(safeQueryDetails(source, property as QueryMethod), () =>
+            Reflect.apply(method, connection, [source, ...args])
+          );
+      }
 
-    if (property === 'prepare') {
-      return (source: unknown, ...args: unknown[]) => {
-        const result = Reflect.apply(method, client, [source, ...args]) as
-          | Statement
-          | Promise<Statement>;
-        return result instanceof Promise
-          ? result.then(statement => statementFacade(statement, source))
-          : statementFacade(result, source);
-      };
-    }
+      if (property === 'prepare') {
+        return (source: unknown, ...args: unknown[]) => {
+          const result = Reflect.apply(method, connection, [source, ...args]) as
+            | Statement
+            | Promise<Statement>;
+          return result instanceof Promise
+            ? result.then(statement => statementFacade(statement, source))
+            : statementFacade(result, source);
+        };
+      }
 
-    return (...args: unknown[]) =>
-      Reflect.apply(method, property === 'transaction' ? facade : client, args);
-  });
+      if (property === 'transactionAsync') {
+        return (callback: unknown) => {
+          if (typeof callback !== 'function' || callback.length === 0) {
+            return Reflect.apply(method, facade, [callback]);
+          }
+
+          // Turso runs transaction boundaries outside the callback.
+          return Reflect.apply(method, facade, [
+            (transaction: Transaction, ...args: unknown[]) =>
+              Reflect.apply(callback, undefined, [
+                observeConnection(transaction),
+                ...args,
+              ]),
+          ]);
+        };
+      }
+
+      return (...args: unknown[]) =>
+        Reflect.apply(method, property === 'transaction' ? facade : connection, args);
+    });
+  }
+
+  return observeConnection(client);
 }
