@@ -393,7 +393,7 @@ try {
         'Installer must match tested package'
       );
       report.installer = installer;
-      report.packageChecks = {origin: 'prior-workflow-job', commit: packaged.commit};
+      report.packageChecks = {origin: 'package-proof', commit: packaged.commit};
       report.shippedBackend = await installerReport('package-smoke.json', installer);
       report.packagedRenderer = await installerReport(
         'packaged-renderer.json',
