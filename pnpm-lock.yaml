@@ -384,6 +384,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@sentry/bundler-plugins':
+        specifier: 11.23.0
+        version: 11.23.0
       '@stylexjs/unplugin':
         specifier: ^0.19.2
         version: 0.19.2(supports-color@7.2.0)(unplugin@2.3.11)
@@ -2038,6 +2041,18 @@ packages:
 
   '@sentry/bundler-plugins@11.16.0':
     resolution: {integrity: sha512-HGP4ppnqHwGKlibB08PCicBcVbjeC1utzwXHTTqDeZVACSpkBqRnhHKH53iHvXnoEaIbePyOcntJS6loEbxd8Q==}
+    engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
+    peerDependencies:
+      rollup: '>=3.2.0'
+      webpack: '>=5.1.0'
+    peerDependenciesMeta:
+      rollup:
+        optional: true
+      webpack:
+        optional: true
+
+  '@sentry/bundler-plugins@11.23.0':
+    resolution: {integrity: sha512-nlEcNMEtHKV22xj+NyRKGqV9TZd0fTpjOPzzjPsRMaCFtFsgajyOHswkp6a9w4GN16EAomggaBPAG4ii9sthxw==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
     peerDependencies:
       rollup: '>=3.2.0'
@@ -6297,6 +6312,15 @@ snapshots:
       dotenv: 17.4.2
       glob: 14.0.7
       magic-string: 1.4.2
+      oxc-parser: 0.152.0
+      sentry: 0.50.0
+
+  '@sentry/bundler-plugins@11.23.0':
+    dependencies:
+      '@sentry/core': 11.23.0
+      dotenv: 17.4.2
+      glob: 14.0.7
+      magic-string: 1.4.5
       oxc-parser: 0.152.0
       sentry: 0.50.0
 

@@ -170,6 +170,7 @@ test('a denied restart waits for an edit after the pending save completes', asyn
     const restart = supervisor.refresh();
     const [message] = await prompt;
     expect(message).toEqual({prompt: true});
+    expect(supervisor.retry()).toBe(restart);
     version = 'completed save';
     const reply = once(child, 'message');
     child.send({type: 'decline-test'});
@@ -222,8 +223,10 @@ test('a denied real application shutdown prevents destructive rebuild or replace
     expect(child.killed).toBe(false);
     child.send({type: 'approve-test'});
     await once(child, 'message');
-    await supervisor.retry();
+    const unchangedPoll = supervisor.refresh();
+    await Promise.all([unchangedPoll, supervisor.retry()]);
     expect(child.exitCode).toBe(0);
+    await supervisor.refresh();
     expect(builds).toBe(1);
     expect(launches).toBe(1);
   } finally {

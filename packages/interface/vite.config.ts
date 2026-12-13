@@ -1,7 +1,15 @@
+import {sentryVitePlugin} from '@sentry/bundler-plugins/vite';
 import {unplugin as stylex} from '@stylexjs/unplugin';
 import {tanstackRouter} from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
+
+// An empty name prevents Sentry from inferring a release from the environment or Git.
+const release = process.env.SHOP_THINGS_SENTRY_RELEASE ?? '';
+
+function failReleaseBuild(error: Error): never {
+  throw error;
+}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -22,6 +30,13 @@ export default defineConfig({
       runtimeInjection: false,
     }),
     react(),
+    sentryVitePlugin({
+      errorHandler: release ? failReleaseBuild : undefined,
+      reactComponentAnnotation: {enabled: true},
+      release: {name: release, finalize: false, setCommits: false},
+      sourcemaps: {disable: !release},
+      telemetry: false,
+    }),
   ],
   // Release cold optimized modules before this application's browser crawl can stall.
   optimizeDeps: {

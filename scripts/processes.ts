@@ -89,6 +89,7 @@ export class RestartSupervisor {
   options: SupervisorOptions & {report: (error: unknown) => void};
   attempted: string | null;
   running: Promise<void> | null;
+  private retryRequested = false;
 
   constructor({version, stop, build, start, report = console.error}: SupervisorOptions) {
     this.options = {version, stop, build, start, report};
@@ -102,22 +103,21 @@ export class RestartSupervisor {
 
     this.running = this.checkAndCycle().finally(() => {
       this.running = null;
+      this.retryRequested = false;
     });
     return this.running;
   }
   retry(): Promise<void> {
-    if (this.running) {
-      return this.running;
-    }
-
-    this.attempted = null;
+    this.retryRequested = true;
     return this.refresh();
   }
   async checkAndCycle() {
     const version = await this.options.version();
-    if (version !== this.attempted) {
-      await this.cycle(version);
+    if (this.retryRequested) {
+      this.attempted = null;
     }
+
+    await this.cycle(version);
   }
   async cycle(version: string) {
     while (version !== this.attempted) {
