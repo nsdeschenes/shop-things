@@ -1,6 +1,6 @@
 # Effect ownership in Shop Things
 
-Shop Things uses Effect 4.0.6 for database workflows, backend admission and lifecycle operations, renderer coordination, and monitoring settings persistence. Customer records, saved database files, IPC messages, and React screens retain their existing formats.
+Shop Things uses Effect 4.2.0 for database workflows, backend admission and lifecycle operations, renderer coordination, and monitoring settings persistence. Customer records, saved database files, IPC messages, and React screens retain their existing formats.
 
 ## Where operations run
 

@@ -279,9 +279,7 @@ try {
         '--filter',
         'electron',
         'exec',
-        'node',
-        '-e',
-        'require("electron/install.js")',
+        'install-electron',
       ]);
       await command('source-tests', 'pnpm', ['test', '--packages-only']);
     }

@@ -458,12 +458,19 @@ test.each(['wal', 'mvcc'])(
       const legacy = openDatabase(path);
       try {
         await legacy.db.run(`pragma journal_mode = '${journalMode}'`);
-        await legacy.db.run(
-          "insert into customers (id, customerNumber, firstName) values (99, 1, 'Deleted')"
-        );
-        await legacy.db.run('delete from customers');
       } finally {
         legacy.close();
+      }
+
+      // Turso refreshes the connection's sequence state on reopen after a mode change.
+      const seeded = openDatabase(path);
+      try {
+        await seeded.db.run(
+          "insert into customers (id, customerNumber, firstName) values (99, 1, 'Deleted')"
+        );
+        await seeded.db.run('delete from customers');
+      } finally {
+        seeded.close();
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {

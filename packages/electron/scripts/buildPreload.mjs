@@ -16,7 +16,7 @@ const {bundles} = await build({
   config: false,
   entry: ['src/preload.ts'],
   format: 'cjs',
-  platform: 'browser',
+  inputOptions: {platform: 'browser'},
   target: 'es2022',
   deps: {
     neverBundle: ['electron'],

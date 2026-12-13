@@ -47,7 +47,7 @@ async function cleanup(application: ElectronApplication, directory: string) {
     const mainId = Reflect.get(globalThis, 'acceptanceBoundary').incoming.find(
       (message: {channel: string; result?: unknown}) =>
         message.channel === 'shop-things:document' && typeof message.result === 'string'
-    ).wc;
+    )?.wc;
     for (const window of BrowserWindow.getAllWindows()) {
       if (window.webContents.id !== mainId) {
         window.destroy();

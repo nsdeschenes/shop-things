@@ -951,7 +951,7 @@ export class Backend {
         Effect.gen({self: this}, function* () {
           const path = yield* (
             this.options.settings.readEffect?.() ??
-              native(() => this.options.settings.read())
+            native(() => this.options.settings.read())
           );
           if (!path) {
             return this.status();

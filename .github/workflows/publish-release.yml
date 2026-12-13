@@ -28,13 +28,13 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: 26
+          node-version: 26.14.0
       - name: Verify the prepared version, merged PR and passing acceptance
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

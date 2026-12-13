@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/electron/main';
 import {Cause, Effect, Exit, Metric} from 'effect';
 import {afterEach, assert, beforeEach, describe, expect, test, vi} from 'vitest';
 
+import manifest from '../package.json' with {type: 'json'};
 import {createMainTelemetry} from '../src/telemetry.js';
 import {FileTelemetrySettings} from '../src/telemetrySettings.js';
 
@@ -397,10 +398,10 @@ describe('main Effect telemetry', {concurrent: false}, () => {
       environment: 'production',
       sdk: {
         name: 'sentry.javascript.effect',
-        version: '11.4.0',
+        version: manifest.dependencies['@sentry/effect'],
         packages: [
-          {name: 'npm:@sentry/effect', version: '11.4.0'},
-          {name: 'npm:@sentry/node', version: '11.4.0'},
+          {name: 'npm:@sentry/effect', version: manifest.dependencies['@sentry/effect']},
+          {name: 'npm:@sentry/node', version: manifest.dependencies['@sentry/node']},
         ],
         integrations: [
           'OnUncaughtException',

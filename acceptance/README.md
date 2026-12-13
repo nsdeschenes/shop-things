@@ -11,7 +11,7 @@ Entering settings from a dirty editor uses the normal Stay/Discard protection.
 
 ## Run the complete automated record
 
-Use Node 26+, pnpm 12.4.2 and a clean committed checkout. Install Chromium with
+Use Node 26 and the pnpm version in the root package manifest. Start from a clean committed checkout. Install Chromium with
 `pnpm exec playwright install chromium`. Linux headless hosts need the Electron/
 Chromium desktop libraries and Xvfb; the workflow installs them.
 

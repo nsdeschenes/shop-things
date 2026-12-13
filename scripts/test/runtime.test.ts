@@ -8,6 +8,7 @@ import {expect, test} from 'vitest';
 import {root} from '../workspace.ts';
 
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+const runtimeVersion = manifest.devEngines.runtime.version;
 const pnpmPath = process.env.npm_execpath;
 const javascriptExtension = /\.[cm]?js$/;
 
@@ -98,9 +99,9 @@ console.log(JSON.stringify({parent: process.version, child: child.stdout.trim(),
       const line = output.split('\n').find(value => value.startsWith('{'));
       expect(line).toBeDefined();
       expect(JSON.parse(line ?? 'null')).toEqual({
-        parent: 'v26.11.0',
-        child: 'v26.11.0',
-        nested: 'v26.11.0',
+        parent: 'v' + runtimeVersion,
+        child: 'v' + runtimeVersion,
+        nested: 'v' + runtimeVersion,
         codes: [0, 0],
       });
     }
@@ -127,7 +128,7 @@ console.log(JSON.stringify({parent: process.version, child: child.stdout.trim(),
     });
     expect(direct.status).toBe(1);
     expect(direct.stderr).toContain('pnpm build');
-    expect(direct.stderr).toContain('26.11.0');
+    expect(direct.stderr).toContain(runtimeVersion);
     expect(await readFile(join(directory, 'dist/sentinel'), 'utf8')).toBe(
       'preserve existing output'
     );

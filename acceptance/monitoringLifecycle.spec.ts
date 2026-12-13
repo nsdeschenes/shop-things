@@ -7,8 +7,12 @@ import {createGunzip} from 'node:zlib';
 
 import {expect, test} from '@playwright/test';
 
+import electronManifest from '../packages/electron/package.json' with {type: 'json'};
+import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
 
+const mainSdkVersion = electronManifest.dependencies['@sentry/node'];
+const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
 const dismissNotification = /^Dismiss (?:error|notification)$/;
 
 const customerKeys = ['customerNumber', 'stock', 'previousBalance', 'balance', 'donate'];
@@ -247,29 +251,35 @@ test('production monitoring activates only on cold restart and delivers private 
         'db.query.text': 'SELECT "email" FROM "customers"',
         'db.statement': 'PRIVATE_SENTINEL_sql',
       };
-      await page.evaluate(attributes => {
-        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
-        const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
-        scope.setAttributes(attributes);
-        scope.setExtras(attributes);
-        scope.setUser({
-          id: attributes.id,
-          email: attributes.email,
-          username: attributes.firstName,
-        });
-      }, customerAttributes);
-      await application.evaluate((_electron, attributes) => {
-        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
-        const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
-        scope.setAttributes(attributes);
-        scope.setExtras(attributes);
-        scope.setUser({
-          id: attributes.id,
-          email: attributes.email,
-          username: attributes.firstName,
-        });
-        Reflect.set(globalThis, 'acceptanceObservePreparedQuery', true);
-      }, customerAttributes);
+      await page.evaluate(
+        ({attributes, version}) => {
+          const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
+          const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
+          scope.setAttributes(attributes);
+          scope.setExtras(attributes);
+          scope.setUser({
+            id: attributes.id,
+            email: attributes.email,
+            username: attributes.firstName,
+          });
+        },
+        {attributes: customerAttributes, version: rendererSdkVersion}
+      );
+      await application.evaluate(
+        (_electron, {attributes, version}) => {
+          const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
+          const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
+          scope.setAttributes(attributes);
+          scope.setExtras(attributes);
+          scope.setUser({
+            id: attributes.id,
+            email: attributes.email,
+            username: attributes.firstName,
+          });
+          Reflect.set(globalThis, 'acceptanceObservePreparedQuery', true);
+        },
+        {attributes: customerAttributes, version: mainSdkVersion}
+      );
       await page.evaluate(async sentinel => {
         const status = await window.shopThings!.database.status();
         if (status.status !== 'success' || !status.value.session) {
@@ -860,18 +870,18 @@ test('production monitoring activates only on cold restart and delivers private 
       });
       await expect.poll(() => signals('event', 'renderer').length).toBe(6);
       await expect.poll(() => signals('event', 'main').length).toBe(5);
-      await page.evaluate(async () => {
-        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
+      await page.evaluate(async version => {
+        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
         await (carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope)
           .getClient()
           .flush(1500);
-      });
-      await application.evaluate(async () => {
-        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
+      }, rendererSdkVersion);
+      await application.evaluate(async (_electron, version) => {
+        const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
         await (carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope)
           .getClient()
           .flush(1500);
-      });
+      }, mainSdkVersion);
     });
     await test.step('Verify partial customer updates carry only submitted attributes', async () => {
       // Reinitialize the same production observer in a test-only client after the

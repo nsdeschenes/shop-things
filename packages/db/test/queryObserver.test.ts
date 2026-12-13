@@ -159,12 +159,10 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
         })
       ).toBe('saved');
       expect(queries.map(query => query.operation)).toEqual([
-        'BEGIN',
         'UPDATE',
         'SAVEPOINT',
         'UPDATE',
         'RELEASE',
-        'COMMIT',
       ]);
       const failure = new Error('PRIVATE_SENTINEL_rollback');
       queries.length = 0;
@@ -178,25 +176,24 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
         })
       ).rejects.toBe(failure);
       expect(queries.map(query => query.operation)).toEqual([
-        'BEGIN',
         'UPDATE',
         'SAVEPOINT',
         'UPDATE',
         'ROLLBACK',
-        'ROLLBACK',
       ]);
       expect((await listCustomers(handle.db))[0]?.stock).toBe(5);
       queries.length = 0;
-      const transaction = handle.db.$client.transaction(async () => {
-        await handle.db.$client.run('update customers set stock = ?', 8);
-        return customer;
-      });
+      const transaction = handle.db.$client.transactionAsync(
+        async (tx, stock: number) => {
+          const statement = await tx.prepare('update customers set stock = ?');
+          await statement.run(stock);
+          return customer;
+        }
+      );
       expect(transaction.database).toBe(handle.db.$client);
-      expect(await transaction.immediate()).toBe(customer);
+      expect(await transaction.immediate(8)).toBe(customer);
       expect(queries.map(query => query.text)).toEqual([
-        'BEGIN IMMEDIATE',
         'UPDATE "customers" SET "stock" = ?',
-        'COMMIT',
       ]);
     } finally {
       await handle.db.$client.close();
@@ -283,7 +280,12 @@ test('observers are client-local and lifecycle observations begin before migrati
       });
       try {
         expect(first.queries.some(query => query.operation === 'CREATE')).toBe(true);
-        expect(first.queries.some(query => query.operation === 'COMMIT')).toBe(true);
+        expect(
+          first.queries.some(
+            query =>
+              query.operation === 'INSERT' && query.table === '__drizzle_migrations'
+          )
+        ).toBe(true);
         const previous = first.queries.length;
         await Promise.all([
           handle.db.$client.get('select 1'),

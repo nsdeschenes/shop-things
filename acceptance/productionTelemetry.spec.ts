@@ -6,7 +6,12 @@ import {createGunzip} from 'node:zlib';
 
 import {expect, test} from '@playwright/test';
 
+import electronManifest from '../packages/electron/package.json' with {type: 'json'};
+import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
+
+const mainSdkVersion = electronManifest.dependencies['@sentry/node'];
+const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
 
 test('packaged mode labels every signal from both processes as production', async ({
   browserName: _browserName,
@@ -74,10 +79,12 @@ test('packaged mode labels every signal from both processes as production', asyn
     );
     function hasTelemetryClient() {
       const sentry = Reflect.get(globalThis, '__SENTRY__');
-      const carrier = sentry && Reflect.get(sentry, '11.4.0');
-      return Boolean(
-        (carrier?.acs?.getCurrentScope() ?? carrier?.defaultCurrentScope)?.getClient()
-      );
+      return Object.keys(sentry ?? {}).some(version => {
+        const carrier = Reflect.get(sentry, version);
+        return Boolean(
+          (carrier?.acs?.getCurrentScope() ?? carrier?.defaultCurrentScope)?.getClient()
+        );
+      });
     }
 
     expect(await application.evaluate(hasTelemetryClient)).toBe(false);
@@ -128,22 +135,22 @@ test('packaged mode labels every signal from both processes as production', asyn
     ).toBeVisible();
     await page.getByRole('link', {name: 'Database settings', exact: true}).click();
     await page.getByRole('tab', {name: 'Monitoring'}).click();
-    await page.evaluate(() => {
-      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
+    await page.evaluate(version => {
+      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
       const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
       scope.setAttributes({'sentry.environment': 'development'});
       setTimeout(() => {
         throw new RangeError('PRIVATE_SENTINEL_renderer');
       }, 0);
-    });
-    await application.evaluate(() => {
-      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), '11.4.0');
+    }, rendererSdkVersion);
+    await application.evaluate((_, version) => {
+      const carrier = Reflect.get(Reflect.get(globalThis, '__SENTRY__'), version);
       const scope = carrier.acs?.getCurrentScope() ?? carrier.defaultCurrentScope;
       scope.setAttributes({'sentry.environment': 'development'});
       setTimeout(() => {
         throw new TypeError('PRIVATE_SENTINEL_main');
       }, 0);
-    });
+    }, mainSdkVersion);
     await page.getByRole('tab', {name: 'Database'}).click();
     await page.getByRole('tab', {name: 'Monitoring'}).click();
     await page.getByRole('spinbutton', {name: 'Error sampling (%)'}).fill('99');
