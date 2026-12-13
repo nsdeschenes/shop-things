@@ -28,6 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@sentry/bundler-plugins": "11.23.0",
     "@stylexjs/unplugin": "^0.19.2",
     "@tanstack/oracles": "^0.0.1",
     "@tanstack/router-plugin": "^1.170.0",

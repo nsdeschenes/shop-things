@@ -1,3 +1,4 @@
+import {sentryVitePlugin} from '@sentry/bundler-plugins/vite';
 import {unplugin as stylex} from '@stylexjs/unplugin';
 import {tanstackRouter} from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
@@ -12,6 +13,13 @@ export default defineConfig({
       autoCodeSplitting: true,
       // Keep generated routes type-checked; the default header includes @ts-nocheck.
       routeTreeFileHeader: ['// noinspection JSUnusedGlobalSymbols'],
+    }),
+    sentryVitePlugin({
+      reactComponentAnnotation: {enabled: true},
+      // An empty name prevents Sentry from inferring a release from the environment or Git.
+      release: {name: ''},
+      sourcemaps: {disable: true},
+      telemetry: false,
     }),
     stylex.vite({
       useCSSLayers: {
