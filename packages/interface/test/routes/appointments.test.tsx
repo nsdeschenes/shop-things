@@ -8,6 +8,57 @@ import renderRoute from '../renderRoute';
 
 const sampleBookingName = /11:00 AM.*Jon Bell/;
 
+const saturdayWeek = {
+  startAt: new Date(2026, 10, 22).toISOString(),
+  endAt: new Date(2026, 10, 29).toISOString(),
+};
+const sundayWeek = {
+  startAt: new Date(2026, 10, 29).toISOString(),
+  endAt: new Date(2026, 11, 6).toISOString(),
+};
+
+test.each([
+  {search: {}, date: '2026-11-29', range: sundayWeek},
+  {search: {date: '2026-11-28'}, date: '2026-11-28', range: saturdayWeek},
+])(
+  'refreshes the week of $date after Saturday midnight',
+  async ({search, date, range}) => {
+    const user = userEvent.setup();
+    const client = createPreviewClient();
+    client.square.status = async () => ({status: 'success', value: {configured: true}});
+    const list = vi.spyOn(client.square, 'listAppointments').mockResolvedValue({
+      status: 'success',
+      value: [],
+    });
+    const application = createApplication('http://localhost/', true, {client});
+    const {router} = renderRoute('/customers', application);
+    expect(await screen.findByRole('heading', {name: 'No Customers Yet'})).toBeVisible();
+
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      vi.setSystemTime(new Date(2026, 10, 28, 23, 59, 59));
+      await act(async () => {
+        await router.navigate({to: '/appointments', search: {date: '2026-11-29'}});
+      });
+      expect(await screen.findByText('No appointments booked this week.')).toBeVisible();
+      await act(async () => {
+        await router.navigate({to: '/appointments', search});
+      });
+      expect(await screen.findByText('No appointments booked this week.')).toBeVisible();
+      expect(screen.getByLabelText('Date')).toHaveValue('2026-11-28');
+
+      vi.setSystemTime(new Date(2026, 10, 29, 0, 0, 1));
+      await user.click(screen.getByRole('button', {name: 'Refresh'}));
+
+      expect(list.mock.calls).toEqual([[sundayWeek], [saturdayWeek], [range]]);
+      expect(screen.getByLabelText('Date')).toHaveValue(date);
+      expect(router.state.location.search).toEqual(search);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
 test('uses the current local date on return and preserves explicit dates', async () => {
   const {router} = renderRoute('/customers');
   expect(await screen.findByRole('heading', {name: 'No Customers Yet'})).toBeVisible();
@@ -148,10 +199,7 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
     'href',
     `/customers/${created.value.customer.id}`
   );
-  expect(list).toHaveBeenCalledWith({
-    startAt: new Date(2026, 10, 22).toISOString(),
-    endAt: new Date(2026, 10, 29).toISOString(),
-  });
+  expect(list).toHaveBeenCalledWith(saturdayWeek);
 
   await act(async () => {
     await router.navigate({to: '/settings/appointments'});
