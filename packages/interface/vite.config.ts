@@ -4,6 +4,9 @@ import {tanstackRouter} from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
 
+// An empty name prevents Sentry from inferring a release from the environment or Git.
+const release = process.env.SHOP_THINGS_SENTRY_RELEASE ?? '';
+
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
@@ -14,13 +17,6 @@ export default defineConfig({
       // Keep generated routes type-checked; the default header includes @ts-nocheck.
       routeTreeFileHeader: ['// noinspection JSUnusedGlobalSymbols'],
     }),
-    sentryVitePlugin({
-      reactComponentAnnotation: {enabled: true},
-      // An empty name prevents Sentry from inferring a release from the environment or Git.
-      release: {name: ''},
-      sourcemaps: {disable: true},
-      telemetry: false,
-    }),
     stylex.vite({
       useCSSLayers: {
         before: ['reset'],
@@ -30,6 +26,12 @@ export default defineConfig({
       runtimeInjection: false,
     }),
     react(),
+    sentryVitePlugin({
+      reactComponentAnnotation: {enabled: true},
+      release: {name: release, finalize: false, setCommits: false},
+      sourcemaps: {disable: !release},
+      telemetry: false,
+    }),
   ],
   // Release cold optimized modules before this application's browser crawl can stall.
   optimizeDeps: {

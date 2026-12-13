@@ -48,11 +48,13 @@ build. For a transient publish failure, rerun Publish with the same version and
 SHA; Craft handles incomplete draft releases. If the CI artifact has expired,
 rerun the original acceptance run for that exact main commit before publishing.
 
-Both workflows use the repository's `GITHUB_TOKEN`. Enable **Allow GitHub Actions
-to create and approve pull requests** in the repository Actions settings so
-Prepare can open the release PR. No custom token or release-validation issue is
-required. A successful automated run establishes CI acceptance; device installation
-checks remain a separate manual activity.
+Enable **Allow GitHub Actions to create and approve pull requests** in the
+repository Actions settings so Prepare can open the release PR with `GITHUB_TOKEN`.
+Set the `SENTRY_AUTH_TOKEN` repository secret before merging a release PR.
+The desktop build uploads renderer source maps to Sentry. After Craft publishes
+the installer, a separate job finalizes the [Sentry release](docs/acceptance/monitoring.md#renderer-source-maps-and-releases).
+If that job fails, rerun only the failed job. Device installation checks remain
+a separate manual activity.
 
 ## Tests
 

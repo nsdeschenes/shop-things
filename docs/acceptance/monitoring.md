@@ -34,9 +34,15 @@ Query attributes include SQLite system, finite operation and method, completion 
 
 Only app-owned query spans can carry SQL display metadata. Main span serialization and final streamed envelopes rebuild query attributes from owned descriptors and execution-time action context. SDK scopes cannot fabricate missing SQL, table, method, operation, or approved customer values on main spans. The targeted log, metric and error scrubbers still reject SQL text and parameters. Static database system, operation, collection, and method attributes remain available outside owned query spans. Query failures mark only the query span as failed; they do not capture an exception. Existing action error handling remains responsible for unexpected application failures. Driver-call duration includes queue, compilation and I/O wait, rather than engine CPU time. Multi-statement `exec` has one observed execution window. The observer excludes the unused iterator and batch APIs and engine-internal trigger bodies. The audited native transaction receiver must be rechecked on driver upgrades.
 
-Native dumps, screenshots, replay, console and DOM breadcrumbs, automatic network and database instrumentation, local variables, user information, cookies, headers, request bodies, and query strings are disabled. Preview never initializes either SDK and never persists monitoring configuration. No source-map upload or external credentials are required.
+Native dumps, screenshots, replay, console and DOM breadcrumbs, automatic network and database instrumentation, local variables, user information, cookies, headers, request bodies, and query strings are disabled. Preview never initializes either SDK and never persists monitoring configuration.
 
 Inherited Sentry environment trace and baggage are ignored. Span streaming is explicit, and Spotlight is disabled, so environment overrides cannot bypass span sanitization or add an ingestion destination. Log parent span IDs are retained only when they are valid 16-character hexadecimal identifiers.
+
+## Renderer source maps and releases
+
+Set the GitHub Actions repository secret `SENTRY_AUTH_TOKEN` to a Sentry organization token with the `org:ci` scope for `nsdeschenes`. Local builds and pull requests need no token.
+
+When a release PR merges into `main`, the desktop build creates `shop-things@<version>` in the `nsdeschenes/shop-things` Sentry project. Vite uploads hidden renderer source maps and excludes them from the installer. After Craft publishes the installer, a separate job finalizes the Sentry release with the GitHub tag, URL, and publication time. If that job fails, rerun the failed job to retry without publishing the installer again.
 
 ## Verification
 

@@ -69,3 +69,25 @@ jobs:
           VERSION: ${{ inputs.version }}
           RELEASE_SHA: ${{ inputs.release_sha }}
         run: node "$RUNNER_TEMP/craft.cjs" publish "$VERSION" --rev "$RELEASE_SHA" --no-merge --keep-branch --no-input
+
+  finalize-sentry:
+    name: Finalize the Sentry release
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Link the published GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --json publishedAt,url,tagName --jq '{dateReleased: .publishedAt, url, ref: .tagName}')
+          curl -fsS --retry 3 --request PUT --output /dev/null \
+            --header "Authorization: Bearer $SENTRY_AUTH_TOKEN" \
+            --json "$release" \
+            "https://sentry.io/api/0/organizations/nsdeschenes/releases/shop-things@$VERSION/"
