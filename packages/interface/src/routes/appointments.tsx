@@ -32,11 +32,8 @@ function localMidnight(date: string): string {
   return time.toISOString();
 }
 
-function appointmentsOptions(
-  application: Application,
-  weekStart: string,
-  preview: boolean
-) {
+function appointmentsOptions(application: Application, date: string, preview: boolean) {
+  const weekStart = weekDates(date)[0]!;
   return queryOptions({
     queryKey: [...squareAppointmentsKey, preview, weekStart],
     queryFn: async () => {
@@ -129,17 +126,24 @@ function appointmentConnectionSettings(
   return {needsSetup: status.data?.configured === false, connectionLink: undefined};
 }
 
-function useAppointmentWeek(application: Application, date: string, preview: boolean) {
+function useAppointmentWeek(
+  application: Application,
+  selectedDate: string | undefined,
+  preview: boolean
+) {
+  const [today, setToday] = useState(() => localDate(new Date()));
+  const date = selectedDate ?? today;
   const square = useQuery({
     ...squareStatusOptions(application),
     enabled: !preview,
   });
   const connected = preview || square.data?.configured === true;
   const appointments = useQuery({
-    ...appointmentsOptions(application, weekDates(date)[0]!, preview),
+    ...appointmentsOptions(application, date, preview),
     enabled: connected,
   });
   return {
+    date,
     ...appointmentConnectionSettings(preview, square),
     appointments: connected ? appointments.data : undefined,
     error: square.error?.message ?? appointments.error?.message,
@@ -148,7 +152,10 @@ function useAppointmentWeek(application: Application, date: string, preview: boo
     refreshing: appointments.isFetching,
     lastRefreshedAt: appointments.dataUpdatedAt,
     onRefresh: () => {
-      void appointments.refetch();
+      const now = localDate(new Date());
+      const {queryKey} = appointmentsOptions(application, selectedDate ?? now, preview);
+      void application.queryClient.invalidateQueries({queryKey, exact: true});
+      setToday(now);
     },
   };
 }
@@ -162,15 +169,13 @@ function AppointmentsRoute() {
   );
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [initialDate] = useState(() => localDate(new Date()));
-  const date = search.date ?? initialDate;
   const preview = state.mode === 'preview';
-  const week = useAppointmentWeek(application, date, preview);
+  const week = useAppointmentWeek(application, search.date, preview);
   const customers = useLinkedCustomers(application, state, protection.frozen);
 
   return (
     <Appointments
-      date={date}
+      date={week.date}
       view={search.view ?? 'week'}
       customers={customers}
       preview={preview}
