@@ -7,6 +7,10 @@ import {defineConfig} from 'vite';
 // An empty name prevents Sentry from inferring a release from the environment or Git.
 const release = process.env.SHOP_THINGS_SENTRY_RELEASE ?? '';
 
+function failReleaseBuild(error: Error): never {
+  throw error;
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
@@ -27,6 +31,7 @@ export default defineConfig({
     }),
     react(),
     sentryVitePlugin({
+      errorHandler: release ? failReleaseBuild : undefined,
       reactComponentAnnotation: {enabled: true},
       release: {name: release, finalize: false, setCommits: false},
       sourcemaps: {disable: !release},
