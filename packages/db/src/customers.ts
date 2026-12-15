@@ -300,6 +300,30 @@ export function getCustomer(
   });
 }
 
+// The form only previews this value. Creation evaluates it again inside the insert.
+const nextCustomerNumberQuery = sql`
+  select min(candidate) as candidate
+  from (
+    select 1 as candidate
+    union all
+    select customerNumber + 1 from customers where customerNumber >= 1
+  )
+  where candidate not in (select customerNumber from customers where customerNumber is not null)
+`;
+
+export function nextCustomerNumber(
+  db: AppDatabase
+): Effect.Effect<number, DatabaseFailure> {
+  return native(async () => {
+    const row = await db.get<{candidate: number}>(nextCustomerNumberQuery);
+    if (!row) {
+      throw new Error('Customer number query returned no row');
+    }
+
+    return row.candidate;
+  });
+}
+
 export function createCustomer(
   db: AppDatabase,
   values: CustomerValues
@@ -316,7 +340,7 @@ export function createCustomer(
             .values({
               ...customerDefaults,
               ...parsed,
-              customerNumber: sql`(select min(candidate) from (select 1 as candidate union all select customerNumber + 1 from customers where customerNumber >= 1) where candidate not in (select customerNumber from customers where customerNumber is not null))`,
+              customerNumber: sql`(${nextCustomerNumberQuery})`,
             })
             .returning()
         );

@@ -208,6 +208,10 @@ function startBackend() {
         telemetry.phaseEffect('database.listCustomers', () =>
           databaseOperations.listCustomers(...args)
         ),
+      nextCustomerNumber: (...args) =>
+        telemetry.phaseEffect('database.nextCustomerNumber', () =>
+          databaseOperations.nextCustomerNumber(...args)
+        ),
       getCustomer: (...args) =>
         telemetry.phaseEffect('database.getCustomer', () =>
           databaseOperations.getCustomer(...args)

@@ -154,6 +154,11 @@ export function createClient(
       list: observed('customers.list', actions['customers.list'], args =>
         bridge.customers.list(args)
       ),
+      nextNumber: observed(
+        'customers.nextNumber',
+        actions['customers.nextNumber'],
+        args => bridge.customers.nextNumber(args)
+      ),
       get: observed('customers.get', actions['customers.get'], args =>
         bridge.customers.get(args)
       ),

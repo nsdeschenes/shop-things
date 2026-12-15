@@ -32,6 +32,16 @@ export default function createPreviewClient(
     return session === state.session;
   }
 
+  function nextCustomerNumber() {
+    const usedNumbers = new Set(customers.map(record => record.customer.customerNumber));
+    let number = 1;
+    while (usedNumbers.has(number)) {
+      number++;
+    }
+
+    return number;
+  }
+
   function retained(reference: CustomerReference) {
     if (!current(reference.session)) {
       return error('STALE_SESSION', 'The preview database changed.');
@@ -92,6 +102,10 @@ export default function createPreviewClient(
           );
         return {status: 'success', value: structuredClone(value)};
       },
+      nextNumber: async ({session}) =>
+        current(session)
+          ? {status: 'success', value: nextCustomerNumber()}
+          : error('STALE_SESSION', 'The preview database changed.'),
       get: async ({session, id}) => {
         if (session !== state.session) {
           return {
@@ -122,19 +136,11 @@ export default function createPreviewClient(
         }
 
         try {
-          let customerNumber = 1;
-          const usedNumbers = new Set(
-            customers.map(record => record.customer.customerNumber)
-          );
-          while (usedNumbers.has(customerNumber)) {
-            customerNumber++;
-          }
-
           const record: CustomerRecord = {
             customer: {
               ...parsed.data,
               id: nextId,
-              customerNumber,
+              customerNumber: nextCustomerNumber(),
               balance: money(values.balance),
               previousBalance: money(values.previousBalance),
             },

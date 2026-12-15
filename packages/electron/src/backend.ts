@@ -385,6 +385,10 @@ export class Backend {
             );
           })
         ),
+      'customers.nextNumber': args =>
+        this.ordinary(() =>
+          this.database.nextCustomerNumber(this.requireSession(args.session).db)
+        ),
       'customers.get': args =>
         this.ordinary(() =>
           Effect.gen({self: this}, function* () {

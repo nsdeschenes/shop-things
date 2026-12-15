@@ -129,6 +129,7 @@ export function createPreloadBridge(
     },
     customers: {
       list: call('customers.list', actions['customers.list']),
+      nextNumber: call('customers.nextNumber', actions['customers.nextNumber']),
       get: call('customers.get', actions['customers.get']),
       create: call('customers.create', actions['customers.create']),
       update: call('customers.update', actions['customers.update']),

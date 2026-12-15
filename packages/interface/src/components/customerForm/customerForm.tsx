@@ -22,7 +22,7 @@ import {
 import type {Application, ApplicationState} from '../../application/controller';
 import {
   createCustomerOptions,
-  customerListOptions,
+  nextCustomerNumberOptions,
   customerDetailOptions,
   updateCustomerOptions,
   customerKeys,
@@ -646,20 +646,15 @@ export default function CustomerForm(props: CustomerFormProps) {
     protection,
     pending
   );
-  const customerList = useQuery({
-    ...customerListOptions(application, session, ''),
-    staleTime: 0,
-    enabled: !initialRecord && !unavailable,
+  const nextNumber = useQuery({
+    ...nextCustomerNumberOptions(application, session),
+    enabled: !savedRecord && !unavailable,
   });
-  const nextCustomerNumber = useMemo(
-    () => nextUnusedCustomerNumber(customerList.data),
-    [customerList.data]
-  );
   const deleted = blocked === 'deleted';
   const saveDisabled = disabled || blocked !== null;
   const editing = Boolean(initialRecord);
   const customerNumber = String(
-    savedRecord?.customer.customerNumber ?? nextCustomerNumber
+    savedRecord?.customer.customerNumber ?? nextNumber.data ?? ''
   );
   useFocusInvalidField(error, disabled);
 
@@ -807,20 +802,6 @@ function customerFormTitle(
 
   const {firstName = '', lastName = ''} = savedRecord?.customer ?? {};
   return `${firstName} ${lastName}`.trim();
-}
-
-function nextUnusedCustomerNumber(records: readonly CustomerRecord[] | undefined) {
-  if (!records) {
-    return '';
-  }
-
-  const usedNumbers = new Set(records.map(record => record.customer.customerNumber));
-  let number = 1;
-  while (usedNumbers.has(number)) {
-    number++;
-  }
-
-  return String(number);
 }
 
 function CustomerDatabaseRecovery({

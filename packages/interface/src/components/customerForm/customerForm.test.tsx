@@ -8,6 +8,27 @@ import {createApplication} from '../../application/controller';
 import {customerKeys} from '../../application/customers';
 import createPreviewClient from '../../application/preview';
 
+test('a new form previews and refreshes the number without fetching the directory', async () => {
+  const client = createPreviewClient();
+  const list = vi.spyOn(client.customers, 'list');
+  const nextNumber = vi
+    .spyOn(client.customers, 'nextNumber')
+    .mockResolvedValueOnce({status: 'success', value: 7})
+    .mockResolvedValueOnce({status: 'success', value: 9});
+  const application = createApplication('http://localhost', true, {client});
+  renderRoute('/customers/new', application);
+  const number = await screen.findByRole('textbox', {name: 'Customer number'});
+  await waitFor(() => expect(number).toHaveValue('7'));
+  expect(nextNumber).toHaveBeenCalledWith({
+    session: application.getState().database!.session,
+  });
+  await act(async () => {
+    await application.refreshCustomers();
+  });
+  await waitFor(() => expect(number).toHaveValue('9'));
+  expect(list).not.toHaveBeenCalled();
+});
+
 test('inputs wait for draft protection and release it when leaving the form', async () => {
   const user = userEvent.setup();
   const application = createApplication('http://localhost/?preview=true', false);

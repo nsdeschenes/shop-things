@@ -25,6 +25,7 @@ export const customerKeys = {
   lists: (session: string) => ['customers', session, 'list'] as const,
   list: (session: string, query: string) =>
     ['customers', session, 'list', query] as const,
+  nextNumber: (session: string) => ['customers', session, 'nextNumber'] as const,
   detail: (session: string, id: number) => ['customers', session, 'detail', id] as const,
 };
 
@@ -100,6 +101,26 @@ export const customerDetailOptions = defineCustomerRead({
   key: customerKeys.detail,
   operation: (client, session, id) => client.customers.get({session, id}),
 });
+
+export function nextCustomerNumberOptions(application: Application, session: string) {
+  return queryOptions({
+    ...readOptions,
+    queryKey: customerKeys.nextNumber(session),
+    // A preview doesn't reserve the number. Fetch a fresh one for each new form.
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async ({signal}) =>
+      unwrap(
+        await application.read(
+          session,
+          client => client.customers.nextNumber({session}),
+          {
+            signal,
+          }
+        )
+      ),
+  });
+}
 
 // Invalidate only saved data; editor drafts remain owned by draft protection.
 export async function refreshSavedCustomers(application: Application, session: string) {

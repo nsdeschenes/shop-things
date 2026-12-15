@@ -15,6 +15,7 @@ export const openExistingDatabase = promiseAdapter(operations.openExistingDataba
 export const createDatabase = promiseAdapter(operations.createDatabase);
 export const backupDatabase = promiseAdapter(operations.backupDatabase);
 export const listCustomers = promiseAdapter(operations.listCustomers);
+export const nextCustomerNumber = promiseAdapter(operations.nextCustomerNumber);
 export const getCustomer = promiseAdapter(operations.getCustomer);
 export const createCustomer = promiseAdapter(operations.createCustomer);
 export const importCustomerBatch = promiseAdapter(operations.importCustomerBatch);

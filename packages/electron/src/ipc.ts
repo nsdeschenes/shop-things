@@ -275,6 +275,13 @@ export function registerIpc(options: IpcOptions): () => void {
         args => handlers['customers.list'](args),
         effectHandlers?.['customers.list']
       ),
+    'customers.nextNumber': () =>
+      registerAction(
+        'customers.nextNumber',
+        actions['customers.nextNumber'],
+        args => handlers['customers.nextNumber'](args),
+        effectHandlers?.['customers.nextNumber']
+      ),
     'customers.get': () =>
       registerAction(
         'customers.get',

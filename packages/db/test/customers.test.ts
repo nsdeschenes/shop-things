@@ -10,6 +10,7 @@ import {
   runMigrations,
   createCustomer,
   listCustomers,
+  nextCustomerNumber,
   getCustomer,
   updateCustomer,
   deleteCustomer,
@@ -190,6 +191,22 @@ test('Unicode case folding works in both directions across the ASCII boundary', 
     for (const query of ['kevin', 'KEVIN', 'smith', 'ſMITH']) {
       expect(await listCustomers(db, query)).toEqual([plain, unicode]);
     }
+  });
+});
+
+test('number previews follow the first gap without reserving it', async () => {
+  await fixture(async ({db}) => {
+    expect(await nextCustomerNumber(db)).toBe(1);
+    await db.run(
+      `insert into customers (customerNumber, firstName) values
+        (3, 'Three'), (1, 'One'), (9007199254740991, 'Maximum')`
+    );
+    expect(await nextCustomerNumber(db)).toBe(2);
+    expect((await createCustomer(db, {firstName: 'Two'})).customerNumber).toBe(2);
+    expect(await nextCustomerNumber(db)).toBe(4);
+    await db.run('delete from customers where customerNumber = 1');
+    expect(await nextCustomerNumber(db)).toBe(1);
+    expect((await createCustomer(db, {firstName: 'Reuse'})).customerNumber).toBe(1);
   });
 });
 

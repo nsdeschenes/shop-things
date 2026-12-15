@@ -302,6 +302,7 @@ export const actions = {
     sessionArguments.extend({query: z.string()}),
     z.array(customerRecordSchema)
   ),
+  'customers.nextNumber': action(sessionArguments, positiveInteger),
   'customers.get': action(customerTargetSchema, customerRecordSchema),
   'customers.create': action(
     sessionArguments.extend({values: createCustomerInputSchema}),

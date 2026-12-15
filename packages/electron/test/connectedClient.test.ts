@@ -122,6 +122,7 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
       },
       customers: {
         list: target.handlers['customers.list'],
+        nextNumber: target.handlers['customers.nextNumber'],
         get: target.handlers['customers.get'],
         create: target.handlers['customers.create'],
         update: target.handlers['customers.update'],
@@ -234,7 +235,13 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
       hasPickup: false,
       comments: 'Saved "notes", line\ntwo',
     };
+    expect(await client.customers.nextNumber({session: 'obsolete'})).toMatchObject({
+      status: 'error',
+      error: {code: 'STALE_SESSION'},
+    });
+    expect(success(await client.customers.nextNumber({session}))).toBe(1);
     const created = success(await client.customers.create({session, values}));
+    expect(success(await client.customers.nextNumber({session}))).toBe(2);
     expect(created.customer).toEqual({...values, id: 1, customerNumber: 1});
     expect(created.reference).toEqual({session, id: 1, revision: expect.any(String)});
     expect(success(await client.customers.list({session, query: ''}))).toEqual([created]);
