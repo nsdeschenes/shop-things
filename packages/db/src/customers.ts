@@ -1,4 +1,4 @@
-import {and, eq, or, sql} from 'drizzle-orm';
+import {and, eq, inArray, or, sql} from 'drizzle-orm';
 import {Effect} from 'effect';
 
 import type {AppDatabase} from './database.js';
@@ -337,6 +337,51 @@ export function createCustomer(
   });
 }
 
+// Keep each multi-row statement below 999 bind parameters, even with every field set.
+const importChunkSize = 50;
+
+function importValues(value: CustomerChanges) {
+  const parsed = validate(value, false);
+  requireName(value);
+  if (value.customerNumber === undefined) {
+    throw new DatabaseError('VALIDATION', 'An import customer number is required');
+  }
+
+  return {...customerDefaults, ...parsed, customerNumber: value.customerNumber};
+}
+
+function importChunk(db: AppDatabase, values: CustomerChanges[]) {
+  return Effect.gen(function* () {
+    const rows = yield* attempt(() => values.map(importValues));
+    const inserted = yield* native(() =>
+      db.insert(customers).values(rows).returning({id: customers.id})
+    );
+    if (inserted.length !== rows.length) {
+      return yield* attempt(() => {
+        throw new Error('Customer import returned fewer rows than expected');
+      });
+    }
+
+    // Read after triggers have run. Neither RETURNING nor IN guarantees plan order.
+    const ids = inserted.map(row => row.id);
+    const stored = yield* native(() =>
+      db.select().from(customers).where(inArray(customers.id, ids))
+    );
+    const byNumber = new Map(stored.map(row => [row.customerNumber, row]));
+    return yield* attempt(() =>
+      rows.map(({customerNumber}, index) => {
+        const row = byNumber.get(customerNumber);
+        if (!row) {
+          throw new Error('Imported customer was not persisted');
+        }
+
+        verifyMoney(row, values[index]!);
+        return normalize(row);
+      })
+    );
+  });
+}
+
 export function importCustomerBatch(
   db: AppDatabase,
   plan: (saved: CustomerData[]) => CustomerChanges[] | null
@@ -351,40 +396,9 @@ export function importCustomerBatch(
       }
 
       const added: CustomerData[] = [];
-      for (const value of values) {
-        const parsed = yield* attempt(() => validate(value, false));
-        yield* attempt(() => requireName(value));
-        if (value.customerNumber === undefined) {
-          return yield* Effect.fail(
-            new DatabaseError('VALIDATION', 'An import customer number is required')
-          );
-        }
-
-        const customerNumber = value.customerNumber;
-        const [row] = yield* native(() =>
-          db
-            .insert(customers)
-            .values({
-              ...customerDefaults,
-              ...parsed,
-              customerNumber,
-            })
-            .returning()
-        );
-        if (!row) {
-          return yield* attempt(() => {
-            throw new Error('Customer import returned no row');
-          });
-        }
-
-        added.push(
-          yield* persistedCustomer(
-            db,
-            row.id,
-            value,
-            'Imported customer was not persisted'
-          )
-        );
+      for (let offset = 0; offset < values.length; offset += importChunkSize) {
+        const chunk = values.slice(offset, offset + importChunkSize);
+        added.push(...(yield* importChunk(db, chunk)));
       }
 
       return added;
