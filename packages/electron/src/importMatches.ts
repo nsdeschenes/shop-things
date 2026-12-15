@@ -2,16 +2,22 @@ import type {ImportReview, ImportRow} from '@shop-things/contract';
 import type {CustomerData} from '@shop-things/db';
 
 type Group = ImportReview['matchGroups'][number];
-type Reason = Group['reason'];
 type Contact = Pick<ImportRow['values'], 'email' | 'phone'>;
+type Reason = keyof Contact;
 
 function matchKeys(contact: Contact): [Reason, string][] {
   const email = contact.email.trim().toLowerCase();
   const phone = contact.phone.replace(/\D/g, '');
-  return [
-    ...(email ? [['email', email] as [Reason, string]] : []),
-    ...(phone ? [['phone', phone] as [Reason, string]] : []),
-  ];
+  const keys: [Reason, string][] = [];
+  if (email) {
+    keys.push(['email', email]);
+  }
+
+  if (phone) {
+    keys.push(['phone', phone]);
+  }
+
+  return keys;
 }
 
 // Shared groups keep reviews linear even when all 10,000 rows share a signal.
@@ -19,39 +25,43 @@ export function matchCustomerImportRows(
   rows: ImportRow[],
   saved: CustomerData[]
 ): Pick<ImportReview, 'rows' | 'matchGroups'> {
-  const index = new Map<string, Group>();
-  function add(contact: Contact, target: Group['targets'][number]) {
-    for (const [reason, value] of matchKeys(contact)) {
-      const id = JSON.stringify([reason, value]);
-      const group = index.get(id) ?? {id, reason, targets: []};
-      group.targets.push(target);
-      index.set(id, group);
-    }
-  }
+  const index = {email: new Map<string, Group>(), phone: new Map<string, Group>()};
+  const groups: Group[] = [];
+  const rowGroups = rows.map(row =>
+    matchKeys(row.values).map(([reason, value]) => {
+      let group = index[reason].get(value);
+      if (!group) {
+        group = {id: JSON.stringify([reason, value]), reason, targets: []};
+        index[reason].set(value, group);
+        groups.push(group);
+      }
 
-  for (const row of rows) {
-    add(row.values, {kind: 'csv', recordNumber: row.recordNumber});
-  }
+      group.targets.push({kind: 'csv', recordNumber: row.recordNumber});
+      return group;
+    })
+  );
 
   for (const customer of saved) {
     const {id, customerNumber, firstName, lastName} = customer;
-    add(customer, {kind: 'customer', id, customerNumber, firstName, lastName});
+    for (const [reason, value] of matchKeys(customer)) {
+      index[reason]
+        .get(value)
+        ?.targets.push({kind: 'customer', id, customerNumber, firstName, lastName});
+    }
   }
 
-  const matchGroups = [...index.values()].filter(
-    group =>
-      group.targets.length > 1 && group.targets.some(target => target.kind === 'csv')
-  );
-  const matchingIds = new Set(matchGroups.map(group => group.id));
   return {
-    matchGroups,
-    rows: rows.map(row => {
-      const matches = matchKeys(row.values)
-        .map(([reason, value]) => JSON.stringify([reason, value]))
-        .filter(id => matchingIds.has(id));
+    matchGroups: groups.filter(group => group.targets.length > 1),
+    rows: rows.map((row, position) => {
+      const matches: string[] = [];
       const collisionFields = new Set(row.collisionFields);
-      for (const [reason, value] of matchKeys(row.values)) {
-        if (reason !== 'name' && matchingIds.has(JSON.stringify([reason, value]))) {
+      for (const {targets, id, reason} of rowGroups[position]!) {
+        if (targets.length < 2) {
+          continue;
+        }
+
+        matches.push(id);
+        if (reason !== 'name') {
           collisionFields.add(reason);
         }
       }
@@ -64,6 +74,29 @@ export function matchCustomerImportRows(
       };
     }),
   };
+}
+
+function targetKey(target: Group['targets'][number]) {
+  return target.kind === 'csv' ? `csv:${target.recordNumber}` : `customer:${target.id}`;
+}
+
+// Each target occurs once per group. Compare membership once, regardless of row order.
+export function unchangedMatchIds(previous: Group[], current: Group[]) {
+  const byId = new Map(previous.map(group => [group.id, group]));
+  const unchanged = new Set<string>();
+  for (const group of current) {
+    const prior = byId.get(group.id);
+    if (prior?.reason !== group.reason || prior.targets.length !== group.targets.length) {
+      continue;
+    }
+
+    const targets = new Set(prior.targets.map(targetKey));
+    if (group.targets.every(target => targets.has(targetKey(target)))) {
+      unchanged.add(group.id);
+    }
+  }
+
+  return unchanged;
 }
 
 export function summarizeCustomerImport(review: ImportReview): ImportReview {
