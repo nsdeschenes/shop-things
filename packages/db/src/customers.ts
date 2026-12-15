@@ -1,4 +1,5 @@
-import {and, eq, inArray, or, sql} from 'drizzle-orm';
+import {and, eq, exists, inArray, min, ne, notInArray, or, sql} from 'drizzle-orm';
+import {castToText} from 'drizzle-orm/sqlite-core';
 import {Effect} from 'effect';
 
 import type {AppDatabase} from './database.js';
@@ -254,7 +255,10 @@ function customerSearch(needle: string) {
     // Turso LOWER folds ASCII only. Reserve the expensive Unicode REGEXP for
     // names whose UTF-8 byte count differs from their character count.
     const matches = sql`${column} regexp ${pattern}`;
-    const unicodeMatch = and(sql`octet_length(${column}) <> length(${column})`, matches);
+    const unicodeMatch = and(
+      ne(sql`octet_length(${column})`, sql`length(${column})`),
+      matches
+    );
     if (!ascii.test(needle)) {
       // Some non-ASCII queries (e.g. K and ſ) also match entirely ASCII names.
       return foldsToAscii.test(needle) ? matches : unicodeMatch;
@@ -300,22 +304,28 @@ export function getCustomer(
   });
 }
 
-// The form only previews this value. Creation evaluates it again inside the insert.
-const nextCustomerNumberQuery = sql`
-  select min(candidate) as candidate
-  from (
-    select 1 as candidate
-    union all
-    select customerNumber + 1 from customers where customerNumber >= 1
-  )
-  where candidate not in (select customerNumber from customers where customerNumber is not null)
-`;
+function increment(column: typeof customers.customerNumber | typeof customers.revision) {
+  return sql<number>`${column} + 1`;
+}
+
+function nextCustomerNumberQuery(db: AppDatabase) {
+  const {customerNumber} = customers;
+  const assigned = db.select({customerNumber}).from(customers);
+  const successor = increment(customerNumber);
+  const firstNumberAssigned = exists(
+    db.select({customerNumber}).from(customers).where(eq(customerNumber, 1))
+  );
+  return db
+    .select({candidate: sql`coalesce(${min(successor)}, 1)`.mapWith(Number)})
+    .from(customers)
+    .where(and(firstNumberAssigned, notInArray(successor, assigned)));
+}
 
 export function nextCustomerNumber(
   db: AppDatabase
 ): Effect.Effect<number, DatabaseFailure> {
   return native(async () => {
-    const row = await db.get<{candidate: number}>(nextCustomerNumberQuery);
+    const row = await nextCustomerNumberQuery(db).get();
     if (!row) {
       throw new Error('Customer number query returned no row');
     }
@@ -340,7 +350,7 @@ export function createCustomer(
             .values({
               ...customerDefaults,
               ...parsed,
-              customerNumber: sql`(${nextCustomerNumberQuery})`,
+              customerNumber: sql`${nextCustomerNumberQuery(db)}`,
             })
             .returning()
         );
@@ -428,7 +438,7 @@ export function importCustomerBatch(
       return added;
     }),
     {
-      begin: 'BEGIN IMMEDIATE',
+      behavior: 'immediate',
       rollbackResult: result => result === null,
       retryRollbackFailure: true,
     }
@@ -464,7 +474,7 @@ export function updateCustomer(
         const [row] = yield* native(() =>
           db
             .update(customers)
-            .set({...parsed, revision: sql`${customers.revision} + 1`})
+            .set({...parsed, revision: increment(customers.revision)})
             .where(
               and(eq(customers.id, reference.id), eq(customers.revision, old.revision))
             )
@@ -498,7 +508,7 @@ export function deleteCustomer(
         .where(
           and(
             eq(customers.id, reference.id),
-            sql`cast(${customers.revision} as text) = ${reference.revision}`
+            eq(sql.param(reference.revision), castToText(customers.revision))
           )
         )
         .returning({id: customers.id})

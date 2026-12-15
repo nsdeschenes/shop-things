@@ -2,7 +2,7 @@ import {constants} from 'node:fs';
 import {access, open, stat, unlink} from 'node:fs/promises';
 import {dirname, isAbsolute} from 'node:path';
 
-import {sql} from 'drizzle-orm';
+import {and, eq, inArray, sql} from 'drizzle-orm';
 import {migrate} from 'drizzle-orm/tursodatabase/migrator';
 import {Cause, Effect, Exit} from 'effect';
 
@@ -10,6 +10,14 @@ import {openDatabase} from './database.js';
 import type {AppDatabase, DatabaseHandle, OpenDatabaseOptions} from './database.js';
 import {attempt, DatabaseError, native} from './failure.js';
 import type {DatabaseFailure} from './failure.js';
+import {
+  indexInfo,
+  indexList,
+  migrationHistory,
+  sqliteMaster,
+  tableInfo,
+} from './metadata.js';
+import {customers} from './schema.js';
 import {transaction} from './transaction.js';
 
 const initialMigration = '20260929093112_wealthy_hemingway';
@@ -42,13 +50,7 @@ const expectedColumns = [
   'comments',
 ];
 
-interface CustomerColumn {
-  name: string;
-  type: string;
-  pk: number;
-  notnull: number;
-  dflt_value: string | null;
-}
+type CustomerColumn = typeof tableInfo.$inferSelect;
 
 function customerColumnType(name: string): string {
   if (['balance', 'previousBalance'].includes(name)) {
@@ -100,20 +102,29 @@ function recognizeCustomerIntegrity(
       throw new Error('Missing revision constraint');
     }
 
-    const indexes = yield* native(() =>
-      db.all<{name: string; unique: number}>('pragma index_list(customers)')
+    const indexName = 'customers_customer_number_unique';
+    const index = yield* native(() =>
+      db
+        .select({name: indexList.name})
+        .from(indexList)
+        .where(
+          and(
+            eq(indexList.arg, 'customers'),
+            eq(indexList.name, indexName),
+            eq(indexList.unique, 1)
+          )
+        )
+        .get()
     );
-
-    if (
-      !indexes.some(
-        index => index.name === 'customers_customer_number_unique' && index.unique === 1
-      )
-    ) {
+    if (!index) {
       throw new Error('Missing customer uniqueness');
     }
 
     const indexedColumns = yield* native(() =>
-      db.all<{name: string}>('pragma index_info(customers_customer_number_unique)')
+      db
+        .select({name: indexInfo.name})
+        .from(indexInfo)
+        .where(eq(indexInfo.arg, indexName))
     );
 
     if (indexedColumns.length !== 1 || indexedColumns[0]?.name !== 'customerNumber') {
@@ -121,12 +132,18 @@ function recognizeCustomerIntegrity(
     }
 
     const triggers = yield* native(() =>
-      db.all<{sql: string}>(
-        "select sql from sqlite_master where type = 'trigger' and name = 'customers_revision'"
-      )
+      db
+        .select({sql: sqliteMaster.sql})
+        .from(sqliteMaster)
+        .where(
+          and(
+            eq(sqliteMaster.type, 'trigger'),
+            eq(sqliteMaster.name, 'customers_revision')
+          )
+        )
     );
 
-    if (triggers.length !== 1 || !triggers[0]?.sql.includes('OLD.revision + 1')) {
+    if (triggers.length !== 1 || !triggers[0]?.sql?.includes('OLD.revision + 1')) {
       throw new Error('Missing revision trigger');
     }
   });
@@ -134,10 +151,12 @@ function recognizeCustomerIntegrity(
 
 function recognizeCustomerNumber(db: AppDatabase, columns: CustomerColumn[]) {
   return Effect.gen(function* () {
-    const [table] = yield* native(() =>
-      db.all<{sql: string}>(
-        "select sql from sqlite_master where type = 'table' and name = 'customers'"
-      )
+    const table = yield* native(() =>
+      db
+        .select({sql: sqliteMaster.sql})
+        .from(sqliteMaster)
+        .where(and(eq(sqliteMaster.type, 'table'), eq(sqliteMaster.name, 'customers')))
+        .get()
     );
     const sql = table?.sql;
     if (
@@ -172,7 +191,10 @@ function recognizedMigrations(names: string[]): boolean {
 export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, DatabaseFailure> {
   return Effect.gen(function* () {
     const migrations = yield* native(() =>
-      db.all<{name: string}>('select name from __drizzle_migrations order by id')
+      db
+        .select({name: migrationHistory.name})
+        .from(migrationHistory)
+        .orderBy(migrationHistory.id)
     );
     const names = migrations.map(row => row.name);
 
@@ -181,7 +203,7 @@ export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, Database
     }
 
     const columns = yield* native(() =>
-      db.all<CustomerColumn>('pragma table_info(customers)')
+      db.select().from(tableInfo).where(eq(tableInfo.arg, 'customers'))
     );
     validateCustomerColumns(columns, names);
 
@@ -198,13 +220,20 @@ export function recognizeDatabase(db: AppDatabase): Effect.Effect<void, Database
     }
 
     const tables = yield* native(() =>
-      db.all<{name: string}>(
-        "select name from sqlite_master where type = 'table' and name not glob 'sqlite_*' and name not glob '__turso_internal_*'"
-      )
+      db
+        .select({name: sqliteMaster.name})
+        .from(sqliteMaster)
+        .where(eq(sqliteMaster.type, 'table'))
     );
 
     if (
-      tables.some(table => !['customers', '__drizzle_migrations'].includes(table.name))
+      tables.some(
+        ({name}) =>
+          name !== 'customers' &&
+          name !== '__drizzle_migrations' &&
+          !name.startsWith('sqlite_') &&
+          !name.startsWith('__turso_internal_')
+      )
     ) {
       throw new Error('Unrelated tables');
     }
@@ -283,9 +312,12 @@ export function openExistingDatabase(
             yield* transaction(
               handle.db,
               native(() =>
-                handle.db.run('update customers set revision = revision where 0')
+                handle.db
+                  .update(customers)
+                  .set({revision: customers.revision})
+                  .where(inArray(customers.id, []))
               ),
-              {begin: 'BEGIN IMMEDIATE', rollbackResult: () => true}
+              {behavior: 'immediate', rollbackResult: () => true}
             );
           })
         ).pipe(

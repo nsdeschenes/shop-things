@@ -92,6 +92,21 @@ test('customer workflow preserves cents, partial fields, identities and never re
   });
 });
 
+test('deletion compares the revision as exact text', async () => {
+  await fixture(async ({db}) => {
+    const customer = await createCustomer(db, {firstName: 'Ada'});
+    for (const revision of ['01', '1.0', '1e0']) {
+      await expect(deleteCustomer(db, {...customer, revision})).rejects.toMatchObject({
+        code: 'STALE_CUSTOMER',
+      });
+    }
+
+    expect(await getCustomer(db, customer.id)).toEqual(customer);
+    await deleteCustomer(db, customer);
+    expect(await getCustomer(db, customer.id)).toBeNull();
+  });
+});
+
 test('invalid writes reject every field with no changes; nullable reads do not persist defaults', async () => {
   await fixture(async ({db}) => {
     for (const invalid of [

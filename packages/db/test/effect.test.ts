@@ -42,7 +42,7 @@ test('interrupted import waits for native BEGIN settlement before rolling back',
       const query = run(statement);
       const execute = query.execute.bind(query);
       vi.spyOn(query, 'execute').mockImplementation(async () => {
-        if (statement === 'BEGIN IMMEDIATE') {
+        if (query.getQuery().sql === 'BEGIN IMMEDIATE') {
           const result = await execute();
           events.push('began');
           started.resolve();
@@ -51,7 +51,7 @@ test('interrupted import waits for native BEGIN settlement before rolling back',
           return result;
         }
 
-        events.push(typeof statement === 'string' ? statement : 'SQL');
+        events.push(query.getQuery().sql);
         return execute();
       });
       return query;
@@ -107,7 +107,7 @@ test('import rollback failure overrides a planner failure without changing the n
       const execute = query.execute.bind(query);
       vi.spyOn(query, 'execute').mockImplementation(async () => {
         const result = await execute();
-        if (statement === 'ROLLBACK') {
+        if (query.getQuery().sql === 'ROLLBACK') {
           throw rollbackError;
         }
 
@@ -147,20 +147,16 @@ test('interrupted recognition waits for a pending native query before closing it
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const events: string[] = [];
-  const all = handle.db.all.bind(handle.db);
-  vi.spyOn(handle.db, 'all').mockImplementation(statement => {
-    const query = all(statement);
-    const execute = query.execute.bind(query);
-    vi.spyOn(query, 'execute').mockImplementation(async () => {
-      started.resolve();
-      try {
-        await release.promise;
-        return await execute();
-      } finally {
-        events.push('settled');
-      }
-    });
-    return query;
+  const client = handle.db.$client;
+  const prepare = client.prepare.bind(client);
+  vi.spyOn(client, 'prepare').mockImplementation(async statement => {
+    started.resolve();
+    try {
+      await release.promise;
+      return await prepare(statement);
+    } finally {
+      events.push('settled');
+    }
   });
   try {
     const pending = Effect.runPromiseExit(
@@ -286,7 +282,7 @@ test('a failed cancellation rollback is retried before returning the original fa
     let rollbacks = 0;
     vi.spyOn(db, 'run').mockImplementation(statement => {
       const query = run(statement);
-      if (statement === 'ROLLBACK') {
+      if (query.getQuery().sql === 'ROLLBACK') {
         rollbacks++;
         if (rollbacks === 1) {
           vi.spyOn(query, 'execute').mockRejectedValue(original);

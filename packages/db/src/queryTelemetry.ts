@@ -36,6 +36,9 @@ const tableNames = [
   'customers',
   '__drizzle_migrations',
   'sqlite_master',
+  'pragma_table_info',
+  'pragma_index_list',
+  'pragma_index_info',
   'sqlite_sequence',
   '__new_customers',
   '__customer_sequence',
@@ -69,6 +72,11 @@ const identifiers = new Map(
     'name',
     'type',
     'sql',
+    'arg',
+    'pk',
+    'notnull',
+    'dflt_value',
+    'unique',
     'seq',
     'candidate',
     'sp',
@@ -109,6 +117,7 @@ const keywords = new Set([
   'OR',
   'NOT',
   'IS',
+  'EXISTS',
   'NULL',
   'TRUE',
   'FALSE',
@@ -169,7 +178,7 @@ const binaryOperators = new Set<string | undefined>([
   'REGEXP',
 ]);
 const quotes = new Set<string | undefined>(["'", '"', '`', '[']);
-const unaryPrefixes = new Set<string | undefined>(['-', '+', 'NOT']);
+const unaryPrefixes = new Set<string | undefined>(['-', '+', 'NOT', 'EXISTS']);
 const literalWords = new Set<string | undefined>(['NULL', 'TRUE', 'FALSE']);
 const whitespacePattern = /^\s+/;
 const newlinePattern = /[\r\n]/;

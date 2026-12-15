@@ -11,6 +11,7 @@ import {
   createCustomer,
   updateCustomer,
   listCustomers,
+  nextCustomerNumber,
 } from '@shop-things/db';
 import type {QueryCompletion, QueryObserver, SafeQueryDetails} from '@shop-things/db';
 import {Database} from '@tursodatabase/database';
@@ -145,6 +146,12 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
             query.table === 'customers'
         )
       ).toBe(true);
+      queries.length = 0;
+      expect(await nextCustomerNumber(handle.db)).toBe(2);
+      expect(queries).toMatchObject([
+        {method: 'get', operation: 'SELECT', table: 'customers', outcome: 'success'},
+      ]);
+      expect(queries[0]?.text).toContain('MIN');
       queries.length = 0;
       expect(await listCustomers(handle.db, 'private_sentinel')).toEqual([customer]);
       expect(queries).toMatchObject([{operation: 'SELECT', table: 'customers'}]);
@@ -319,10 +326,18 @@ test('observers are client-local and lifecycle observations begin before migrati
     });
     try {
       expect(
-        second.queries.some(
-          query => query.operation === 'PRAGMA' && query.table === 'customers'
-        )
-      ).toBe(true);
+        second.queries
+          .filter(query => query.operation === 'SELECT')
+          .map(query => query.table)
+      ).toEqual(
+        expect.arrayContaining([
+          '__drizzle_migrations',
+          'pragma_table_info',
+          'pragma_index_list',
+          'pragma_index_info',
+          'sqlite_master',
+        ])
+      );
       expect(second.queries.at(-1)).toMatchObject({
         operation: 'ROLLBACK',
         outcome: 'success',
