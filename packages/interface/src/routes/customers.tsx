@@ -9,7 +9,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import {useEffect, useRef, useState} from 'react';
+import {memo, useEffect, useRef, useState} from 'react';
 import {z} from 'zod';
 
 import {customerListOptions} from '../application/customers';
@@ -365,7 +365,7 @@ function CustomerResults({
 
   return (
     <CustomerDirectory
-      records={customers.data ?? []}
+      records={customers.data}
       hasPickup={hasPickup}
       filtered={filtered}
       disabled={disabled}
@@ -373,7 +373,8 @@ function CustomerResults({
   );
 }
 
-function CustomerDirectory({
+// Editing the search draft leaves the displayed records unchanged until navigation.
+const CustomerDirectory = memo(function CustomerDirectory({
   records,
   hasPickup,
   filtered,
@@ -384,9 +385,10 @@ function CustomerDirectory({
   filtered: boolean;
   disabled: boolean;
 }) {
-  const rows = records.filter(
-    ({customer}) => hasPickup === undefined || customer.hasPickup === hasPickup
-  );
+  const rows =
+    hasPickup === undefined
+      ? records
+      : records.filter(({customer}) => customer.hasPickup === hasPickup);
   const [emptyTitle, emptyDescription] = filtered
     ? ['No Matching Customers', 'Try a different search or filter.']
     : ['No Customers Yet', 'Add your first customer to start keeping records.'];
@@ -459,4 +461,4 @@ function CustomerDirectory({
       )}
     </>
   );
-}
+});

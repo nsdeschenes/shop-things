@@ -25,6 +25,21 @@ function deferred() {
 
 const hasPickupDescription = /Has pickup/;
 const noPickupDescription = /No pickup/;
+const customerDefaults = {
+  lastName: '',
+  address: '',
+  city: '',
+  province: 'NS',
+  postalCode: '',
+  phone: '',
+  email: '',
+  stock: 0,
+  balance: '0.00',
+  previousBalance: '0.00',
+  comments: '',
+  hasPickup: false,
+  donate: false,
+};
 
 test('offers temporary customer workflows without database file controls', async () => {
   renderRoute('/customers');
@@ -54,6 +69,36 @@ test('validates list search with Zod and clears it when opening a new customer',
   expect(router.state.location.search).toEqual({});
   await user.click(screen.getByRole('link', {name: 'Cancel'}));
   expect(await screen.findByRole('textbox', {name: 'Search customers'})).toHaveValue('');
+});
+
+test('typing a search skips unchanged directory rows until new results arrive', async () => {
+  const user = userEvent.setup();
+  const {client, application} = fixture();
+  const readName = vi.fn(() => 'Ada');
+  client.customers.list = async ({session, query}) => {
+    const record = {
+      reference: {session, id: 1, revision: '1'},
+      customer: {
+        ...customerDefaults,
+        id: 1,
+        customerNumber: 1,
+        get firstName() {
+          return readName();
+        },
+      },
+    };
+    return {status: 'success', value: query ? [] : [record]};
+  };
+
+  renderRoute('/customers', application);
+  const input = await screen.findByRole('textbox', {name: 'Search customers'});
+  expect(await screen.findByRole('link', {name: 'Ada'})).toBeVisible();
+  readName.mockClear();
+  await user.type(input, 'Grace');
+  expect(input).toHaveValue('Grace');
+  expect(readName).not.toHaveBeenCalled();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('No Matching Customers')).toBeVisible();
 });
 
 test('Clear suppresses a pending debounced search', async () => {
@@ -324,22 +369,7 @@ test('pickup filter combines with pending text search and Clear resets all contr
   ] as const) {
     await client.customers.create({
       session,
-      values: {
-        firstName,
-        hasPickup,
-        donate,
-        lastName: '',
-        address: '',
-        city: '',
-        province: 'NS',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
-        balance: '0.00',
-        previousBalance: '0.00',
-        comments: '',
-      },
+      values: {...customerDefaults, firstName, hasPickup, donate},
     });
   }
 
