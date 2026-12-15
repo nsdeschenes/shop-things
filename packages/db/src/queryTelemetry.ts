@@ -36,6 +36,9 @@ const tableNames = [
   'customers',
   '__drizzle_migrations',
   'sqlite_master',
+  'pragma_table_info',
+  'pragma_index_list',
+  'pragma_index_info',
   'sqlite_sequence',
   '__new_customers',
   '__customer_sequence',
@@ -69,6 +72,11 @@ const identifiers = new Map(
     'name',
     'type',
     'sql',
+    'arg',
+    'pk',
+    'notnull',
+    'dflt_value',
+    'unique',
     'seq',
     'candidate',
     'sp',
@@ -109,6 +117,7 @@ const keywords = new Set([
   'OR',
   'NOT',
   'IS',
+  'EXISTS',
   'NULL',
   'TRUE',
   'FALSE',
@@ -169,7 +178,7 @@ const binaryOperators = new Set<string | undefined>([
   'REGEXP',
 ]);
 const quotes = new Set<string | undefined>(["'", '"', '`', '[']);
-const unaryPrefixes = new Set<string | undefined>(['-', '+', 'NOT']);
+const unaryPrefixes = new Set<string | undefined>(['-', '+', 'NOT', 'EXISTS']);
 const literalWords = new Set<string | undefined>(['NULL', 'TRUE', 'FALSE']);
 const whitespacePattern = /^\s+/;
 const newlinePattern = /[\r\n]/;
@@ -233,14 +242,15 @@ function readQuoted(source: string, quote: string, start: number) {
 function quotedToken(
   source: string,
   quote: string,
-  blob: boolean
+  blob: boolean,
+  vacuumPath: boolean
 ): {token: Token; length: number} | undefined {
   const quoted = readQuoted(source, quote, blob ? 2 : 1);
   if (!quoted || (blob && !blobContents.test(quoted.contents))) {
     return;
   }
 
-  if (quote === "'") {
+  if (quote === "'" || (vacuumPath && quote === '"')) {
     return {token: {kind: 'value', value: '?'}, length: quoted.length};
   }
 
@@ -269,11 +279,16 @@ function triviaLength(source: string): number | undefined {
   return 0;
 }
 
-function nextToken(source: string): {token: Token; length: number} | undefined {
+function nextToken(
+  source: string,
+  tokens: Token[]
+): {token: Token; length: number} | undefined {
   const blob = blobPrefix.test(source);
   const quote = blob ? "'" : source[0];
   if (quotes.has(quote)) {
-    return quotedToken(source, quote!, blob);
+    const vacuumPath =
+      tokens.length === 2 && tokens[0]?.value === 'VACUUM' && tokens[1]?.value === 'INTO';
+    return quotedToken(source, quote!, blob, vacuumPath);
   }
 
   const value = parameter.exec(source) ?? numberLiteral.exec(source);
@@ -320,7 +335,7 @@ function tokenize(source: string): Token[] | undefined {
       return tokens;
     }
 
-    const next = nextToken(rest);
+    const next = nextToken(rest, tokens);
     if (!next) {
       return;
     }

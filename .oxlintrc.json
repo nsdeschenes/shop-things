@@ -30,6 +30,14 @@
         ]
       }
     ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "sql",
+        "property": "raw",
+        "message": "Use Drizzle's query builder and bind values."
+      }
+    ],
     "@stylistic/padding-line-between-statements": [
       "error",
       {
