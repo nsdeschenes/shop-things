@@ -22,6 +22,7 @@ const safeCases = [
     undefined,
   ],
   ["VACUUM INTO '/PRIVATE_SENTINEL/it''s.sqlite'", 'VACUUM INTO ?', undefined],
+  ['VACUUM INTO "/PRIVATE_SENTINEL/a""b.sqlite"', 'VACUUM INTO ?', undefined],
   [
     "select coalesce(firstName, '') from customers where customerNumber is not null",
     'SELECT COALESCE ( "firstName" , ? ) FROM "customers" WHERE "customerNumber" IS NOT ?',
@@ -55,6 +56,8 @@ const unsafeCases = [
   'select PRIVATE_SENTINEL(id) from customers',
   'select id from PRIVATE_SENTINEL.customers',
   'select "PRIVATE_SENTINEL" from customers',
+  'VACUUM INTO "/PRIVATE_SENTINEL" ; select id from customers',
+  'VACUUM INTO "/PRIVATE_SENTINEL',
   'select `PRIVATE_SENTINEL` from customers',
   'select [PRIVATE_SENTINEL] from customers',
   'select id from customers as PRIVATE_SENTINEL',

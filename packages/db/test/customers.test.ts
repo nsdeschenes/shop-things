@@ -298,6 +298,25 @@ test('simultaneous writes across real connections allocate uniquely or fail with
   });
 });
 
+test('a backup preserves apostrophes in the directory and filename and never overwrites a file', async () => {
+  await fixture(async ({db}, _path, directory) => {
+    const folder = join(directory, "O'Brien");
+    await mkdir(folder);
+    const destination = join(folder, "Today's backup.db");
+    const original = await createCustomer(db, {firstName: 'Ada'});
+    await backupDatabase(db, destination);
+    await updateCustomer(db, original, {firstName: 'Grace'});
+    await expect(backupDatabase(db, destination)).rejects.toThrow();
+
+    const restored = await openExistingDatabase(destination, {migrationsFolder});
+    try {
+      expect(await listCustomers(restored.db)).toEqual([original]);
+    } finally {
+      restored.close();
+    }
+  });
+});
+
 test('recognition rejects missing, unrelated, newer and read-only files and migrates recognized pending schema', async () => {
   await fixture(async (_handle, path, directory) => {
     await expect(

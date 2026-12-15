@@ -242,14 +242,15 @@ function readQuoted(source: string, quote: string, start: number) {
 function quotedToken(
   source: string,
   quote: string,
-  blob: boolean
+  blob: boolean,
+  vacuumPath: boolean
 ): {token: Token; length: number} | undefined {
   const quoted = readQuoted(source, quote, blob ? 2 : 1);
   if (!quoted || (blob && !blobContents.test(quoted.contents))) {
     return;
   }
 
-  if (quote === "'") {
+  if (quote === "'" || (vacuumPath && quote === '"')) {
     return {token: {kind: 'value', value: '?'}, length: quoted.length};
   }
 
@@ -278,11 +279,16 @@ function triviaLength(source: string): number | undefined {
   return 0;
 }
 
-function nextToken(source: string): {token: Token; length: number} | undefined {
+function nextToken(
+  source: string,
+  tokens: Token[]
+): {token: Token; length: number} | undefined {
   const blob = blobPrefix.test(source);
   const quote = blob ? "'" : source[0];
   if (quotes.has(quote)) {
-    return quotedToken(source, quote!, blob);
+    const vacuumPath =
+      tokens.length === 2 && tokens[0]?.value === 'VACUUM' && tokens[1]?.value === 'INTO';
+    return quotedToken(source, quote!, blob, vacuumPath);
   }
 
   const value = parameter.exec(source) ?? numberLiteral.exec(source);
@@ -329,7 +335,7 @@ function tokenize(source: string): Token[] | undefined {
       return tokens;
     }
 
-    const next = nextToken(rest);
+    const next = nextToken(rest, tokens);
     if (!next) {
       return;
     }

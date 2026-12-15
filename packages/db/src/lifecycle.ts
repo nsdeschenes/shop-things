@@ -397,8 +397,7 @@ export function backupDatabase(
       return yield* Effect.fail(new DatabaseError('VALIDATION', 'Invalid backup path'));
     }
 
-    yield* native(() =>
-      db.run(sql.raw("VACUUM INTO '" + destination.replaceAll("'", "''") + "'"))
-    );
+    // Turso requires a literal and keeps doubled apostrophes in single-quoted paths.
+    yield* native(() => db.run(sql`VACUUM INTO ${sql.identifier(destination)}`));
   });
 }
