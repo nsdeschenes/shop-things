@@ -164,6 +164,35 @@ test('SQL search treats wildcard characters literally and orders by customer num
   });
 });
 
+test('numeric searches match exact numbers and literal digits in either name', async () => {
+  await fixture(async ({db}) => {
+    await db.run(
+      `insert into customers (customerNumber, firstName, lastName) values
+        (12, 'Twelve', null), (123, null, 'Other'), (2, 'Studio 0123', null),
+        (4, null, 'Team 12'), (5, '9007199254740992', null)`
+    );
+    expect((await listCustomers(db, '12')).map(row => row.customerNumber)).toEqual([
+      2, 4, 12,
+    ]);
+    expect((await listCustomers(db, ' 012 ')).map(row => row.customerNumber)).toEqual([
+      2, 12,
+    ]);
+    expect(await listCustomers(db, '9007199254740992')).toMatchObject([
+      {customerNumber: 5},
+    ]);
+  });
+});
+
+test('Unicode case folding works in both directions across the ASCII boundary', async () => {
+  await fixture(async ({db}) => {
+    const plain = await createCustomer(db, {firstName: 'Kevin', lastName: 'Smith'});
+    const unicode = await createCustomer(db, {firstName: 'Kevin', lastName: 'ſmith'});
+    for (const query of ['kevin', 'KEVIN', 'smith', 'ſMITH']) {
+      expect(await listCustomers(db, query)).toEqual([plain, unicode]);
+    }
+  });
+});
+
 test('customer numbers sort numerically', async () => {
   await fixture(async ({db}) => {
     const first = await createCustomer(db, {firstName: 'Alice'});

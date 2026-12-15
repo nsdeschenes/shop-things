@@ -75,7 +75,18 @@ const identifiers = new Map(
     'customers_customer_number_unique',
   ].map(value => [value.toLowerCase(), value])
 );
-const functions = new Set(['COALESCE', 'MIN', 'MAX', 'COUNT', 'CAST', 'TYPEOF']);
+const functions = new Set([
+  'COALESCE',
+  'MIN',
+  'MAX',
+  'COUNT',
+  'CAST',
+  'TYPEOF',
+  'INSTR',
+  'LOWER',
+  'LENGTH',
+  'OCTET_LENGTH',
+]);
 const keywords = new Set([
   ...queryOperations,
   ...functions,

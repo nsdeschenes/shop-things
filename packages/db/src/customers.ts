@@ -1,4 +1,4 @@
-import {and, eq, sql} from 'drizzle-orm';
+import {and, eq, or, sql} from 'drizzle-orm';
 import {Effect} from 'effect';
 
 import type {AppDatabase} from './database.js';
@@ -82,6 +82,8 @@ export interface CustomerRevision {
 const decimalMoneyPattern = /^-?\d+(?:\.\d{1,2})?$/;
 const minusPattern = /^-/;
 const customerNumberPattern = /^\d+$/;
+const ascii = /^\p{ASCII}+$/u;
+const foldsToAscii = /^\p{ASCII}+$/iu;
 const regexMetacharacters = /[.*+?^${}()|[\]\\]/g;
 
 function moneyCents(value: unknown): bigint {
@@ -235,27 +237,51 @@ function translateError(error: DatabaseFailure): DatabaseFailure {
   return error;
 }
 
+function customerSearch(needle: string) {
+  if (!needle) {
+    return undefined;
+  }
+
+  const digits = customerNumberPattern.test(needle);
+  const pattern = '(?i)' + needle.replace(regexMetacharacters, '\\$&');
+
+  function matchesName(field: 'firstName' | 'lastName') {
+    const column = customers[field];
+    if (digits) {
+      return sql`instr(${column}, ${needle})`;
+    }
+
+    // Turso LOWER folds ASCII only. Reserve the expensive Unicode REGEXP for
+    // names whose UTF-8 byte count differs from their character count.
+    const matches = sql`${column} regexp ${pattern}`;
+    const unicodeMatch = and(sql`octet_length(${column}) <> length(${column})`, matches);
+    if (!ascii.test(needle)) {
+      // Some non-ASCII queries (e.g. K and ſ) also match entirely ASCII names.
+      return foldsToAscii.test(needle) ? matches : unicodeMatch;
+    }
+
+    return or(sql`instr(lower(${column}), ${needle.toLowerCase()})`, unicodeMatch);
+  }
+
+  return or(
+    matchesName('firstName'),
+    matchesName('lastName'),
+    digits && Number.isSafeInteger(Number(needle))
+      ? eq(customers.customerNumber, Number(needle))
+      : undefined
+  );
+}
+
 export function listCustomers(
   db: AppDatabase,
   query = ''
 ): Effect.Effect<CustomerData[], DatabaseFailure> {
   return Effect.gen(function* () {
-    const needle = query.trim();
-    // Turso REGEXP uses Unicode case folding; escape literal input before binding it.
-    const pattern = '(?i)' + needle.replace(regexMetacharacters, '\\$&');
-    const number =
-      customerNumberPattern.test(needle) && Number.isSafeInteger(Number(needle))
-        ? Number(needle)
-        : -1;
     const rows = yield* native(() =>
       db
         .select()
         .from(customers)
-        .where(
-          needle
-            ? sql`coalesce(${customers.firstName}, '') regexp ${pattern} or coalesce(${customers.lastName}, '') regexp ${pattern} or ${customers.customerNumber} = ${number}`
-            : undefined
-        )
+        .where(customerSearch(query.trim()))
         .orderBy(customers.customerNumber, customers.id)
     );
     return rows.map(normalize);
