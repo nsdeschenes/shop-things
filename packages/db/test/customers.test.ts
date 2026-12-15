@@ -10,6 +10,7 @@ import {
   runMigrations,
   createCustomer,
   listCustomers,
+  nextCustomerNumber,
   getCustomer,
   updateCustomer,
   deleteCustomer,
@@ -161,6 +162,51 @@ test('SQL search treats wildcard characters literally and orders by customer num
     expect((await listCustomers(db, '%_'))[0]?.firstName).toBe('100%_');
     expect((await listCustomers(db, String(alice.customerNumber)))[0]?.id).toBe(alice.id);
     expect(await listCustomers(db, 'Alice Smith')).toStrictEqual([]);
+  });
+});
+
+test('numeric searches match exact numbers and literal digits in either name', async () => {
+  await fixture(async ({db}) => {
+    await db.run(
+      `insert into customers (customerNumber, firstName, lastName) values
+        (12, 'Twelve', null), (123, null, 'Other'), (2, 'Studio 0123', null),
+        (4, null, 'Team 12'), (5, '9007199254740992', null)`
+    );
+    expect((await listCustomers(db, '12')).map(row => row.customerNumber)).toEqual([
+      2, 4, 12,
+    ]);
+    expect((await listCustomers(db, ' 012 ')).map(row => row.customerNumber)).toEqual([
+      2, 12,
+    ]);
+    expect(await listCustomers(db, '9007199254740992')).toMatchObject([
+      {customerNumber: 5},
+    ]);
+  });
+});
+
+test('Unicode case folding works in both directions across the ASCII boundary', async () => {
+  await fixture(async ({db}) => {
+    const plain = await createCustomer(db, {firstName: 'Kevin', lastName: 'Smith'});
+    const unicode = await createCustomer(db, {firstName: 'Kevin', lastName: 'ſmith'});
+    for (const query of ['kevin', 'KEVIN', 'smith', 'ſMITH']) {
+      expect(await listCustomers(db, query)).toEqual([plain, unicode]);
+    }
+  });
+});
+
+test('number previews follow the first gap without reserving it', async () => {
+  await fixture(async ({db}) => {
+    expect(await nextCustomerNumber(db)).toBe(1);
+    await db.run(
+      `insert into customers (customerNumber, firstName) values
+        (3, 'Three'), (1, 'One'), (9007199254740991, 'Maximum')`
+    );
+    expect(await nextCustomerNumber(db)).toBe(2);
+    expect((await createCustomer(db, {firstName: 'Two'})).customerNumber).toBe(2);
+    expect(await nextCustomerNumber(db)).toBe(4);
+    await db.run('delete from customers where customerNumber = 1');
+    expect(await nextCustomerNumber(db)).toBe(1);
+    expect((await createCustomer(db, {firstName: 'Reuse'})).customerNumber).toBe(1);
   });
 });
 

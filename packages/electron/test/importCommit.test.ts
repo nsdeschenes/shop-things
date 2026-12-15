@@ -680,6 +680,47 @@ it('rejects newly matching saved customers without silently adding an unresolved
   expect(dialog).not.toHaveBeenCalled();
 });
 
+it('reopens every choice when a shared group changes members without changing size', async () => {
+  const f = await setup();
+  const contact = {...values, email: 'shared@example.test'};
+  const saved = success(
+    await f.service.handlers['customers.create']({session: f.session, values: contact})
+  );
+  const initial = await f.prepare([
+    {customerNumber: 9, ...contact},
+    {customerNumber: 10, ...contact},
+  ]);
+  const args = {session: f.session, importId: initial.importId};
+  success(
+    await f.service.handlers['imports.resolve']({...args, recordNumber: 1, choice: 'add'})
+  );
+  success(
+    await f.service.handlers['imports.resolve']({
+      ...args,
+      recordNumber: 2,
+      choice: 'skip',
+    })
+  );
+
+  success(
+    await f.service.handlers['customers.update']({
+      reference: saved.reference,
+      changes: {email: ''},
+    })
+  );
+  success(
+    await f.service.handlers['customers.create']({session: f.session, values: contact})
+  );
+
+  const result = success(await f.service.handlers['imports.commit'](args));
+  if (result.kind !== 'changed') {
+    throw new Error('Expected a revised review');
+  }
+
+  expect(result.review.matchGroups[0]?.targets).toHaveLength(3);
+  expect(result.review.rows.map(row => row.choice)).toEqual(['unresolved', 'unresolved']);
+});
+
 it('rolls back a later insert failure, keeps the successful backup, and retries the retained review', async () => {
   const f = await setup();
   const review = await f.prepare();

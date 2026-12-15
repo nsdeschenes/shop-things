@@ -1,4 +1,4 @@
-import {and, eq, sql} from 'drizzle-orm';
+import {and, eq, inArray, or, sql} from 'drizzle-orm';
 import {Effect} from 'effect';
 
 import type {AppDatabase} from './database.js';
@@ -82,6 +82,8 @@ export interface CustomerRevision {
 const decimalMoneyPattern = /^-?\d+(?:\.\d{1,2})?$/;
 const minusPattern = /^-/;
 const customerNumberPattern = /^\d+$/;
+const ascii = /^\p{ASCII}+$/u;
+const foldsToAscii = /^\p{ASCII}+$/iu;
 const regexMetacharacters = /[.*+?^${}()|[\]\\]/g;
 
 function moneyCents(value: unknown): bigint {
@@ -235,27 +237,51 @@ function translateError(error: DatabaseFailure): DatabaseFailure {
   return error;
 }
 
+function customerSearch(needle: string) {
+  if (!needle) {
+    return undefined;
+  }
+
+  const digits = customerNumberPattern.test(needle);
+  const pattern = '(?i)' + needle.replace(regexMetacharacters, '\\$&');
+
+  function matchesName(field: 'firstName' | 'lastName') {
+    const column = customers[field];
+    if (digits) {
+      return sql`instr(${column}, ${needle})`;
+    }
+
+    // Turso LOWER folds ASCII only. Reserve the expensive Unicode REGEXP for
+    // names whose UTF-8 byte count differs from their character count.
+    const matches = sql`${column} regexp ${pattern}`;
+    const unicodeMatch = and(sql`octet_length(${column}) <> length(${column})`, matches);
+    if (!ascii.test(needle)) {
+      // Some non-ASCII queries (e.g. K and ſ) also match entirely ASCII names.
+      return foldsToAscii.test(needle) ? matches : unicodeMatch;
+    }
+
+    return or(sql`instr(lower(${column}), ${needle.toLowerCase()})`, unicodeMatch);
+  }
+
+  return or(
+    matchesName('firstName'),
+    matchesName('lastName'),
+    digits && Number.isSafeInteger(Number(needle))
+      ? eq(customers.customerNumber, Number(needle))
+      : undefined
+  );
+}
+
 export function listCustomers(
   db: AppDatabase,
   query = ''
 ): Effect.Effect<CustomerData[], DatabaseFailure> {
   return Effect.gen(function* () {
-    const needle = query.trim();
-    // Turso REGEXP uses Unicode case folding; escape literal input before binding it.
-    const pattern = '(?i)' + needle.replace(regexMetacharacters, '\\$&');
-    const number =
-      customerNumberPattern.test(needle) && Number.isSafeInteger(Number(needle))
-        ? Number(needle)
-        : -1;
     const rows = yield* native(() =>
       db
         .select()
         .from(customers)
-        .where(
-          needle
-            ? sql`coalesce(${customers.firstName}, '') regexp ${pattern} or coalesce(${customers.lastName}, '') regexp ${pattern} or ${customers.customerNumber} = ${number}`
-            : undefined
-        )
+        .where(customerSearch(query.trim()))
         .orderBy(customers.customerNumber, customers.id)
     );
     return rows.map(normalize);
@@ -271,6 +297,30 @@ export function getCustomer(
       db.select().from(customers).where(eq(customers.id, id))
     );
     return row ? normalize(row) : null;
+  });
+}
+
+// The form only previews this value. Creation evaluates it again inside the insert.
+const nextCustomerNumberQuery = sql`
+  select min(candidate) as candidate
+  from (
+    select 1 as candidate
+    union all
+    select customerNumber + 1 from customers where customerNumber >= 1
+  )
+  where candidate not in (select customerNumber from customers where customerNumber is not null)
+`;
+
+export function nextCustomerNumber(
+  db: AppDatabase
+): Effect.Effect<number, DatabaseFailure> {
+  return native(async () => {
+    const row = await db.get<{candidate: number}>(nextCustomerNumberQuery);
+    if (!row) {
+      throw new Error('Customer number query returned no row');
+    }
+
+    return row.candidate;
   });
 }
 
@@ -290,7 +340,7 @@ export function createCustomer(
             .values({
               ...customerDefaults,
               ...parsed,
-              customerNumber: sql`(select min(candidate) from (select 1 as candidate union all select customerNumber + 1 from customers where customerNumber >= 1) where candidate not in (select customerNumber from customers where customerNumber is not null))`,
+              customerNumber: sql`(${nextCustomerNumberQuery})`,
             })
             .returning()
         );
@@ -311,6 +361,51 @@ export function createCustomer(
   });
 }
 
+// Keep each multi-row statement below 999 bind parameters, even with every field set.
+const importChunkSize = 50;
+
+function importValues(value: CustomerChanges) {
+  const parsed = validate(value, false);
+  requireName(value);
+  if (value.customerNumber === undefined) {
+    throw new DatabaseError('VALIDATION', 'An import customer number is required');
+  }
+
+  return {...customerDefaults, ...parsed, customerNumber: value.customerNumber};
+}
+
+function importChunk(db: AppDatabase, values: CustomerChanges[]) {
+  return Effect.gen(function* () {
+    const rows = yield* attempt(() => values.map(importValues));
+    const inserted = yield* native(() =>
+      db.insert(customers).values(rows).returning({id: customers.id})
+    );
+    if (inserted.length !== rows.length) {
+      return yield* attempt(() => {
+        throw new Error('Customer import returned fewer rows than expected');
+      });
+    }
+
+    // Read after triggers have run. Neither RETURNING nor IN guarantees plan order.
+    const ids = inserted.map(row => row.id);
+    const stored = yield* native(() =>
+      db.select().from(customers).where(inArray(customers.id, ids))
+    );
+    const byNumber = new Map(stored.map(row => [row.customerNumber, row]));
+    return yield* attempt(() =>
+      rows.map(({customerNumber}, index) => {
+        const row = byNumber.get(customerNumber);
+        if (!row) {
+          throw new Error('Imported customer was not persisted');
+        }
+
+        verifyMoney(row, values[index]!);
+        return normalize(row);
+      })
+    );
+  });
+}
+
 export function importCustomerBatch(
   db: AppDatabase,
   plan: (saved: CustomerData[]) => CustomerChanges[] | null
@@ -325,40 +420,9 @@ export function importCustomerBatch(
       }
 
       const added: CustomerData[] = [];
-      for (const value of values) {
-        const parsed = yield* attempt(() => validate(value, false));
-        yield* attempt(() => requireName(value));
-        if (value.customerNumber === undefined) {
-          return yield* Effect.fail(
-            new DatabaseError('VALIDATION', 'An import customer number is required')
-          );
-        }
-
-        const customerNumber = value.customerNumber;
-        const [row] = yield* native(() =>
-          db
-            .insert(customers)
-            .values({
-              ...customerDefaults,
-              ...parsed,
-              customerNumber,
-            })
-            .returning()
-        );
-        if (!row) {
-          return yield* attempt(() => {
-            throw new Error('Customer import returned no row');
-          });
-        }
-
-        added.push(
-          yield* persistedCustomer(
-            db,
-            row.id,
-            value,
-            'Imported customer was not persisted'
-          )
-        );
+      for (let offset = 0; offset < values.length; offset += importChunkSize) {
+        const chunk = values.slice(offset, offset + importChunkSize);
+        added.push(...(yield* importChunk(db, chunk)));
       }
 
       return added;

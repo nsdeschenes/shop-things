@@ -223,6 +223,47 @@ test('successful candidates survive the opening scope and failed creation remove
   }
 });
 
+test('imports use bounded batches and return verified customers in plan order', async () => {
+  await fixture(async ({db}) => {
+    const insert = vi.spyOn(db, 'insert');
+    const select = vi.spyOn(db, 'select');
+    const rows = Array.from({length: 103}, (_, index) => ({
+      customerNumber: 103 - index,
+      firstName: `Name ${index}`,
+      balance: `${index}.12`,
+      previousBalance: '-1.05',
+      donate: index % 2 === 0,
+      hasPickup: index % 3 === 0,
+    }));
+
+    const added = await importCustomerBatch(db, () => rows);
+    expect(added).toMatchObject(rows);
+    expect(insert).toHaveBeenCalledTimes(3);
+    // One read for the planner and one post-insert verification per batch.
+    expect(select).toHaveBeenCalledTimes(4);
+    expect(await listCustomers(db)).toEqual(added?.toReversed());
+  });
+});
+
+test('a stored-cent mismatch in a later batch rolls back the entire import', async () => {
+  await fixture(async ({db}) => {
+    await db.run(
+      `create trigger corrupt_import after insert on customers
+       when new.customerNumber = 55
+       begin update customers set balance = new.balance + 0.01 where id = new.id; end`
+    );
+    const rows = Array.from({length: 60}, (_, index) => ({
+      customerNumber: index + 1,
+      firstName: 'Imported',
+      balance: '1.23',
+    }));
+    await expect(importCustomerBatch(db, () => rows)).rejects.toMatchObject({
+      code: 'MONEY_PRECISION',
+    });
+    expect(await listCustomers(db)).toEqual([]);
+  });
+});
+
 test('an import conflict rolls back earlier rows from the same locked plan', async () => {
   await fixture(async ({db}) => {
     await expect(

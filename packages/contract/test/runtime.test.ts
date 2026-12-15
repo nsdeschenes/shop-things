@@ -74,6 +74,7 @@ function makeBridge() {
     },
     customers: {
       list: async () => ({status: 'success', value: [record]}),
+      nextNumber: async () => ({status: 'success', value: 2}),
       get: async () => ({status: 'success', value: record}),
       create: async () => ({status: 'success', value: record}),
       update: async () => ({status: 'success', value: record}),
@@ -178,6 +179,12 @@ test('saved customer responses require a positive safe integer number', () => {
     Number.MAX_SAFE_INTEGER + 1,
     '1',
   ]) {
+    expect(
+      actions['customers.nextNumber'].result.safeParse({
+        status: 'success',
+        value: customerNumber,
+      }).success
+    ).toBe(false);
     expect(
       customerRecordSchema.safeParse({
         ...record,

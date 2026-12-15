@@ -30,7 +30,11 @@ import {
   temporaryPath,
   writeCustomerCsvEffect,
 } from './files.js';
-import {matchCustomerImportRows, summarizeCustomerImport} from './importMatches.js';
+import {
+  matchCustomerImportRows,
+  summarizeCustomerImport,
+  unchangedMatchIds,
+} from './importMatches.js';
 
 export type BackendEffectHandlers = {
   [K in Exclude<keyof ActionHandlers, `telemetry.${string}` | `square.${string}`>]: (
@@ -385,6 +389,10 @@ export class Backend {
             );
           })
         ),
+      'customers.nextNumber': args =>
+        this.ordinary(() =>
+          this.database.nextCustomerNumber(this.requireSession(args.session).db)
+        ),
       'customers.get': args =>
         this.ordinary(() =>
           Effect.gen({self: this}, function* () {
@@ -466,26 +474,7 @@ export class Backend {
     editedRecordNumber?: number
   ): ImportReview {
     const matched = matchCustomerImportRows(review.rows, saved);
-    function signatures(groups: ImportReview['matchGroups']) {
-      return new Map(
-        groups.map(group => [
-          group.id,
-          JSON.stringify([
-            group.reason,
-            group.targets
-              .map(target =>
-                target.kind === 'csv'
-                  ? `csv:${target.recordNumber}`
-                  : `customer:${target.id}`
-              )
-              .sort(),
-          ]),
-        ])
-      );
-    }
-
-    const previousMatches = signatures(review.matchGroups);
-    const currentMatches = signatures(matched.matchGroups);
+    const unchangedGroups = unchangedMatchIds(review.matchGroups, matched.matchGroups);
     return this.finalizeImport(
       {
         ...review,
@@ -504,7 +493,7 @@ export class Backend {
 
           const unchanged =
             row.matches.length === previous.matches.length &&
-            row.matches.every(id => previousMatches.get(id) === currentMatches.get(id));
+            row.matches.every(id => unchangedGroups.has(id));
           return unchanged ? {...row, choice: previous.choice} : row;
         }),
       },

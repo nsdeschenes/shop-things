@@ -208,6 +208,10 @@ test('preview rejects invalid and duplicate number edits without changing saved 
     status: 'success',
     value: {customer: {customerNumber: 10}},
   });
+  expect(await client.customers.nextNumber({session})).toEqual({
+    status: 'success',
+    value: 1,
+  });
   const third = await client.customers.create({session, values});
   expect(third).toMatchObject({
     status: 'success',
