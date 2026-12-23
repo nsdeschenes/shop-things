@@ -651,6 +651,44 @@ it.each([false, true])(
   }
 );
 
+it('retains Skip when the last saved match disappears before commit', async () => {
+  const f = await setup();
+  const contact = {...values, email: 'shared@example.test'};
+  const saved = success(
+    await f.service.handlers['customers.create']({session: f.session, values: contact})
+  );
+  const {importId} = await f.prepare([
+    {customerNumber: 2, ...contact},
+    {customerNumber: 3, ...values, firstName: 'Included'},
+  ]);
+  const args = {session: f.session, importId};
+  success(
+    await f.service.handlers['imports.resolve']({
+      ...args,
+      recordNumber: 1,
+      choice: 'skip',
+    })
+  );
+  success(await f.service.handlers['customers.delete']({reference: saved.reference}));
+
+  const revised = success(await f.service.handlers['imports.commit'](args));
+  if (revised.kind !== 'changed') {
+    throw new Error('Expected a revised review');
+  }
+
+  expect(revised.review.rows[0]).toMatchObject({
+    choice: 'skip',
+    assignedCustomerNumber: null,
+    matches: [],
+  });
+  expect(success(await f.service.handlers['imports.commit'](args))).toMatchObject({
+    kind: 'committed',
+    addedCount: 1,
+    skippedCount: 1,
+  });
+  expect((await f.list()).map(row => row.customer.firstName)).toEqual(['Included']);
+});
+
 it('rejects newly matching saved customers without silently adding an unresolved row', async () => {
   const f = await setup();
   const review = await f.prepare([

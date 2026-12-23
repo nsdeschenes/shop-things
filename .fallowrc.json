@@ -15,7 +15,6 @@
     "packages/contract/test/conformance.ts",
     "packages/electron/scripts/buildPreload.mjs",
     "packages/electron/vitest.smoke.config.ts",
-    "packages/interface/test/acceptance/telemetry-errors.ts",
     "scripts/bump-version.ts",
     "scripts/test/fixtures/acceptance-command.mjs",
     "scripts/test/inspectBuildFixture.ts"
@@ -24,10 +23,6 @@
   "ignoreDependencies": ["fallow-similar-code"],
   "ignoreBinaries": ["dpkg-deb"],
   "ignoreExports": [
-    {
-      "file": "packages/interface/test/acceptance/telemetry-errors.ts",
-      "exports": ["installBrowserWork", "captureFailures"]
-    },
     {"file": "packages/contract/test/conformance.ts", "exports": ["conformance"]},
     {"file": "packages/electron/vitest.smoke.config.ts", "exports": ["default"]},
     {"file": "packages/interface/src/routeTree.gen.ts", "exports": ["RootRouteChildren"]}

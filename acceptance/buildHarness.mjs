@@ -8,7 +8,6 @@ await build({
   entryPoints: {
     'controlled-editor': 'acceptance/controlled-editor.ts',
     'telemetry-client': 'acceptance/telemetry-client.ts',
-    'telemetry-errors': 'packages/interface/test/acceptance/telemetry-errors.ts',
   },
   bundle: true,
   nodePaths: ['packages/interface/node_modules'],

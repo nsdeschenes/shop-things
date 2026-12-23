@@ -11,6 +11,9 @@ import {
   updateCustomerInputSchema,
 } from '@shop-things/contract/schemas';
 
+const digits = /^\d+$/;
+const regexMetacharacters = /[.*+?^${}()|[\]\\]/g;
+
 // One instance per document. Never connect browser preview to native storage.
 export default function createPreviewClient(
   confirmDiscard: () => Promise<boolean> = async () => false
@@ -86,14 +89,15 @@ export default function createPreviewClient(
           return error('STALE_SESSION', 'The preview database changed.');
         }
 
-        const needle = query.trim().toLowerCase();
+        const needle = query.trim();
+        const number = digits.test(needle) ? Number(needle) : null;
+        const name = new RegExp(needle.replace(regexMetacharacters, '\\$&'), 'iu');
         const value = customers
           .filter(
             ({customer}) =>
-              !needle ||
-              customer.firstName.toLowerCase().includes(needle) ||
-              customer.lastName.toLowerCase().includes(needle) ||
-              String(customer.customerNumber) === needle
+              name.test(customer.firstName) ||
+              name.test(customer.lastName) ||
+              customer.customerNumber === number
           )
           .toSorted(
             (first, second) =>

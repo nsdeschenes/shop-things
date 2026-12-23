@@ -93,18 +93,19 @@ it('preserves reordered exported text, BOM, quoted commas, quotes and embedded n
   ).toEqual(review);
 });
 
-it('round trips the public 14-column export without database IDs', async () => {
+it.each([true, false])('round trips pickup %s without database IDs', async hasPickup => {
+  const customer = {...values, hasPickup};
   const f = await setup();
   const saved = success(
-    await f.service.handlers['customers.create']({session: f.session, values})
+    await f.service.handlers['customers.create']({session: f.session, values: customer})
   );
   success(await f.service.handlers['exports.csv']({session: f.session}));
   const exported = await readFile(f.choices.csv!, 'utf8');
-  expect(exported.split('\r\n')[0]).toBe(header.map(cell).join(','));
+  expect(exported.split('\r\n')[0]).toBe([...header, 'hasPickup'].map(cell).join(','));
   const review = success(
     await f.service.handlers['imports.prepare']({session: f.session})
   );
-  expect(review.rows[0]?.values).toEqual(values);
+  expect(review.rows[0]?.values).toEqual(customer);
   expect(review.rows[0]?.sourceCustomerNumber).toBe(saved.customer.customerNumber);
   expect(
     success(await f.service.handlers['customers.list']({session: f.session, query: ''}))
@@ -194,6 +195,26 @@ it.each([
   const review = await f.prepare(csv([{...source, donate: text}]));
   expect(review.status).toBe('ready');
   expect(review.rows[0]?.values.donate).toBe(value);
+});
+
+it('accepts reordered pickup values and rejects invalid or missing cells', async () => {
+  const f = await setup();
+  const columns = ['hasPickup', ...header];
+  const review = await f.prepare(
+    csv(
+      [
+        {...source, hasPickup: '1'},
+        {...source, hasPickup: '0'},
+      ],
+      columns
+    )
+  );
+  expect(review.rows.map(row => row.values.hasPickup)).toEqual([true, false]);
+  const invalid = await f.prepare(csv([{...source, hasPickup: 'yes'}], columns));
+  expect(invalid.diagnostics[0]?.column).toBe('hasPickup');
+  expect((await f.prepare(csv([], columns) + '\n' + ','.repeat(13))).status).toBe(
+    'rejected'
+  );
 });
 
 it('accepts numeric boundaries and valid lexical alternatives', async () => {

@@ -108,6 +108,33 @@ test('cancelled or failed file operations preserve active references and approve
   }
 });
 
+test.each(['-wal', '-shm'])(
+  'restore preserves an existing destination %s file',
+  async suffix => {
+    const f = await fixture();
+    try {
+      const source = f.choices.restoreSource!;
+      const destination = f.choices.restoreDestination!;
+      await writeFile(source, 'backup');
+      await writeFile(source + '-wal', 'backup journal');
+      await writeFile(destination + suffix, 'existing');
+
+      expect(await f.service.handlers['database.restore']()).toMatchObject({
+        status: 'error',
+        error: {
+          code: 'DATABASE_UNAVAILABLE',
+          message: expect.stringContaining('already exists'),
+        },
+      });
+      expect(await readFile(destination + suffix, 'utf8')).toBe('existing');
+      await expect(readFile(destination)).rejects.toMatchObject({code: 'ENOENT'});
+      expect(await readFile(source + '-wal', 'utf8')).toBe('backup journal');
+    } finally {
+      await f.cleanup();
+    }
+  }
+);
+
 test('pending migration restore migrates only the separate writable copy of a read-only source', async () => {
   const participant = protection();
   const f = await fixture({drafts: participant.drafts});

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {constants} from 'node:fs';
-import {chmod, copyFile, rm, stat, writeFile} from 'node:fs/promises';
+import {chmod, copyFile, lstat, rm, stat, writeFile} from 'node:fs/promises';
 import {basename, dirname, join} from 'node:path';
 
 import type {CustomerData} from '@shop-things/db';
@@ -8,7 +8,7 @@ import {Effect, Exit} from 'effect';
 
 import {NativeFailure, native, originalCause} from './effectBoundary.js';
 
-const customerFields = [
+export const legacyCustomerFields = [
   'customerNumber',
   'firstName',
   'lastName',
@@ -24,6 +24,8 @@ const customerFields = [
   'donate',
   'comments',
 ] as const;
+
+export const customerFields = [...legacyCustomerFields, 'hasPickup'] as const;
 
 export function writeCustomerCsvEffect(
   destination: string,
@@ -79,6 +81,20 @@ export function removeDatabaseFileEffect(
   });
 }
 
+async function requireMissingFile(path: string) {
+  try {
+    await lstat(path);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return;
+    }
+
+    throw error;
+  }
+
+  throw Object.assign(new Error('Destination already exists'), {code: 'EEXIST'});
+}
+
 export function copyBackupEffect(
   source: string,
   destination: string
@@ -88,6 +104,9 @@ export function copyBackupEffect(
       throw new Error('The backup must be a file');
     }
 
+    // Opening a copy next to an unrelated journal can replay or remove that journal.
+    yield* native(() => requireMissingFile(destination + '-wal'));
+    yield* native(() => requireMissingFile(destination + '-shm'));
     yield* native(() => copyFile(source, destination, constants.COPYFILE_EXCL));
     const copied = yield* Effect.exit(
       Effect.gen(function* () {
@@ -106,7 +125,8 @@ export function copyBackupEffect(
       })
     );
     if (Exit.isFailure(copied)) {
-      yield* removeDatabaseFileEffect(destination);
+      // A failed exclusive journal copy never gives us ownership of the other file.
+      yield* native(() => rm(destination, {force: true}));
       return yield* Effect.failCause(copied.cause);
     }
   }).pipe(Effect.uninterruptible);

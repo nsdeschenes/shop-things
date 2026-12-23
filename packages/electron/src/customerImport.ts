@@ -6,24 +6,11 @@ import type {ImportReview, ImportRow} from '@shop-things/contract';
 import {Effect, Exit} from 'effect';
 
 import {NativeFailure, native} from './effectBoundary.js';
+import {customerFields, legacyCustomerFields} from './files.js';
 
-const fields = [
-  'customerNumber',
-  'firstName',
-  'lastName',
-  'address',
-  'city',
-  'province',
-  'postalCode',
-  'phone',
-  'email',
-  'stock',
-  'balance',
-  'previousBalance',
-  'donate',
-  'comments',
-] as const;
-type CsvRecord = Record<(typeof fields)[number], string>;
+type CsvRecord = Record<(typeof legacyCustomerFields)[number], string> & {
+  hasPickup?: string;
+};
 
 const digitsPattern = /^\d+$/;
 const moneyPattern = /^-?\d+(?:\.\d{1,2})?$/;
@@ -203,6 +190,19 @@ function reviewRecords(review: ImportReview, header: string[], records: string[]
       return value;
     }
 
+    function booleanField(column: 'donate' | 'hasPickup') {
+      const value = source[column];
+      if (value === undefined) {
+        return false;
+      }
+
+      if (!['true', 'false', '1', '0'].includes(value)) {
+        diagnostic(column, 'Use exactly true, false, 1, or 0.');
+      }
+
+      return value === 'true' || value === '1';
+    }
+
     if (!source.firstName.trim() && !source.lastName.trim()) {
       diagnostic('firstName', 'Enter a first or last name.');
     }
@@ -211,9 +211,6 @@ function reviewRecords(review: ImportReview, header: string[], records: string[]
     const stock = integer('stock') ?? 0;
     const balance = money('balance');
     const previousBalance = money('previousBalance');
-    if (!['true', 'false', '1', '0'].includes(source.donate)) {
-      diagnostic('donate', 'Use exactly true, false, 1, or 0.');
-    }
 
     const values: ImportRow['values'] = {
       firstName: source.firstName,
@@ -228,8 +225,8 @@ function reviewRecords(review: ImportReview, header: string[], records: string[]
       stock,
       balance,
       previousBalance,
-      donate: source.donate === 'true' || source.donate === '1',
-      hasPickup: false,
+      donate: booleanField('donate'),
+      hasPickup: booleanField('hasPickup'),
     };
     if (invalid) {
       review.invalidRecordCount++;
@@ -299,12 +296,13 @@ export function readCustomerImportEffect(
       return review;
     }
 
+    const fields = header.includes('hasPickup') ? customerFields : legacyCustomerFields;
     if (
       header.length !== fields.length ||
       fields.some(field => !header.includes(field))
     ) {
       return reject(
-        'Use each of the 14 exported column names exactly once, without changing case or adding spaces.',
+        'Use each exported column name exactly once. Only hasPickup may be omitted.',
         null,
         'header'
       );
@@ -317,7 +315,10 @@ export function readCustomerImportEffect(
     review.sourceRecordCount = records.length;
     const malformed = records.findIndex(record => record.length !== fields.length);
     if (malformed !== -1) {
-      return reject('Each customer record must contain exactly 14 cells.', malformed + 1);
+      return reject(
+        `Each customer record must contain exactly ${fields.length} cells.`,
+        malformed + 1
+      );
     }
 
     reviewRecords(review, header, records);
