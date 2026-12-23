@@ -12,6 +12,8 @@ hooks = [
     "**/*.tsx",
     "**/*.ts",
   ] } },
+  { id = "fallow", name = "Fallow audit", language = "system", entry = "pnpm exec fallow audit --staged --gate new-only", pass_filenames = false, always_run = true },
+  { id = "tla", name = "TLA model checks", language = "system", entry = "pnpm run check:tla", pass_filenames = false, always_run = true },
   { id = "format", name = "format", language = "system", entry = "pnpm run fmt", files = { glob = [
     "**/*.tsx",
     "**/*.ts",

@@ -106,12 +106,22 @@ the default `pnpm test` still includes package and script tests locally.
 Run `pnpm lint` to check source and tests, including the companion testing lint
 rules, and `pnpm fmt:check` to check formatting.
 The **Desktop application** checks job runs formatting, lint, typecheck, React
-Doctor, and Fallow in parallel.
+Doctor, the Fallow audit, and TLA model checks in parallel.
 It runs for Electron, its shipped interface/database/contract packages, acceptance
-code, or shared build configuration changes. Root script-test-only changes and
+code, TLA models, or shared build configuration changes. Root script-test-only changes and
 root documentation changes skip the desktop workflow.
 
 ## Code hygiene
+
+Run `pnpm pre-commit:install` to install the Git hook or `pnpm pre-commit:run` to
+check a staged change. Prek runs `pnpm fallow audit --staged --gate new-only`
+against the Git index and `pnpm run check:tla` for the full model suite.
+
+The [TLA-ts models](tla/) check bounded inputs and event sequences. Some import
+application helpers directly. Others check results collected from fresh desktop
+and preview fixtures. The concurrency, reload, restore, and selection models
+describe the expected transitions independently of the app. Update those models
+when the corresponding workflows change.
 
 Run `pnpm fallow` from the workspace root for dead code, dependency hygiene,
 duplication, complexity, and import boundaries. Run `pnpm doctor` for React

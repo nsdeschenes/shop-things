@@ -22,6 +22,7 @@
     "pre-commit:install": "prek install",
     "test": "node --experimental-strip-types scripts/test.ts",
     "test:scripts": "tsc -p scripts/tsconfig.test.json && vitest run --config scripts/vitest.config.ts",
+    "check:tla": "tsc -p tla/tsconfig.json && tsx --tsconfig tla/tsconfig.json tla/check.ts",
     "typecheck": "node --experimental-strip-types scripts/typecheck.ts",
     "test:watch": "node --experimental-strip-types scripts/test-watch.ts",
     "prepare:backend": "node --experimental-strip-types scripts/prepare.ts",
@@ -48,6 +49,8 @@
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
+    "tla": "0.0.24",
+    "tsx": "4.23.16",
     "typescript": "^7",
     "vitest": "^5.1.2"
   },
