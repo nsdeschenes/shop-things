@@ -8,7 +8,7 @@ import {Effect, Exit} from 'effect';
 
 import {NativeFailure, native, originalCause} from './effectBoundary.js';
 
-const customerFields = [
+export const legacyCustomerFields = [
   'customerNumber',
   'firstName',
   'lastName',
@@ -24,6 +24,8 @@ const customerFields = [
   'donate',
   'comments',
 ] as const;
+
+export const customerFields = [...legacyCustomerFields, 'hasPickup'] as const;
 
 export function writeCustomerCsvEffect(
   destination: string,

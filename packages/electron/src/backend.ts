@@ -485,10 +485,11 @@ export class Backend {
             return {...row, choice: 'unresolved'};
           }
 
-          if (editedRecordNumber !== undefined && !row.matches.length) {
-            if (previous.choice === 'unresolved' || previous.choice === 'skip') {
-              return {...row, choice: previous.choice};
-            }
+          if (
+            !row.matches.length &&
+            (previous.choice === 'unresolved' || previous.choice === 'skip')
+          ) {
+            return {...row, choice: previous.choice};
           }
 
           const unchanged =
