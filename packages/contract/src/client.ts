@@ -305,7 +305,7 @@ function isBridge(value: unknown): value is ShopThingsBridge {
   const groups = {
     telemetry: ['status', 'save'],
     square: ['status', 'save', 'listAppointments'],
-    customers: ['list', 'get', 'create', 'update', 'delete'],
+    customers: ['list', 'nextNumber', 'get', 'create', 'update', 'delete'],
     database: [
       'status',
       'retry',

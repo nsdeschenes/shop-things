@@ -208,6 +208,14 @@ test('saved customer responses require a positive safe integer number', () => {
   ).toBe(false);
 });
 
+test('rejects a bridge missing the customer number lookup', () => {
+  const {bridge} = makeBridge();
+  vi.stubGlobal('window', {
+    shopThings: {...bridge, customers: {...bridge.customers, nextNumber: undefined}},
+  });
+  expect(() => getClient()).toThrow(unavailableBridge);
+});
+
 test('named calls preserve outcomes and contain rejected or malformed transport', async () => {
   const {bridge} = makeBridge();
   const client = createClient(bridge);

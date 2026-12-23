@@ -130,6 +130,27 @@ test('preview searches names case-insensitively, treats punctuation literally, a
   expect(await list('missing')).toEqual([]);
 });
 
+test('preview matches decimal numbers and literal digits like desktop search', async () => {
+  const list = await previewNames(['Anne', 'Smith', 'Studio 01']);
+  expect(await list(' 01 ')).toEqual(['Anne', 'Studio 01']);
+  expect(await list('0002')).toEqual(['Smith']);
+  expect(await list('1.0')).toEqual([]);
+  expect(await list('1e0')).toEqual([]);
+});
+
+test('preview folds Unicode names in both directions and keeps queries literal', async () => {
+  const list = await previewNames(['Smith', 'ſmith', 'Kevin', 'Kevin', '[x].*']);
+  for (const query of ['smith', 'ſMITH']) {
+    expect(await list(query)).toEqual(['Smith', 'ſmith']);
+  }
+
+  for (const query of ['kevin', 'KEVIN']) {
+    expect(await list(query)).toEqual(['Kevin', 'Kevin']);
+  }
+
+  expect(await list('[x].*')).toEqual(['[x].*']);
+});
+
 test('preview orders by numeric customer number rather than name', async () => {
   const names = [
     'Zoe',
