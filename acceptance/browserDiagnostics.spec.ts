@@ -135,17 +135,27 @@ test('native browser diagnostics and error capture retain SDK fidelity without p
     });
     await page.reload();
     await expect(page.getByRole('heading', {name: 'Set Up Your Database'})).toBeVisible();
-    await page.locator('#acceptance-layout-spacer').evaluate(async spacer => {
-      function afterPaint() {
-        return new Promise<void>(resolve => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    // Navigation finalizes CLS. Give the browser a painted baseline and wait for
+    // a shift that counts toward CLS before clicking Settings.
+    await page.waitForFunction(
+      () => performance.getEntriesByName('first-contentful-paint', 'paint').length > 0
+    );
+    const spacer = page.locator('#acceptance-layout-spacer');
+    await spacer.evaluate(element => {
+      const observer = new PerformanceObserver(list => {
+        const shifted = list.getEntries().some(entry => {
+          const {hadRecentInput, value} = entry.toJSON();
+          return hadRecentInput === false && value > 0;
         });
-      }
-
-      await afterPaint();
-      (spacer as HTMLElement).style.height = '120px';
-      await afterPaint();
+        if (shifted) {
+          observer.disconnect();
+          element.setAttribute('data-shifted', 'true');
+        }
+      });
+      observer.observe({type: 'layout-shift'});
+      (element as HTMLElement).style.height = '120px';
     });
+    await expect(spacer).toHaveAttribute('data-shifted', 'true');
     const runtime = await page.evaluate(() => ({
       userAgent: navigator.userAgent,
       longFrame: PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'),
