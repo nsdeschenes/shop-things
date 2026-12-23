@@ -713,9 +713,7 @@ export class Backend {
         lease =>
           Effect.gen(function* () {
             lease?.assertCurrent();
-            const scheduled = scheduleReload();
-            lease?.finish('committed');
-            yield* native(() => Promise.resolve(scheduled));
+            yield* native(() => Promise.resolve(scheduleReload()));
             return {reloaded: true as const};
           }),
         true
@@ -1035,9 +1033,7 @@ export class Backend {
           yield* this.writeSettings(path);
           const checked = yield* Effect.exit(Effect.sync(() => lease?.assertCurrent()));
           if (Exit.isFailure(checked)) {
-            if (this.state.selectedPath) {
-              yield* this.writeSettings(this.state.selectedPath);
-            }
+            yield* this.writeSettings(this.state.selectedPath);
 
             return yield* Effect.failCause(checked.cause);
           }
@@ -1087,7 +1083,7 @@ export class Backend {
     }).pipe(Effect.uninterruptible);
   }
 
-  private writeSettings(path: string): Effect.Effect<void, BackendFailure> {
+  private writeSettings(path: string | null): Effect.Effect<void, BackendFailure> {
     return (
       this.options.settings.writeEffect?.(path) ??
       native(() => this.options.settings.write(path))

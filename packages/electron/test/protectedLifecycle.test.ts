@@ -243,6 +243,41 @@ test('pending close blocks admissions, waits active work, then aborts or closes 
   }
 });
 
+test.each(['database.open', 'database.restore'] as const)(
+  '%s forgets a failed first selection when the editor disappears during persistence',
+  async action => {
+    const drafts = new DraftCoordinator();
+    const participant = simulatedEditor(drafts);
+    const f = await fixture({drafts});
+    const service = new ActionService({
+      ...f.options,
+      settings: {
+        read: () => f.settings.read(),
+        write: async path => {
+          await f.settings.write(path);
+          participant.unregister();
+        },
+      },
+    });
+    try {
+      f.choices.open = f.choices.restoreSource;
+      const candidate = await createDatabase(f.choices.open!, {migrationsFolder});
+      candidate.close();
+      participant.edit();
+      expect(await service.handlers[action]()).toMatchObject({status: 'error'});
+      expect(service.status().selectedPath).toBeNull();
+      expect(await f.settings.read()).toBeNull();
+      expect(participant.editor.draft).toBe('unsaved');
+      await f.service.start();
+      expect(f.service.status()).toMatchObject({available: false, selectedPath: null});
+    } finally {
+      service.closeUnprotected();
+      participant.unregister();
+      await f.cleanup();
+    }
+  }
+);
+
 test('document replacement during candidate migration closes candidate and preserves the active session', async () => {
   const drafts = new DraftCoordinator();
   const participant = simulatedEditor(drafts);
@@ -380,6 +415,34 @@ test('guarded reload preserves database/session and aborted scheduling retains d
     expect(reloads).toBe(1);
     expect(f.service.status()).toEqual(state);
     expect(participant.editor.resolutions.at(-1)?.outcome).toBe('committed');
+  } finally {
+    participant.unregister();
+    await f.cleanup();
+  }
+});
+
+test('a rejected reload promise aborts the lease without clearing the draft', async () => {
+  const drafts = new DraftCoordinator();
+  const participant = simulatedEditor(drafts);
+  const f = await fixture({drafts});
+  try {
+    participant.edit();
+    const scheduling = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const reload = f.service.requestReload(() => {
+      started.resolve();
+      return scheduling.promise;
+    });
+    await started.promise;
+    const whilePending = participant.editor.frozen;
+    scheduling.reject(new Error('Could not schedule reload'));
+    expect(await reload).toMatchObject({status: 'error'});
+    expect(whilePending).toBe(true);
+    expect(participant.editor).toMatchObject({
+      draft: 'unsaved',
+      frozen: false,
+      resolutions: [{outcome: 'aborted'}],
+    });
   } finally {
     participant.unregister();
     await f.cleanup();

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {dirname, isAbsolute} from 'node:path';
 
 import {Effect, Exit} from 'effect';
@@ -9,9 +9,9 @@ import {withTemporaryFileEffect} from './files.js';
 
 export interface DatabaseSettings {
   read(): Promise<string | null>;
-  write(path: string): Promise<void>;
+  write(path: string | null): Promise<void>;
   readEffect?(): Effect.Effect<string | null, NativeFailure>;
-  writeEffect?(path: string): Effect.Effect<void, NativeFailure>;
+  writeEffect?(path: string | null): Effect.Effect<void, NativeFailure>;
 }
 
 function parseRememberedPath(json: string): string {
@@ -35,7 +35,7 @@ export class FileDatabaseSettings implements DatabaseSettings {
   read(): Promise<string | null> {
     return runBoundary(this.readEffect());
   }
-  write(path: string): Promise<void> {
+  write(path: string | null): Promise<void> {
     return runBoundary(this.writeEffect(path));
   }
 
@@ -55,7 +55,11 @@ export class FileDatabaseSettings implements DatabaseSettings {
     });
   }
 
-  writeEffect(path: string): Effect.Effect<void, NativeFailure> {
+  writeEffect(path: string | null): Effect.Effect<void, NativeFailure> {
+    if (path === null) {
+      return native(() => rm(this.settingsPath, {force: true}));
+    }
+
     return Effect.gen({self: this}, function* () {
       yield* native(() => mkdir(dirname(this.settingsPath), {recursive: true}));
       const temporary = `${this.settingsPath}.${randomUUID()}.tmp`;

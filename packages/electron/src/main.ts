@@ -1,4 +1,5 @@
 import {dirname, join} from 'node:path';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {app, BrowserWindow, ipcMain, Menu, dialog, safeStorage} from 'electron';
@@ -165,20 +166,13 @@ async function reloadWindow(win: BrowserWindow) {
   }
 
   const result = await telemetry.phase('application.reload', () =>
-    backend.requestReload(() => {
+    backend.requestReload(async () => {
+      await nextTurn();
       if (win.isDestroyed() || win.webContents.isDestroyed()) {
         throw new Error('The renderer is unavailable.');
       }
 
-      return new Promise<void>(resolve => {
-        setImmediate(() => {
-          if (!win.isDestroyed()) {
-            win.webContents.reload();
-          }
-
-          resolve();
-        });
-      });
+      win.webContents.reload();
     })
   );
   if (result.status === 'error') {
