@@ -1,4 +1,4 @@
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {readFile, rm, writeFile} from 'node:fs/promises';
 
 import {expect, test} from 'vitest';
 
@@ -8,7 +8,7 @@ import type {BuildFixture} from './buildFixture.ts';
 const forbiddenPreloadImport = /Backend code entered the preload bundle/;
 const prohibitedDependency = /Prohibited contract dependency/;
 
-test('direct Electron builds prepare dependencies, reproduce preloads and clean up after failure', async ({
+test('direct Electron builds prepare dependencies, enforce browser boundaries and clean up failed preloads', async ({
   signal,
 }) => {
   await withBuildFixture(
@@ -25,6 +25,7 @@ test('direct Electron builds prepare dependencies, reproduce preloads and clean 
       await readFile(fixture.path('packages/electron/dist/main.js'));
       await readFile(fixture.path('packages/db/dist/index.d.ts'));
       await verifyPreloadBytes(fixture);
+      await verifyBrowserDependencies(fixture);
       await verifyFailedBuild(fixture);
     },
     {signal}
@@ -64,26 +65,15 @@ async function verifyFailedBuild(fixture: BuildFixture) {
   }
 }
 
-test('dependency inspection rejects backend imports in the browser contract', async ({
-  signal,
-}) => {
-  await withBuildFixture(
-    'browser-dependencies',
-    async fixture => {
-      await fixture.pnpm(['--filter', '@shop-things/contract', 'build']);
-      await mkdir(fixture.path('packages/electron/dist'), {recursive: true});
-      await fixture.nodeFile('packages/electron/scripts/buildPreload.mjs', [], {
-        cwd: 'packages/electron',
-      });
-      await fixture.nodeFile('scripts/test/inspectBuildFixture.ts');
-      const manifestPath = fixture.path('packages/contract/package.json');
-      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-      manifest.dependencies['@shop-things/db'] = 'workspace:*';
-      await writeFile(manifestPath, JSON.stringify(manifest));
-      await expect(
-        fixture.nodeFile('scripts/test/inspectBuildFixture.ts')
-      ).rejects.toThrow(prohibitedDependency);
-    },
-    {signal}
-  );
-});
+async function verifyBrowserDependencies(fixture: BuildFixture) {
+  const inspect = 'scripts/test/inspectBuildFixture.ts';
+  await fixture.nodeFile(inspect);
+  const manifestPath = fixture.path('packages/contract/package.json');
+  const original = await readFile(manifestPath);
+  const manifest = JSON.parse(original.toString());
+  manifest.dependencies['@shop-things/db'] = 'workspace:*';
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await expect(fixture.nodeFile(inspect)).rejects.toThrow(prohibitedDependency);
+  // The subsequent build must fail only because of the forbidden preload import.
+  await writeFile(manifestPath, original);
+}
