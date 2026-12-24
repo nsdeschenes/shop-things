@@ -17,7 +17,8 @@
     "packages/electron/vitest.smoke.config.ts",
     "scripts/bump-version.ts",
     "scripts/test/fixtures/acceptance-command.mjs",
-    "scripts/test/inspectBuildFixture.ts"
+    "scripts/test/inspectBuildFixture.ts",
+    "tla/**/*.tla.ts"
   ],
   "includeEntryExports": true,
   "ignoreDependencies": ["fallow-similar-code"],
@@ -25,7 +26,8 @@
   "ignoreExports": [
     {"file": "packages/contract/test/conformance.ts", "exports": ["conformance"]},
     {"file": "packages/electron/vitest.smoke.config.ts", "exports": ["default"]},
-    {"file": "packages/interface/src/routeTree.gen.ts", "exports": ["RootRouteChildren"]}
+    {"file": "packages/interface/src/routeTree.gen.ts", "exports": ["RootRouteChildren"]},
+    {"file": "tla/**/*.tla.ts", "exports": ["*"]}
   ],
   "workspaces": {
     "settings": {
