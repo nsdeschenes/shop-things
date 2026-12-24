@@ -23,3 +23,10 @@ This is a multi-context repo; use the root map to find relevant package context 
 ### Pull request titles
 
 When creating or retitling a PR, follow `docs/agents/pullRequests.md`. Craft uses PR titles for changelog entries and automatic version bumps.
+
+### Verification on shared machines
+
+- During edits, use `pnpm typecheck <package>` and run the affected tests first. For example, after `pnpm prepare:backend`, run `pnpm --filter @shop-things/interface exec vitest run test/routes/appointments.test.tsx`.
+- Run build, coverage and acceptance commands one at a time in a checkout. They replace shared build outputs. When several agents share a machine, have one run the full suite and share its result for that revision.
+- If tests time out under load, retry the affected files with `--maxWorkers=1` before changing timeouts. Use `VITEST_MAX_WORKERS=1` with wrapper commands such as `pnpm test`.
+- Prek lints staged TypeScript files. Run `pnpm lint` for changes that can affect other files, including shared types and lint configuration. CI retains the full lint check.
