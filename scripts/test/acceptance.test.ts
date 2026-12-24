@@ -99,7 +99,7 @@ async function prepareSourceChecks(scenario: string) {
 }
 
 async function prepareRendererChecks(scenario: string) {
-  execFileSync(process.execPath, [fixture, 'test:renderer'], {
+  execFileSync(process.execPath, [fixture, 'test:renderer:built'], {
     cwd: directory,
     encoding: 'utf8',
     env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
@@ -327,6 +327,9 @@ test('acceptance command reports passed with current-run diagnostics', async () 
   expect(
     report.steps.find((step: {name: string}) => step.name === 'source-tests').command
   ).toEqual(['pnpm', 'test', '--packages-only']);
+  expect(
+    report.steps.find((step: {name: string}) => step.name === 'renderer').command
+  ).toEqual(['pnpm', 'test:renderer:built']);
 });
 
 test('acceptance command reports reused checks with current-run diagnostics', async () => {
