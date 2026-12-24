@@ -14,6 +14,7 @@ let shm: FileState = 'absent';
 let main: FileState = 'absent';
 let hadWal = false;
 let hadShm = false;
+let lateWal = false;
 let sourceWal = false;
 let candidateFailed = false;
 
@@ -53,6 +54,13 @@ export function copyExclusive() {
 export function setPermissions(ok: boolean) {
   if (phase === 'chmod') {
     phase = ok ? 'journal' : 'cleanup';
+  }
+}
+
+export function competingJournalAppears() {
+  if (phase === 'journal' && sourceWal && wal === 'absent') {
+    wal = 'existing';
+    lateWal = true;
   }
 }
 
@@ -100,4 +108,8 @@ export function preservePriorFiles() {
 
 export function failedCopyRemoved() {
   return phase !== 'failed' || main === 'absent';
+}
+
+export function preserveCompetingJournal() {
+  return !lateWal || (wal === 'existing' && phase !== 'success');
 }
