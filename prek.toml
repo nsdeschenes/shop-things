@@ -8,7 +8,7 @@ hooks = [{ id = "trailing-whitespace" }]
 [[repos]]
 repo = "local"
 hooks = [
-  { id = "js-lint", name = "js lint", language = "system", entry = "pnpm run lint", pass_filenames = false, files = { glob = [
+  { id = "js-lint", name = "js lint", language = "system", entry = "pnpm run lint", files = { glob = [
     "**/*.tsx",
     "**/*.ts",
   ] } },
