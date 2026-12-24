@@ -20,7 +20,7 @@ export async function testAll({includeScripts = true} = {}) {
     'run',
     ...testReportArguments('contract-tests'),
   ]);
-  await pnpm(['--filter', '@shop-things/contract', 'test:conformance']);
+  // buildAll and testElectron already check the interface and Electron contracts.
   await pnpm(['--filter', '@shop-things/db', 'exec', 'tsc', '-p', 'tsconfig.test.json']);
   await pnpm([
     '--filter',

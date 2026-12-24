@@ -74,7 +74,8 @@ the workspace root. Each suite also writes its own coverage report under its
 package directory. The merged report reconciles function and branch ranges
 when the source and compiled forms map to the same TypeScript code.
 
-The Fallow step adds the advisory report to the CI job summary, including how
+The unit test job runs `pnpm test --packages-only` through `pnpm fallow:coverage`
+so the same run produces the acceptance JSON and V8 coverage. The job summary shows how
 many functions Fallow matched to measured data.
 
 Run mutation testing in the target package so Vitest uses that package's usual

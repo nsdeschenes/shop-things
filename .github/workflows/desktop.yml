@@ -165,18 +165,6 @@ jobs:
                 exit 0
               fi
               exit "$status"
-      - name: Fallow coverage
-        env:
-          FALLOW_TELEMETRY_DISABLED: '1'
-        run: |
-          coverage_report="$RUNNER_TEMP/fallow-coverage.json"
-          pnpm fallow:coverage --format json --output-file "$coverage_report"
-          pnpm fallow report --from "$coverage_report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
-          jq -er '
-            .summary
-            | select(.istanbul_matched != null and .istanbul_total != null)
-            | "\n**Measured coverage attribution.** Fallow matched \(.istanbul_matched) of \(.istanbul_total) functions to Istanbul data (model \(.coverage_model))."
-          ' "$coverage_report" >> "$GITHUB_STEP_SUMMARY"
 
   unit-tests:
     name: Unit tests
@@ -184,6 +172,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:
@@ -200,9 +191,18 @@ jobs:
         run: |
           echo "ACCEPTANCE_REPORT_DIR=$RUNNER_TEMP/shop-things-acceptance" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/shop-things-acceptance"
-      - name: Run package unit tests and record the checked commit
+      - name: Run package unit tests and report Fallow coverage
+        env:
+          FALLOW_TELEMETRY_DISABLED: '1'
         run: |
-          pnpm test --packages-only
+          coverage_report="$RUNNER_TEMP/fallow-coverage.json"
+          pnpm fallow:coverage --format json --output-file "$coverage_report"
+          pnpm fallow report --from "$coverage_report" --format github-summary >> "$GITHUB_STEP_SUMMARY"
+          jq -er '
+            .summary
+            | select(.istanbul_matched != null and .istanbul_total != null)
+            | "\n**Measured coverage attribution.** Fallow matched \(.istanbul_matched) of \(.istanbul_total) functions to Istanbul data (model \(.coverage_model))."
+          ' "$coverage_report" >> "$GITHUB_STEP_SUMMARY"
           git rev-parse HEAD > "$ACCEPTANCE_REPORT_DIR/source-checks.commit"
       - uses: actions/upload-artifact@v7.0.2
         with:
