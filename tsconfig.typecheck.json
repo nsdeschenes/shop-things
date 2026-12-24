@@ -6,6 +6,8 @@
       "@shop-things/contract": ["./packages/contract/src/index.ts"],
       "@shop-things/contract/client": ["./packages/contract/src/client.ts"],
       "@shop-things/contract/schemas": ["./packages/contract/src/schemas.ts"],
+      "@shop-things/contract/monitoring": ["./packages/contract/src/monitoring.ts"],
+      "@shop-things/db/effect": ["./packages/db/src/effect.ts"],
       "@shop-things/db": ["./packages/db/src/index.ts"]
     }
   },
