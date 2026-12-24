@@ -1,6 +1,4 @@
-import {join} from 'node:path';
-
-import {pnpm, root, runIfMain} from './workspace.ts';
+import {runIfMain, runTypeScript} from './workspace.ts';
 
 const projects = {
   contract: ['tsconfig.typecheck.json'],
@@ -20,23 +18,35 @@ function isPackage(name: string): name is Package {
 }
 
 async function typecheck(packages: Package[]) {
-  const results = await Promise.allSettled(
-    packages.flatMap(name =>
-      projects[name].map(project =>
-        pnpm(['exec', 'tsc', '--noEmit', '-p', project], {
-          cwd: join(root, name === 'scripts' ? 'scripts' : `packages/${name}`),
-        }).catch(error => {
-          throw new Error(`Type checking ${name}/${project} failed`, {cause: error});
-        })
-      )
-    )
+  const pending = packages.flatMap(name =>
+    projects[name].map(project => ({name, project}))
   );
-  const failures = results.filter(result => result.status === 'rejected');
+  const failures: Error[] = [];
+
+  async function worker() {
+    for (let task = pending.shift(); task; task = pending.shift()) {
+      const {name, project} = task;
+      const directory = name === 'scripts' ? './' : `../packages/${name}/`;
+      const config = new URL(directory + project, import.meta.url);
+      try {
+        await runTypeScript(config.href, [
+          '--noEmit',
+          '--incremental',
+          '--tsBuildInfoFile',
+          `node_modules/.cache/typecheck/${project}.tsbuildinfo`,
+          '-p',
+          project,
+        ]);
+      } catch (cause) {
+        failures.push(new Error(`Type checking ${name}/${project} failed`, {cause}));
+      }
+    }
+  }
+
+  // Each TypeScript compiler already uses multiple cores.
+  await Promise.all([worker(), worker()]);
   if (failures.length) {
-    throw new AggregateError(
-      failures.map(result => result.reason),
-      'Type checking failed'
-    );
+    throw new AggregateError(failures, 'Type checking failed');
   }
 }
 

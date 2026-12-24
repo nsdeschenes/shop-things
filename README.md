@@ -64,6 +64,8 @@ source, tests, TypeScript configuration files, and contract conformance in both
 Electron and the interface. All check results are collected before the command
 fails. Workspace imports resolve directly to source, so no generated declarations
 or prior build are required.
+The command runs up to two compilers at a time and caches per-project type
+information under each project’s `node_modules/.cache/typecheck` directory.
 
 Run `pnpm typecheck` inside any package, or select one from the root:
 

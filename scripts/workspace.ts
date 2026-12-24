@@ -10,16 +10,20 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const electronRoot = join(root, 'packages/electron');
 export const requireElectron = createRequire(join(electronRoot, 'package.json'));
 
-export function checkBuildTypes(configUrl: string): Promise<void> {
+export function runTypeScript(configUrl: string, args: string[]): Promise<void> {
   const requirePackage = createRequire(configUrl);
   const compiler = resolve(
     dirname(requirePackage.resolve('typescript/package.json')),
     'bin/tsc'
   );
-  // tsdown's TypeScript 7 declaration generator emits with --noCheck.
-  return runCommand(process.execPath, [compiler, '--noEmit'], {
-    cwd: dirname(requirePackage.resolve('./package.json')),
+  return runCommand(process.execPath, [compiler, ...args], {
+    cwd: dirname(fileURLToPath(configUrl)),
   });
+}
+
+export function checkBuildTypes(configUrl: string): Promise<void> {
+  // tsdown's TypeScript 7 declaration generator emits with --noCheck.
+  return runTypeScript(configUrl, ['--noEmit']);
 }
 
 const pnpmScript = process.env.npm_execpath;
