@@ -117,7 +117,9 @@ root documentation changes skip the desktop workflow.
 
 Run `pnpm pre-commit:install` to install the Git hook or `pnpm pre-commit:run` to
 check a staged change. Prek runs `pnpm fallow audit --staged --gate new-only`
-against the Git index and `pnpm run check:tla` for the full model suite.
+against the Git index. It skips the TLA suite for changes confined to Markdown,
+docs, root scripts, acceptance tests or GitHub configuration. Run `pnpm check:tla`
+to check all models regardless of staged paths.
 
 The [TLA-ts models](tla/) check bounded inputs and event sequences. Some import
 application helpers directly. Others check results collected from fresh desktop
