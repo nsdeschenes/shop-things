@@ -36,6 +36,11 @@ on:
       - '.github/workflows/scripts.yml'
   workflow_dispatch:
 
+# Supersede stale PR runs while keeping every main push and manual run independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

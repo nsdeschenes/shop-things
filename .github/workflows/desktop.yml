@@ -60,6 +60,11 @@ on:
       - '.github/workflows/publish-release.yml'
   workflow_dispatch:
 
+# Supersede stale PR runs while keeping every main push and manual run independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -309,8 +314,8 @@ jobs:
           # Ubuntu 24.04 blocks unprivileged user namespaces for unpacked Electron.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare --user --map-root-user true
-      - name: Install Chromium
-        run: pnpm exec playwright install chromium
+      - name: Install Chromium headless shell
+        run: pnpm exec playwright install --only-shell chromium
       - name: Run renderer shard
         id: renderer
         env:
@@ -444,7 +449,7 @@ jobs:
   linux-arm64:
     name: Linux arm64 build and acceptance
     needs: [install, checks, unit-tests, build, e2e, watcher]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Require all source and acceptance checks to pass
