@@ -33,7 +33,12 @@ export function testReportArguments(name: string) {
   return directory || blobs ? reporters : [];
 }
 
-export async function testElectron(smoke = false, watch = false) {
+// Only the package entry points forward filters. Root and smoke runs stay complete.
+export function packageTestArguments() {
+  return process.argv.slice(process.argv[2] === '--' ? 3 : 2);
+}
+
+export async function testElectron(smoke = false, args: string[] = []) {
   await pnpm(['--filter', 'electron', 'exec', 'tsc', '-p', 'tsconfig.test.json']);
   await pnpm(['--filter', 'electron', 'exec', 'tsc', '-p', 'tsconfig.contract.json']);
   await pnpm([
@@ -41,19 +46,21 @@ export async function testElectron(smoke = false, watch = false) {
     'electron',
     'exec',
     'vitest',
-    ...(watch ? [] : ['run']),
+    'run',
     ...(smoke ? ['--config', 'vitest.smoke.config.ts'] : []),
+    ...args,
     ...testReportArguments(smoke ? 'smoke-tests' : 'electron-tests'),
   ]);
 }
 
-export async function testInterface(watch = false) {
+export async function testInterface(args: string[] = []) {
   await pnpm([
     '--filter',
     '@shop-things/interface',
     'exec',
     'vitest',
-    ...(watch ? [] : ['run']),
+    'run',
+    ...args,
     ...testReportArguments('interface-tests'),
   ]);
 }
