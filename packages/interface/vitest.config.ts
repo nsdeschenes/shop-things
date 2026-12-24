@@ -13,6 +13,8 @@ export default defineConfig({
     react(),
   ],
   test: {
+    // Bound local jsdom memory on shared hosts. CI has a dedicated runner.
+    ...(!process.env.CI && {maxWorkers: 1}),
     environment: 'jsdom',
     setupFiles: ['./test/setup.ts'],
   },
