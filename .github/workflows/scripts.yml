@@ -60,7 +60,8 @@ jobs:
           - name: Lint scripts
             run: pnpm exec oxlint scripts
           - name: Test scripts
-            run: pnpm test:scripts
+            # The typecheck above includes the test sources with the same compiler options.
+            run: pnpm exec vitest run --config scripts/vitest.config.ts
       - name: Retain failed build fixture diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
