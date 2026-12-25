@@ -7,6 +7,7 @@ import type {
 } from '@shop-things/contract';
 import {
   defaultTelemetrySampling,
+  customerNumberQuerySchema,
   createCustomerInputSchema,
   updateCustomerInputSchema,
 } from '@shop-things/contract/schemas';
@@ -84,9 +85,21 @@ export default function createPreviewClient(
 
   const client: Client = {
     customers: {
-      list: async ({session, query}) => {
+      list: async ({session, query, exactNumber}) => {
         if (!current(session)) {
           return error('STALE_SESSION', 'The preview database changed.');
+        }
+
+        if (exactNumber) {
+          const number = customerNumberQuerySchema.safeParse(query);
+          if (!number.success) {
+            return error('VALIDATION', 'Invalid request arguments.');
+          }
+
+          const record = customers.find(
+            value => value.customer.customerNumber === number.data
+          );
+          return {status: 'success', value: record ? [structuredClone(record)] : []};
         }
 
         const needle = query.trim();

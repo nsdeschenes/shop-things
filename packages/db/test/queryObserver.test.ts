@@ -156,6 +156,11 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
       expect(queries[0]?.text).toContain('INSTR');
       expect(queries[0]?.text).not.toContain('private_sentinel');
       queries.length = 0;
+      expect(await listCustomers(handle.db, {customerNumber: 1})).toEqual([customer]);
+      expect(queries).toMatchObject([{operation: 'SELECT', table: 'customers'}]);
+      expect(queries[0]?.text).toContain('"customerNumber" = ?');
+      expect(queries[0]?.text).not.toContain('INSTR');
+      queries.length = 0;
       expect(await updateCustomer(handle.db, customer, {stock: 3})).toMatchObject({
         stock: 3,
       });

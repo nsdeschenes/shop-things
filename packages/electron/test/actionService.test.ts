@@ -99,6 +99,32 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
   }
 });
 
+test('exact customer number lookup excludes name matches and checks the session', async () => {
+  const f = await fixture();
+  try {
+    const handlers = f.service.handlers;
+    const session = success(await handlers['database.create']()).session!;
+    const named = success(
+      await handlers['customers.create']({
+        session,
+        values: {...values, firstName: 'Studio 29'},
+      })
+    );
+    const target = success(await handlers['customers.create']({session, values}));
+    const list = handlers['customers.list'];
+    expect(success(await list({session, query: '2'}))).toEqual([named, target]);
+    const lookup = {session, query: '2', exactNumber: true};
+    expect(success(await list(lookup))).toEqual([target]);
+    expect(success(await list({...lookup, query: '29'}))).toEqual([]);
+    expect(await list({...lookup, session: 'obsolete'})).toMatchObject({
+      status: 'error',
+      error: {code: 'STALE_SESSION'},
+    });
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test('one operation is admitted while status bypasses the gate and internal errors stay safe', async () => {
   const f = await fixture();
   const {promise: pending, resolve: release} = Promise.withResolvers<void>();

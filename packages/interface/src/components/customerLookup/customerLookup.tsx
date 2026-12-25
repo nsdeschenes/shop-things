@@ -1,3 +1,4 @@
+import {customerNumberQuerySchema} from '@shop-things/contract/schemas';
 import * as stylex from '@stylexjs/stylex';
 import {isCancelledError} from '@tanstack/react-query';
 import {useRouter} from '@tanstack/react-router';
@@ -8,21 +9,12 @@ import {
   databaseFileActionsBlocked,
 } from '../../application/availability';
 import type {Application} from '../../application/controller';
-import {customerKeys, customerListOptions} from '../../application/customers';
+import {customerLookupOptions} from '../../application/customers';
 import {spacing} from '../../styles/spacing.stylex';
 import Button from '../button/button';
 import Input from '../input/input';
 
 type LookupState = {status: 'idle'} | {status: 'loading'};
-
-const decimalDigits = /^\d+$/;
-function parseCustomerNumber(input: string): number | undefined {
-  const text = input.trim();
-  const number = Number(text);
-  if (decimalDigits.test(text) && Number.isSafeInteger(number) && number > 0) {
-    return number;
-  }
-}
 
 const styles = stylex.create({
   controls: {gap: spacing.space6, alignItems: 'center', display: 'flex'},
@@ -66,12 +58,13 @@ export default function CustomerLookup({application}: {application: Application}
       return;
     }
 
-    const number = parseCustomerNumber(customerNumber);
-    if (number === undefined) {
+    const parsed = customerNumberQuerySchema.safeParse(customerNumber);
+    if (!parsed.success) {
       reportLookupFailure('Enter a positive whole customer number.');
       return;
     }
 
+    const number = parsed.data;
     const captured = application.captureSession(session);
     function isRelevant() {
       return mounted.current && captured.isCurrent();
@@ -101,15 +94,9 @@ export default function CustomerLookup({application}: {application: Application}
     number: number,
     isRelevant: () => boolean
   ) {
-    const options = customerListOptions(application, session, String(number), {
-      isRelevant,
-      coalesceKey: 'customers:header-lookup',
-    });
     const customers = await application.queryClient.fetchQuery({
+      ...customerLookupOptions(application, session, String(number), {isRelevant}),
       staleTime: 0,
-      meta: options.meta,
-      queryKey: [...customerKeys.session(session), 'lookup', String(number)],
-      queryFn: context => options.queryFn!({...context, queryKey: options.queryKey}),
     });
     return customers.find(value => value.customer.customerNumber === number);
   }

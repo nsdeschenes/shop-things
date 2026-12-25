@@ -384,7 +384,10 @@ export class Backend {
         this.ordinary(() =>
           Effect.gen({self: this}, function* () {
             const handle = this.requireSession(args.session);
-            return (yield* this.database.listCustomers(handle.db, args.query)).map(row =>
+            const query = args.exactNumber
+              ? {customerNumber: Number(args.query)}
+              : args.query;
+            return (yield* this.database.listCustomers(handle.db, query)).map(row =>
               this.record(row)
             );
           })
