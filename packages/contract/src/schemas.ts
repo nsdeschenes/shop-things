@@ -41,6 +41,13 @@ export const customerSchema = z.strictObject({
   previousBalance: moneyOutput,
 });
 
+export const customerNumberQuerySchema = z
+  .string()
+  .trim()
+  .regex(/^\d+$/)
+  .transform(Number)
+  .pipe(positiveInteger);
+
 export const customerTargetSchema = z.strictObject({session: token, id: positiveInteger});
 
 export const customerReferenceSchema = customerTargetSchema.extend({revision: token});
@@ -299,7 +306,12 @@ export const actions = {
     importReviewSchema
   ),
   'customers.list': action(
-    sessionArguments.extend({query: z.string()}),
+    sessionArguments
+      .extend({query: z.string(), exactNumber: z.boolean().optional()})
+      .refine(
+        ({query, exactNumber}) =>
+          !exactNumber || customerNumberQuerySchema.safeParse(query).success
+      ),
     z.array(customerRecordSchema)
   ),
   'customers.nextNumber': action(sessionArguments, positiveInteger),

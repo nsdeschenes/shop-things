@@ -85,11 +85,16 @@ async function fixture() {
 }
 
 test('header opens the exact customer number by button and Enter, independently of IDs and names', async () => {
-  const {user, input, router} = await fixture();
+  const {user, input, router, client, record} = await fixture();
+  const list = vi.spyOn(client.customers, 'list');
+  const get = vi.spyOn(client.customers, 'get');
   await user.type(input, ' 0042 ');
   await user.click(screen.getByRole('button', {name: 'Go'}));
   expect(await screen.findByRole('textbox', {name: 'First name'})).toHaveValue('Target');
   expect(router.state.location.pathname).toBe('/customers/2');
+  const {session, id} = record.reference;
+  expect(list).toHaveBeenCalledWith({session, query: '42', exactNumber: true});
+  expect(get).toHaveBeenCalledWith({session, id});
   expect(input).toHaveValue(' 0042 ');
   await user.clear(input);
   await user.type(input, '1{Enter}');

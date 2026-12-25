@@ -105,6 +105,14 @@ export const customerDetailOptions = defineCustomerRead({
   operation: (client, session, id) => client.customers.get({session, id}),
 });
 
+export const customerLookupOptions = defineCustomerRead({
+  key: (session, query: string) =>
+    [...customerKeys.session(session), 'lookup', query] as const,
+  operation: (client, session, query) =>
+    client.customers.list({session, query, exactNumber: true}),
+  defaultCoalesceKey: 'customers:header-lookup',
+});
+
 export function nextCustomerNumberOptions(application: Application, session: string) {
   return queryOptions({
     queryKey: customerKeys.nextNumber(session),

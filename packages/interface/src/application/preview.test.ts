@@ -93,8 +93,8 @@ async function previewNames(names: string[]) {
     });
   }
 
-  return async (query: string) => {
-    const result = await client.customers.list({session, query});
+  return async (query: string, exactNumber = false) => {
+    const result = await client.customers.list({session, query, exactNumber});
     if (result.status !== 'success') {
       throw new Error('Preview list failed');
     }
@@ -115,6 +115,7 @@ test('preview searches names case-insensitively, treats punctuation literally, a
 test('preview matches decimal numbers and literal digits like desktop search', async () => {
   const list = await previewNames(['Anne', 'Smith', 'Studio 01']);
   expect(await list(' 01 ')).toEqual(['Anne', 'Studio 01']);
+  expect(await list(' 01 ', true)).toEqual(['Anne']);
   expect(await list('0002')).toEqual(['Smith']);
   expect(await list('1.0')).toEqual([]);
   expect(await list('1e0')).toEqual([]);

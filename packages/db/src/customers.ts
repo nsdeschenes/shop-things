@@ -278,14 +278,18 @@ function customerSearch(needle: string) {
 
 export function listCustomers(
   db: AppDatabase,
-  query = ''
+  query: string | {customerNumber: number} = ''
 ): Effect.Effect<CustomerData[], DatabaseFailure> {
   return Effect.gen(function* () {
     const rows = yield* native(() =>
       db
         .select()
         .from(customers)
-        .where(customerSearch(query.trim()))
+        .where(
+          typeof query === 'string'
+            ? customerSearch(query.trim())
+            : eq(customers.customerNumber, query.customerNumber)
+        )
         .orderBy(customers.customerNumber, customers.id)
     );
     return rows.map(normalize);

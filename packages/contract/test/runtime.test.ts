@@ -181,6 +181,19 @@ const invalidCustomerNumbers = [
   '99',
 ];
 
+test('only exact number lookups require a positive safe decimal query', () => {
+  const schema = actions['customers.list'].arguments;
+  const args = {session: 's', exactNumber: true};
+  for (const query of ['', '0', '-1', '1.5', '1e2', '0x10', '9007199254740992']) {
+    expect(schema.safeParse({...args, query}).success).toBe(false);
+    expect(schema.safeParse({session: 's', query}).success).toBe(true);
+  }
+
+  for (const query of [' 0042 ', String(Number.MAX_SAFE_INTEGER)]) {
+    expect(schema.parse({...args, query})).toEqual({...args, query});
+  }
+});
+
 test('saved customer responses require a positive safe integer number', () => {
   for (const customerNumber of invalidCustomerNumbers) {
     expect(
