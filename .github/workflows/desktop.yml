@@ -65,6 +65,7 @@ jobs:
             node_modules
             packages/*/node_modules
           key: ${{ steps.cache-key.outputs.key }}
+          lookup-only: true
       - name: Install locked workspace and Electron runtime
         if: steps.dependencies.outputs.cache-hit != 'true'
         run: |
