@@ -292,6 +292,32 @@ export function listCustomers(
   });
 }
 
+export type ImportCustomer = Pick<
+  CustomerData,
+  'id' | 'customerNumber' | 'firstName' | 'lastName' | 'email' | 'phone'
+>;
+
+export function listImportCustomers(
+  db: AppDatabase
+): Effect.Effect<ImportCustomer[], DatabaseFailure> {
+  const {id, customerNumber, firstName, lastName, email, phone} = customers;
+  return Effect.gen(function* () {
+    const rows = yield* native(() =>
+      db
+        .select({id, customerNumber, firstName, lastName, email, phone})
+        .from(customers)
+        .orderBy(customerNumber, id)
+    );
+    return rows.map(row => ({
+      ...row,
+      firstName: row.firstName ?? '',
+      lastName: row.lastName ?? '',
+      email: row.email ?? '',
+      phone: row.phone ?? '',
+    }));
+  });
+}
+
 export function getCustomer(
   db: AppDatabase,
   id: number

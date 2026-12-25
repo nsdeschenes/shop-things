@@ -4,7 +4,12 @@ import * as operations from './effect.js';
 export {openDatabase} from './database.js';
 export type {AppDatabase, DatabaseHandle} from './database.js';
 export {DatabaseError} from './failure.js';
-export type {CustomerValues, CustomerChanges, CustomerData} from './customers.js';
+export type {
+  CustomerValues,
+  CustomerChanges,
+  CustomerData,
+  ImportCustomer,
+} from './customers.js';
 export {relations} from './relations.js';
 export * as schema from './schema.js';
 export * from './queryTelemetry.js';
@@ -15,6 +20,7 @@ export const openExistingDatabase = promiseAdapter(operations.openExistingDataba
 export const createDatabase = promiseAdapter(operations.createDatabase);
 export const backupDatabase = promiseAdapter(operations.backupDatabase);
 export const listCustomers = promiseAdapter(operations.listCustomers);
+export const listImportCustomers = promiseAdapter(operations.listImportCustomers);
 export const nextCustomerNumber = promiseAdapter(operations.nextCustomerNumber);
 export const getCustomer = promiseAdapter(operations.getCustomer);
 export const createCustomer = promiseAdapter(operations.createCustomer);

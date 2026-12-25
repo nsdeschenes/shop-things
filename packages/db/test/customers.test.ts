@@ -10,6 +10,8 @@ import {
   runMigrations,
   createCustomer,
   listCustomers,
+  listImportCustomers,
+  schema,
   nextCustomerNumber,
   getCustomer,
   updateCustomer,
@@ -42,6 +44,27 @@ async function fixture(
     await rm(directory, {recursive: true, force: true});
   }
 }
+
+test('import matching reads only ordered identities and normalized contact details', async () => {
+  await fixture(async ({db}) => {
+    await db.insert(schema.customers).values([
+      {id: 1, customerNumber: 9, firstName: 'Ada', phone: '555', comments: 'Notes'},
+      {id: 2, customerNumber: 3, lastName: 'Lee', email: 'lee@example.test'},
+    ]);
+
+    expect(await listImportCustomers(db)).toEqual([
+      {
+        id: 2,
+        customerNumber: 3,
+        firstName: '',
+        lastName: 'Lee',
+        phone: '',
+        email: 'lee@example.test',
+      },
+      {id: 1, customerNumber: 9, firstName: 'Ada', lastName: '', phone: '555', email: ''},
+    ]);
+  });
+});
 
 test('customer workflow preserves cents, partial fields, identities and never revives revisions', async () => {
   await fixture(async ({db}) => {

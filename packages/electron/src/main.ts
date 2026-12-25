@@ -209,6 +209,7 @@ function startBackend() {
           })
         ),
       listCustomers: databasePhase('listCustomers'),
+      listImportCustomers: databasePhase('listImportCustomers'),
       nextCustomerNumber: databasePhase('nextCustomerNumber'),
       getCustomer: databasePhase('getCustomer'),
       createCustomer: databasePhase('createCustomer'),
