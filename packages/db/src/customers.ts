@@ -352,7 +352,7 @@ export function createCustomer(
               ...parsed,
               customerNumber: sql`${nextCustomerNumberQuery(db)}`,
             })
-            .returning()
+            .returning({id: customers.id})
         );
         if (!row) {
           return yield* attempt(() => {
@@ -456,7 +456,14 @@ export function updateCustomer(
       db,
       Effect.gen(function* () {
         const [old] = yield* native(() =>
-          db.select().from(customers).where(eq(customers.id, reference.id))
+          db
+            .select({
+              revision: customers.revision,
+              firstName: customers.firstName,
+              lastName: customers.lastName,
+            })
+            .from(customers)
+            .where(eq(customers.id, reference.id))
         );
         if (!old) {
           return yield* Effect.fail(
@@ -478,7 +485,7 @@ export function updateCustomer(
             .where(
               and(eq(customers.id, reference.id), eq(customers.revision, old.revision))
             )
-            .returning()
+            .returning({id: customers.id})
         );
         if (!row) {
           return yield* Effect.fail(

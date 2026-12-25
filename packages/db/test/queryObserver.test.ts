@@ -20,6 +20,8 @@ import {expect, test} from 'vitest';
 import {observeQueries} from '../src/queryObserver.js';
 
 const migrationsFolder = fileURLToPath(new URL('../migrations', import.meta.url));
+const returnsOnlyId = / RETURNING "id"$/;
+
 function collector() {
   const queries: Array<SafeQueryDetails & QueryCompletion> = [];
   function observer(details: Readonly<SafeQueryDetails>): ReturnType<QueryObserver> {
@@ -132,20 +134,16 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
         firstName: 'PRIVATE_SENTINEL',
         stock: 2,
       });
-      expect(queries.map(query => query.operation)).toEqual([
-        'BEGIN',
-        'INSERT',
-        'SELECT',
-        'COMMIT',
+      expect(queries).toMatchObject([
+        {operation: 'BEGIN'},
+        {
+          operation: 'INSERT',
+          table: 'customers',
+          text: expect.stringMatching(returnsOnlyId),
+        },
+        {operation: 'SELECT', table: 'customers'},
+        {operation: 'COMMIT'},
       ]);
-      expect(
-        queries.every(
-          query =>
-            query.operation === 'BEGIN' ||
-            query.operation === 'COMMIT' ||
-            query.table === 'customers'
-        )
-      ).toBe(true);
       queries.length = 0;
       expect(await nextCustomerNumber(handle.db)).toBe(2);
       expect(queries).toMatchObject([
@@ -157,9 +155,26 @@ test('native transaction modes, nested Drizzle savepoints, and rollback preserve
       expect(queries).toMatchObject([{operation: 'SELECT', table: 'customers'}]);
       expect(queries[0]?.text).toContain('INSTR');
       expect(queries[0]?.text).not.toContain('private_sentinel');
+      queries.length = 0;
       expect(await updateCustomer(handle.db, customer, {stock: 3})).toMatchObject({
         stock: 3,
       });
+      expect(queries).toMatchObject([
+        {operation: 'BEGIN'},
+        {
+          operation: 'SELECT',
+          text: expect.stringContaining(
+            'SELECT "revision" , "firstName" , "lastName" FROM'
+          ),
+        },
+        {
+          operation: 'UPDATE',
+          table: 'customers',
+          text: expect.stringMatching(returnsOnlyId),
+        },
+        {operation: 'SELECT', table: 'customers'},
+        {operation: 'COMMIT'},
+      ]);
       queries.length = 0;
       expect(
         await handle.db.transaction(async tx => {
