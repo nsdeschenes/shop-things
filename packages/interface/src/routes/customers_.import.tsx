@@ -100,16 +100,17 @@ export const Route = createFileRoute('/customers_/import')({
   loaderDeps: ({search}) => ({importId: search.importId}),
   beforeLoad: admitCustomerRoute,
   loader: {
-    // A cached route match can outlive the backend review consumed by a commit.
+    // A cached match can outlive a committed or evicted backend review.
     staleReloadMode: 'blocking',
     handler: async ({context: {application, queryClient, session, readScope}, deps}) => {
       if (!deps.importId || !session) {
         throw redirect({to: '/customers'});
       }
 
-      return queryClient.fetchQuery(
-        importReviewOptions(application, session, deps.importId, readScope)
-      );
+      return queryClient.fetchQuery({
+        ...importReviewOptions(application, session, deps.importId, readScope),
+        staleTime: 0,
+      });
     },
   },
   pendingComponent: CustomerRoutePending,

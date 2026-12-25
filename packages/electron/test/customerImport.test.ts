@@ -629,8 +629,10 @@ it('keeps the eight latest reviews for back navigation and expires older imports
     await f.prepare(csv([source]));
   }
 
-  const review = (importId: string) =>
-    f.service.handlers['imports.review']({session: f.session, importId});
+  function review(importId: string) {
+    return f.service.handlers['imports.review']({session: f.session, importId});
+  }
+
   expect(await review(first.importId)).toMatchObject({
     status: 'error',
     error: {

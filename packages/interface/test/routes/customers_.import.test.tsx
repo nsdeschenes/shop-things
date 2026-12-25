@@ -579,6 +579,23 @@ test('disables Add when every record was skipped', async () => {
   expect(await screen.findByRole('button', {name: 'Add 0 customers'})).toBeDisabled();
 });
 
+test('reopening an abandoned import checks for eviction before showing Add', async () => {
+  const f = fixture();
+  const {router} = renderRoute('/customers/import?importId=chosen', f.application);
+  await screen.findByRole('button', {name: 'Add 1 customers'});
+  await act(async () => {
+    await router.navigate({to: '/customers'});
+  });
+  await screen.findByRole('heading', {name: 'Customers'});
+  vi.mocked(f.client.imports.review).mockResolvedValueOnce({
+    status: 'error',
+    error: {code: 'STALE_SESSION', message: 'This import expired.'},
+  });
+  await act(async () => router.history.back());
+  expect(await screen.findByText('This import expired.')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Add 1 customers'})).not.toBeInTheDocument();
+});
+
 test('a completed import leaves history and cannot reopen from a fresh cached review', async () => {
   const f = fixture();
   f.client.imports.commit = async ({session}) => ({
