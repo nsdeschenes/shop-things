@@ -333,7 +333,7 @@ try {
 
     if (!reuseRendererChecks) {
       try {
-        await command('renderer', 'pnpm', ['test:renderer']);
+        await command('renderer', 'pnpm', ['test:renderer:built']);
       } finally {
         await cp('acceptance-reports/renderer', join(directory, 'renderer-artifacts'), {
           recursive: true,

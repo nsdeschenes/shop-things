@@ -35,7 +35,7 @@ if (args[0] === 'test') {
   }
 }
 
-if (args[0] === 'test:renderer') {
+if (args[0] === 'test:renderer:built') {
   await json('acceptance-reports/renderer/results.json', {
     stats: {expected: 1, unexpected: 0, skipped: 0, flaky: 0},
   });
