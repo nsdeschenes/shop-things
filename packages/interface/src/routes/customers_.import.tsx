@@ -109,7 +109,9 @@ export const Route = createFileRoute('/customers_/import')({
 
       return queryClient.fetchQuery({
         ...importReviewOptions(application, session, deps.importId, readScope),
-        staleTime: 0,
+        // Protected navigation preloads with a read token. The frozen handoff
+        // must reuse that result until the router resolves and releases the draft.
+        staleTime: readScope ? 0 : Infinity,
       });
     },
   },

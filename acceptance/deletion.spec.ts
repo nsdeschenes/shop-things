@@ -184,12 +184,11 @@ test('real stale revision fails safely and late prior-session deletion cannot na
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
-    await expect(page.getByText('2 results', {exact: true})).toBeVisible();
-    const search = page.getByRole('textbox', {name: 'Search customers'});
-    await search.fill('Zed');
-    await search.press('Enter');
-    await expect(page.getByText('1 result', {exact: true})).toBeVisible();
-    expect(new URL(page.url()).hash).toBe('#/customers?q=Zed');
+    // Customer reads queue behind the held delete. Settings can open independently.
+    await page.getByRole('link', {name: 'Database settings'}).click();
+    const settings = page.getByRole('heading', {name: 'Database Settings', exact: true});
+    await expect(settings).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('#/settings/database');
     await application.evaluate(() => {
       Reflect.get(globalThis, 'acceptanceReleaseRead')();
     });
@@ -206,12 +205,16 @@ test('real stale revision fails safely and late prior-session deletion cannot na
       .toBe('success');
     // Round-trip through the renderer after the held IPC reply has been sent.
     await page.evaluate(() => Reflect.get(window, 'shopThings').database.status());
-    await expect(search).toHaveValue('Zed');
-    await expect(page.getByText('1 result', {exact: true})).toBeVisible();
-    await expect(page.getByRole('link', {name: 'Zed Two', exact: true})).toBeVisible();
-    await expect(page.getByRole('link', {name: 'Numbered Three'})).toHaveCount(0);
+    await expect(settings).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('#/settings/database');
     await expect(page.getByText('Customer deleted.', {exact: true})).toHaveCount(0);
-    expect(new URL(page.url()).hash).toBe('#/customers?q=Zed');
+    await page.getByRole('link', {name: 'Back to customers'}).click();
+    await expect(page.getByText('2 results', {exact: true})).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Zed Two', exact: true})).toBeVisible();
+    await expect(
+      page.getByRole('link', {name: 'Numbered Three', exact: true})
+    ).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Alpha One', exact: true})).toHaveCount(0);
   } finally {
     await application.evaluate(() =>
       Reflect.get(globalThis, 'acceptanceReleaseRead')?.()

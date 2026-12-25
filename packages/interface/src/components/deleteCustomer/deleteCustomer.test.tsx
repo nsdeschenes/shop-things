@@ -183,6 +183,7 @@ test('deletion locks edits until completion and refreshes lists and searches thr
     await held;
     return result;
   };
+
   const application = createApplication('http://localhost', true, {client});
   const {router} = renderRoute('/customers', application);
   await user.click(await screen.findByRole('link', {name: 'Add customer'}));
