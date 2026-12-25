@@ -41,7 +41,10 @@ test('typing a search skips unchanged directory rows until new results arrive', 
   expect(await screen.findByText('No Matching Customers')).toBeVisible();
 });
 
-test('reuses customer results across changes to outer whitespace while keeping the search text', async () => {
+test.each([
+  [' Ada  Lee ', 'Ada  Lee', 'Ada  Lee  '],
+  ['Ada', 'ADA', 'ada'],
+])('reuses results for variants of "%s"', async (first, second, last) => {
   const client = createPreviewClient();
   const application = createApplication('http://localhost/?preview=true', false, {
     client,
@@ -51,7 +54,7 @@ test('reuses customer results across changes to outer whitespace while keeping t
   const session = application.getState().database!.session!;
   const read = vi.spyOn(client.customers, 'list');
 
-  for (const q of [' Ada  Lee ', 'Ada  Lee', 'Ada  Lee  ']) {
+  for (const q of [first, second, last]) {
     await act(async () => {
       await router.navigate({to: '/customers', search: {q}});
     });
@@ -59,12 +62,16 @@ test('reuses customer results across changes to outer whitespace while keeping t
   }
 
   expect(read).toHaveBeenCalledTimes(1);
-  expect(read).toHaveBeenCalledWith({session, query: 'Ada  Lee'});
-  expect(customerKeys.list(session, ' Ada  Lee ')).toEqual(
-    customerKeys.list(session, 'Ada  Lee')
-  );
+  expect(read).toHaveBeenCalledWith({session, query: first.trim()});
+  expect(customerKeys.list(session, first)).toEqual(customerKeys.list(session, second));
 
   await userEvent.click(screen.getByRole('button', {name: 'Refresh customers'}));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  expect(input).toHaveValue('Ada  Lee  ');
+  expect(input).toHaveValue(last);
+});
+
+test('keeps distinct Unicode spellings in the customer search cache', () => {
+  expect(customerKeys.list('session', 'İpek')).not.toEqual(
+    customerKeys.list('session', 'i\u0307pek')
+  );
 });
