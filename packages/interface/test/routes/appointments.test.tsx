@@ -154,6 +154,7 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
     ],
   }));
   client.square.listAppointments = list;
+  const listCustomers = vi.spyOn(client.customers, 'list');
 
   const application = createApplication('http://localhost/', true, {client});
   const {router} = renderRoute('/appointments?date=2026-11-28&view=day', application);
@@ -162,6 +163,7 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   ).toBeVisible();
   expect(screen.queryByLabelText('Date')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Refresh'})).not.toBeInTheDocument();
+  expect(listCustomers).not.toHaveBeenCalled();
   await user.click(screen.getByRole('link', {name: 'Connect Square in Settings'}));
   expect(list).not.toHaveBeenCalled();
   const token = await screen.findByLabelText('Production access token');
@@ -190,6 +192,7 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
     `/customers/${created.value.customer.id}`
   );
   expect(list).toHaveBeenCalledWith(saturdayWeek);
+  expect(listCustomers).toHaveBeenCalledTimes(1);
 
   await act(async () => {
     await router.navigate({to: '/settings/appointments'});
@@ -204,4 +207,5 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   ).toBeVisible();
   expect(screen.queryByText('Square Customer')).not.toBeInTheDocument();
   expect(list).toHaveBeenCalledTimes(1);
+  expect(listCustomers).toHaveBeenCalledTimes(1);
 });
