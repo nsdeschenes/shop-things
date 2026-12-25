@@ -386,6 +386,9 @@ export function createMainTelemetry(settings: FileTelemetrySettings, release: st
     } catch {}
   }
 
-  const databaseOptions = enabled ? {queryObserver: querySpans.observer} : {};
+  const databaseOptions =
+    enabled && settings.startupSampling.traces > 0
+      ? {queryObserver: querySpans.observer}
+      : {};
   return {captureException, observeAction, phase, phaseEffect, flush, databaseOptions};
 }
