@@ -1,5 +1,7 @@
 import {once} from 'node:events';
 import {createServer} from 'node:http';
+import {text} from 'node:stream/consumers';
+import {pipeline} from 'node:stream/promises';
 import {createGunzip} from 'node:zlib';
 
 export type Signal = {
@@ -30,21 +32,24 @@ export function createTelemetryCollector() {
     }
 
     pending += 1;
-    let body = '';
-    const bodyStream =
+    const body =
       request.headers['content-encoding'] === 'gzip'
-        ? request.pipe(createGunzip())
-        : request;
-    bodyStream.setEncoding('utf8');
-    bodyStream.on('data', chunk => {
-      body += chunk;
-    });
-    bodyStream.on('end', () => {
-      pending -= 1;
-      envelopes.push(body);
-      destinations.push(request.url ?? '');
-      response.end('{}');
-    });
+        ? pipeline(request, createGunzip(), text)
+        : text(request);
+    void body
+      .then(
+        value => {
+          envelopes.push(value);
+          destinations.push(request.url ?? '');
+          response.end('{}');
+        },
+        () => {
+          response.writeHead(400).end();
+        }
+      )
+      .finally(() => {
+        pending -= 1;
+      });
   });
 
   async function listen() {
