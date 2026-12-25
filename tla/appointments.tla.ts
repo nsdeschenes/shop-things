@@ -29,12 +29,13 @@ export function calendar(
     week.every((day, index) => Date.parse(day) === sunday + 86_400_000 * index);
   const start = Date.parse(date + 'T09:00:00Z');
   function appointment(
+    id: string,
     offset: number,
     durationMinutes: number | null,
     transitionMinutes = 0
   ) {
     return {
-      id: String(offset),
+      id,
       name: 'A',
       service: 'B',
       startAt: new Date(start + offset * 60_000).toISOString(),
@@ -44,24 +45,26 @@ export function calendar(
   }
 
   const day = [
-    appointment(0, duration, transition),
-    appointment(second, 15),
-    appointment(third, 15),
-    appointment(1440, 10),
+    appointment('first', 0, duration, transition),
+    appointment('second', second, 15),
+    appointment('third', third, 15),
+    appointment('tomorrow', 1440, 10),
   ];
   const entries = dayEntries(reverse ? day.toReversed() : day, date);
   const gaps = entries.filter(entry => 'end' in entry);
-  const bookings = entries.filter(entry => 'appointment' in entry);
+  const ids = entries
+    .filter(entry => 'appointment' in entry)
+    .map(entry => entry.appointment.id);
   const firstEnd = duration === null ? third : duration + transition;
   const expected = [
     {from: firstEnd, to: second},
     {from: Math.max(firstEnd, second + 15), to: third},
   ].filter(gap => gap.from < gap.to);
   scheduleValid =
-    bookings.length === 3 &&
-    bookings.every(
-      (entry, index) => entry.appointment.id === String([0, second, third][index])
-    ) &&
+    ids.length === 3 &&
+    ids[0] === 'first' &&
+    ((ids[1] === 'second' && ids[2] === 'third') ||
+      (second === third && ids[1] === 'third' && ids[2] === 'second')) &&
     gaps.length === expected.length &&
     expected.every(
       ({from, to}, index) =>

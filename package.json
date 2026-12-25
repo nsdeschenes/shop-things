@@ -4,7 +4,7 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
-    "start": "node --experimental-strip-types index.ts",
+    "start": "node --experimental-strip-types scripts/start.ts",
     "dev": "node --experimental-strip-types scripts/dev.ts",
     "dev:packages": "pnpm --parallel --filter @shop-things/contract --filter @shop-things/db dev",
     "build": "node --experimental-strip-types scripts/build.ts",

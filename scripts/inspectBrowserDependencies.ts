@@ -1,6 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {createRequire, builtinModules} from 'node:module';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 import {electronRoot, requireElectron, root} from './workspace.ts';
 
@@ -28,7 +29,7 @@ async function inspectPreloadImports(): Promise<void> {
 }
 
 export async function inspectBrowserDependencies() {
-  const {build} = await import(requireElectron.resolve('esbuild'));
+  const {build} = await import(pathToFileURL(requireElectron.resolve('esbuild')).href);
   const manifestPath = join(root, 'packages/contract/package.json');
   const visited = new Set<string>();
   async function inspectManifest(path: string) {

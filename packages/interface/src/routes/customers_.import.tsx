@@ -1,7 +1,7 @@
 import type {ImportReview as Review} from '@shop-things/contract';
 import * as stylex from '@stylexjs/stylex';
 import {queryOptions, useQuery} from '@tanstack/react-query';
-import {createFileRoute, redirect} from '@tanstack/react-router';
+import {createFileRoute, redirect, useRouter} from '@tanstack/react-router';
 import {useRef, useState, useSyncExternalStore, type ComponentProps} from 'react';
 import {z} from 'zod';
 
@@ -99,19 +99,33 @@ export const Route = createFileRoute('/customers_/import')({
   validateSearch: z.object({importId: z.string().optional()}),
   loaderDeps: ({search}) => ({importId: search.importId}),
   beforeLoad: admitCustomerRoute,
-  loader: async ({context: {application, queryClient, session, readScope}, deps}) => {
-    if (!deps.importId || !session) {
-      throw redirect({to: '/customers'});
-    }
+  loader: {
+    // A cached route match can outlive the backend review consumed by a commit.
+    staleReloadMode: 'blocking',
+    handler: async ({context: {application, queryClient, session, readScope}, deps}) => {
+      if (!deps.importId || !session) {
+        throw redirect({to: '/customers'});
+      }
 
-    return queryClient.fetchQuery(
-      importReviewOptions(application, session, deps.importId, readScope)
-    );
+      return queryClient.fetchQuery(
+        importReviewOptions(application, session, deps.importId, readScope)
+      );
+    },
   },
   pendingComponent: CustomerRoutePending,
   errorComponent: CustomerRouteError,
-  component: ImportReview,
+  component: ImportReviewRoute,
 });
+
+function ImportReviewRoute() {
+  const loaded = Route.useLoaderData();
+  return (
+    <ImportReview
+      key={JSON.stringify([loaded.session, loaded.importId])}
+      loaded={loaded}
+    />
+  );
+}
 
 function importReviewActions({
   state,
@@ -130,7 +144,10 @@ function importReviewActions({
 }) {
   const availability = importAvailability(state.database, review.session);
   const operationPending = refreshing || Boolean(state.pendingFile);
-  const databaseBlocked = availability !== 'current' || databaseTransitionPending(state);
+  const databaseBlocked =
+    availability !== 'current' ||
+    state.recoveryRequired ||
+    databaseTransitionPending(state);
   const cancelDisabled = saving || operationPending;
   const disabled = updating || Boolean(committed) || cancelDisabled || databaseBlocked;
   const showReview = review.status === 'ready' && !committed;
@@ -143,11 +160,12 @@ function importReviewActions({
   };
 }
 
-function ImportReview() {
-  const loaded = Route.useLoaderData();
+function ImportReview({loaded}: {loaded: Review}) {
+  const router = useRouter();
   const {application, queryClient} = Route.useRouteContext();
+  const options = importReviewOptions(application, loaded.session, loaded.importId);
   const {data: review} = useQuery({
-    ...importReviewOptions(application, loaded.session, loaded.importId),
+    ...options,
     initialData: loaded,
   });
   const [updating, setUpdating] = useState(false);
@@ -176,7 +194,12 @@ function ImportReview() {
         return;
       }
 
-      await navigate({to: '/customers'});
+      const {pathname, search} = router.latestLocation;
+      if (pathname !== Route.fullPath || search.importId !== review.importId) {
+        return;
+      }
+
+      await navigate({to: '/customers', replace: true});
       if (captured.isCurrent()) {
         setRefreshError(false);
         application.toasts.success({
@@ -221,6 +244,12 @@ function ImportReview() {
           const actual = result.value;
           setCommitted(actual);
           setSaving(false);
+          // The backend consumed this review. Keep local totals available for refresh retries.
+          await queryClient.invalidateQueries({
+            queryKey: options.queryKey,
+            exact: true,
+            refetchType: 'none',
+          });
           await refresh(actual);
         }
       } else if (result.status === 'error') {

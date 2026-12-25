@@ -50,7 +50,7 @@ test.each([1, 2])(
           "insert into customers (customerNumber,firstName,homePhone) values (1,'Number',' +1 (902) 555-1234 ext. 5 '),(2,'Empty',''),(3,'Null',NULL)"
         );
       } finally {
-        legacy.close();
+        await legacy.close();
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -87,7 +87,7 @@ test.each([1, 2])(
             {name: '20261119095557_customer_pickup'},
           ]);
         } finally {
-          migrated.close();
+          await migrated.close();
         }
       }
     } finally {
@@ -119,7 +119,7 @@ test('opening the previous schema defaults pickup to false and preserves custome
         "insert into customers (id,customerNumber,revision,firstName,balance,donate,comments) values (7,42,9,'Ada',12.34,1,'Keep me')"
       );
     } finally {
-      legacy.close();
+      await legacy.close();
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -151,7 +151,7 @@ test('opening the previous schema defaults pickup to false and preserves custome
           })
         );
       } finally {
-        migrated.close();
+        await migrated.close();
       }
     }
   } finally {
@@ -173,7 +173,7 @@ async function withDatabase(
   try {
     await callback({handle, databaseFilePath, directory});
   } finally {
-    handle.close();
+    await handle.close();
     await rm(directory, {recursive: true, force: true});
   }
 }
@@ -268,7 +268,7 @@ test('local apply and exported runner produce the same database state', async ()
 
       expect(await inspect(commandHandle.db)).toStrictEqual(await inspect(handle.db));
     } finally {
-      commandHandle.close();
+      await commandHandle.close();
     }
   });
 });
@@ -296,7 +296,7 @@ async function withLegacyDatabase(
     try {
       await runMigrations(legacy.db, {migrationsFolder: legacyFolder});
     } finally {
-      legacy.close();
+      await legacy.close();
     }
 
     await callback(path);
@@ -319,7 +319,7 @@ test.each([1, 2, 3])(
         await legacy.db.run('delete from customers where id = 99');
         before = await legacy.db.all('select * from customers order by id');
       } finally {
-        legacy.close();
+        await legacy.close();
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -347,7 +347,7 @@ test.each([1, 2, 3])(
           ).toEqual([1, 2, 3, 4, 1000000]);
           expect((await listCustomers(upgraded.db, '4')).map(row => row.id)).toEqual([9]);
         } finally {
-          upgraded.close();
+          await upgraded.close();
         }
       }
 
@@ -359,7 +359,7 @@ test.each([1, 2, 3])(
         expect(created.customerNumber).toBe(5);
         expect(created.id).toBe(100);
       } finally {
-        upgraded.close();
+        await upgraded.close();
       }
     });
   }
@@ -388,7 +388,7 @@ test.each([
           history: await legacy.db.all('select * from __drizzle_migrations'),
         };
       } finally {
-        legacy.close();
+        await legacy.close();
       }
 
       await expect(
@@ -404,7 +404,7 @@ test.each([
           history: await original.db.all('select * from __drizzle_migrations'),
         }).toEqual(before);
       } finally {
-        original.close();
+        await original.close();
       }
     });
   }
@@ -420,7 +420,7 @@ test.each([true, false])(
           `insert into customers (id,customerNumber,firstName,revision) values (5,${missing ? 'NULL' : '10'},'Five',7),(2,${missing ? 'NULL' : '2'},'Two',3)`
         );
       } finally {
-        legacy.close();
+        await legacy.close();
       }
 
       const upgraded = await openExistingDatabase(path, {
@@ -445,7 +445,7 @@ test.each([true, false])(
               ]
         );
       } finally {
-        upgraded.close();
+        await upgraded.close();
       }
     });
   }
@@ -459,7 +459,7 @@ test.each(['wal', 'mvcc'])(
       try {
         await legacy.db.run(`pragma journal_mode = '${journalMode}'`);
       } finally {
-        legacy.close();
+        await legacy.close();
       }
 
       // Turso refreshes the connection's sequence state on reopen after a mode change.
@@ -470,7 +470,7 @@ test.each(['wal', 'mvcc'])(
         );
         await seeded.db.run('delete from customers');
       } finally {
-        seeded.close();
+        await seeded.close();
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -484,7 +484,7 @@ test.each(['wal', 'mvcc'])(
             1 + attempt,
           ]);
         } finally {
-          upgraded.close();
+          await upgraded.close();
         }
       }
     });

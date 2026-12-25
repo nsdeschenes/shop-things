@@ -135,14 +135,43 @@ test('literal, comment, and parameter contents do not influence emitted metadata
 
 test('checked-in migrations yield canonical idempotent displays or bounded operation-only metadata', async () => {
   const folder = fileURLToPath(new URL('../migrations', import.meta.url));
-  for (const name of await readdir(folder)) {
+  const results = [];
+  for (const name of (await readdir(folder)).toSorted()) {
     const source = await readFile(join(folder, name, 'migration.sql'), 'utf8');
     for (const statement of source.split('--> statement-breakpoint')) {
-      const details = safeQueryDetails(statement, 'run');
-      expect(details.text ? safeQueryDetails(details.text, 'run') : details).toEqual(
-        details
-      );
-      expect(details.text === undefined && details.table !== undefined).toBe(false);
+      results.push(safeQueryDetails(statement, 'run'));
     }
   }
+
+  expect(results).toStrictEqual([
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'ALTER'},
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'ALTER'},
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'CREATE'},
+    {
+      method: 'run',
+      operation: 'INSERT',
+      text: 'INSERT INTO "__customer_sequence" SELECT "seq" FROM "sqlite_sequence" WHERE "name" = ?',
+    },
+    {method: 'run', operation: 'UNKNOWN'},
+    {method: 'run', operation: 'DROP'},
+    {method: 'run', operation: 'ALTER'},
+    {
+      method: 'run',
+      operation: 'UPDATE',
+      text: 'UPDATE "sqlite_sequence" SET "seq" = MAX ( "seq" , COALESCE ( ( SELECT "seq" FROM "__customer_sequence" ) , ? ) ) WHERE "name" = ?',
+    },
+    {method: 'run', operation: 'SELECT'},
+    {method: 'run', operation: 'DROP'},
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'CREATE'},
+    {method: 'run', operation: 'ALTER'},
+  ]);
+  const displayed = results.filter(details => details.text !== undefined);
+  expect(displayed.map(({text}) => safeQueryDetails(text, 'run'))).toStrictEqual(
+    displayed
+  );
 });

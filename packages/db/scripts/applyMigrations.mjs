@@ -22,5 +22,5 @@ const handle = openDatabase(databaseFilePath);
 try {
   await runMigrations(handle.db, {migrationsFolder});
 } finally {
-  handle.close();
+  await handle.close();
 }

@@ -19,9 +19,7 @@ test('direct Electron builds prepare dependencies, enforce browser boundaries an
       }
 
       await fixture.pnpm(['--filter', 'electron', 'build:main']);
-      await expect(
-        readFile(fixture.path('packages/contract/dist/client.js'))
-      ).resolves.toBeDefined();
+      await readFile(fixture.path('packages/contract/dist/client.js'));
       await readFile(fixture.path('packages/electron/dist/main.js'));
       await readFile(fixture.path('packages/db/dist/index.d.ts'));
       await verifyPreloadBytes(fixture);

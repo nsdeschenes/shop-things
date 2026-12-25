@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-import {_electron, expect, test} from '@playwright/test';
+import {expect, test} from '@playwright/test';
 import type {Page} from '@playwright/test';
 
 import launchElectron from './launchElectron.js';
@@ -14,10 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const requireInterface = createRequire(
   new URL('../packages/interface/package.json', import.meta.url)
 );
-const requireElectron = createRequire(
-  new URL('../packages/electron/package.json', import.meta.url)
-);
-const {createServer} = await import(requireInterface.resolve('vite'));
+const {createServer, loadConfigFromFile} = await import(requireInterface.resolve('vite'));
 
 const databaseTabUrl = /#\/settings\/database$/;
 const monitoringTabUrl = /#\/settings\/monitoring$/;
@@ -57,7 +54,7 @@ test('packaged application omits the developer tools menu command', async () => 
   }
 });
 
-type DevelopmentApplication = Awaited<ReturnType<typeof _electron.launch>>;
+type DevelopmentApplication = Awaited<ReturnType<typeof launchElectron>>;
 
 async function seedWarmCache(directory: string, cacheDir: string) {
   const imports = new Set(['react/jsx-runtime', 'react/jsx-dev-runtime']);
@@ -94,11 +91,23 @@ async function seedWarmCache(directory: string, cacheDir: string) {
       .map(name => `import '${name}';`)
       .join('\n')
   );
+  // Vite merges include arrays, so filter the loaded config before creating the seed.
+  const {config} = await loadConfigFromFile(
+    {command: 'serve', mode: 'development'},
+    join(root, 'packages/interface/vite.config.ts')
+  );
   const seed = await createServer({
+    ...config,
     root: join(root, 'packages/interface'),
-    configFile: join(root, 'packages/interface/vite.config.ts'),
+    configFile: false,
     cacheDir,
-    optimizeDeps: {entries: [entry]},
+    optimizeDeps: {
+      ...config.optimizeDeps,
+      include: config.optimizeDeps.include.filter(
+        (name: string) => name !== '@base-ui/react/tabs'
+      ),
+      entries: [entry],
+    },
     server: {host: '127.0.0.1', port: 0, strictPort: true},
   });
   try {
@@ -111,11 +120,14 @@ async function seedWarmCache(directory: string, cacheDir: string) {
               () => '{}'
             )
           );
-          return Boolean(metadata.optimized?.react);
+          return {
+            react: Boolean(metadata.optimized?.react),
+            tabs: Boolean(metadata.optimized?.['@base-ui/react/tabs']),
+          };
         },
         {timeout: 60000}
       )
-      .toBe(true);
+      .toEqual({react: true, tabs: false});
   } finally {
     await seed.close();
   }
@@ -225,7 +237,7 @@ async function verifyDevelopmentBoot(warm: boolean) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-vite-'));
   const initialCwd = process.cwd();
   const diagnostics: string[] = [];
-  let application: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+  let application: Awaited<ReturnType<typeof launchElectron>> | undefined;
   let server: Awaited<ReturnType<typeof createServer>>;
   let passed = false;
   try {
@@ -244,6 +256,7 @@ async function verifyDevelopmentBoot(warm: boolean) {
     });
     expect(server.config.server.hmr).toBe(false);
     expect(server.config.optimizeDeps.holdUntilCrawlEnd).toBe(false);
+    expect(server.config.optimizeDeps.include).toContain('@base-ui/react/tabs');
     await server.listen();
     const address = server.httpServer?.address();
     if (!address || typeof address === 'string') {
@@ -254,21 +267,9 @@ async function verifyDevelopmentBoot(warm: boolean) {
     diagnostics.push(
       `Actual Vite ${url}; ${warm ? 'warm' : 'cold'} cache ${server.config.cacheDir}`
     );
-    application = await _electron.launch({
-      executablePath: requireElectron('electron'),
-      args: [
-        ...(process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true'
-          ? ['--no-sandbox']
-          : []),
-        join(root, 'acceptance/electron-entry.mjs'),
-      ],
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        SHOP_THINGS_ACCEPTANCE_DATA: directory,
-        SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-        VITE_DEV_SERVER_URL: url,
-      },
+    application = await launchElectron(directory, {
+      SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
+      VITE_DEV_SERVER_URL: url,
     });
     await expect
       .poll(() => application!.windows().some(page => page.url().startsWith(url)), {

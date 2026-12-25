@@ -485,7 +485,12 @@ test('protected customer replacement permits only its coordinated get and suppre
   }
 
   const read = deferred<Awaited<ReturnType<typeof f.client.customers.get>>>();
-  f.client.customers.get = () => read.promise;
+  const started = deferred<void>();
+  f.client.customers.get = () => {
+    started.resolve();
+    return read.promise;
+  };
+  const remove = vi.spyOn(f.client.customers, 'delete');
   let draft = 'Draft';
   f.application.protection.registerEditor({
     values: () => ({name: draft}),
@@ -505,15 +510,14 @@ test('protected customer replacement permits only its coordinated get and suppre
       adopted = true;
     }
   );
-  await Promise.resolve();
+  await started.promise;
   expect(f.application.protection.getState().frozen).toBe(true);
   expect(
-    (
-      await f.application.request('one', client =>
-        client.customers.delete({reference: created.value.reference})
-      )
-    ).status
-  ).toBe('error');
+    await f.application.request('one', client =>
+      client.customers.delete({reference: created.value.reference})
+    )
+  ).toMatchObject({status: 'error', error: {code: 'BUSY'}});
+  expect(remove).not.toHaveBeenCalled();
   f.emit({...f.first, version: 2, session: 'two'});
   read.resolve({status: 'success', value: created.value});
   await expect(replacement).rejects.toSatisfy(isCancelledError);
@@ -559,7 +563,63 @@ test('saved file operations gate customer dispatch and retain session while thei
   application.dispose();
 });
 
-test.each(['backup', 'export', 'import'] as const)(
+test.each(['commit', 'prepare'] as const)(
+  'queued import %s cannot dispatch after restarting with the same session',
+  async operation => {
+    const f = fixture();
+    await f.application.start();
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const first = f.application.request('one', async () => {
+      started.resolve();
+      await release.promise;
+      return {status: 'success'};
+    });
+    await started.promise;
+    const dispatch = vi.spyOn(f.client.imports, operation);
+    const queued =
+      operation === 'commit'
+        ? f.application.commitImport('one', 'review')
+        : f.application.prepareImport();
+    expect(f.application.getState().pendingFile).toBe(
+      operation === 'commit' ? 'importSaving' : 'import'
+    );
+    f.application.dispose();
+    await f.application.start();
+    release.resolve();
+    await first;
+    expect(await queued).toEqual({status: 'obsolete'});
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.application.getState().pendingFile).toBeNull();
+    f.application.dispose();
+  }
+);
+
+test.each(['STALE_SESSION', 'DATABASE_UNAVAILABLE'] as const)(
+  'import preparation reconciles %s and blocks reopening while recovery is required',
+  async code => {
+    const f = fixture();
+    await f.application.start();
+    const failure = {status: 'error' as const, error: {code, message: 'Unavailable'}};
+    const prepare = vi.spyOn(f.client.imports, 'prepare').mockResolvedValue(failure);
+    const status = vi.spyOn(f.client.database, 'status').mockResolvedValue({
+      status: 'error',
+      error: {code: 'INTERNAL', message: 'Status failed'},
+    });
+    expect(await f.application.prepareImport()).toEqual(failure);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(f.application.getState().recoveryRequired).toBe(true);
+    expect(await f.application.prepareImport()).toMatchObject({
+      status: 'error',
+      error: {code: 'DATABASE_UNAVAILABLE'},
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(f.application.getState().pendingFile).toBeNull();
+    f.application.dispose();
+  }
+);
+
+test.each(['backup', 'export', 'import', 'prepare'] as const)(
   '%s failures cannot paint a replacement session accepted during reconciliation',
   async operation => {
     const f = fixture();
@@ -582,16 +642,23 @@ test.each(['backup', 'export', 'import'] as const)(
     f.client.database.backup = failure;
     f.client.exports.csv = failure;
     f.client.imports.commit = failure;
+    f.client.imports.prepare = failure;
     const pending =
       operation === 'import'
         ? f.application.commitImport('one', 'review')
-        : f.application.fileAction(operation);
+        : operation === 'prepare'
+          ? f.application.prepareImport()
+          : f.application.fileAction(operation);
     await reconciling.promise;
     f.emit({...f.first, session: 'two', version: 2});
     status.resolve({status: 'success', value: {...f.first, session: 'two', version: 2}});
-    await pending;
+    const result = await pending;
     expect(f.application.getState().database?.session).toBe('two');
-    expect(notify).not.toHaveBeenCalled();
+    if (operation === 'import' || operation === 'prepare') {
+      expect(result).toEqual({status: 'obsolete'});
+    } else {
+      expect(notify).not.toHaveBeenCalled();
+    }
     expect(f.application.getState().pendingFile).toBeNull();
     f.application.dispose();
   }

@@ -1,4 +1,4 @@
-import {chmod, cp, mkdir, readFile, readdir, writeFile} from 'node:fs/promises';
+import {chmod, cp, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import type {DraftRequest, DraftResolution} from '@shop-things/contract';
@@ -155,7 +155,7 @@ test('pending migration restore migrates only the separate writable copy of a re
         "insert into customers (customerNumber,firstName,balance,homePhone) values(7,'Pending',4.56,'+1 (902) 555-1234'),(NULL,'Missing',1.23,NULL)"
       );
     } finally {
-      handle.close();
+      await handle.close();
     }
 
     const original = await readFile(source);
@@ -185,9 +185,8 @@ test('pending migration restore migrates only the separate writable copy of a re
       await f.service.handlers['customers.create']({session: restored.session!, values})
     );
     expect(created.customer.customerNumber).toBe(2);
-    const migrated = await openExistingDatabase(restored.selectedPath!, {
-      migrationsFolder,
-    });
+    expect((await stat(restored.selectedPath!)).isFile()).toBe(true);
+    const migrated = openDatabase(restored.selectedPath!);
     try {
       const shippedMigrations = (await readdir(migrationsFolder, {withFileTypes: true}))
         .filter(entry => entry.isDirectory())
@@ -200,7 +199,7 @@ test('pending migration restore migrates only the separate writable copy of a re
         shippedMigrations
       );
     } finally {
-      migrated.close();
+      await migrated.close();
     }
   } finally {
     participant.unregister();
@@ -251,7 +250,7 @@ test('injected native snapshot and remembered-path failures clean new files whil
     try {
       await databaseOperations.backupDatabase(original.db, f.choices.backup!);
     } finally {
-      original.close();
+      await original.close();
     }
 
     const backupBytes = await readFile(f.choices.backup!);
@@ -272,7 +271,7 @@ test('injected native snapshot and remembered-path failures clean new files whil
       frozen: false,
     });
   } finally {
-    service.closeUnprotected();
+    await service.closeUnprotected();
     participant.unregister();
     await f.cleanup();
   }

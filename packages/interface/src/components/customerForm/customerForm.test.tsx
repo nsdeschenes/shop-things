@@ -199,7 +199,6 @@ test('Edit requires valid contacts and retains the original revision across back
   expect(screen.getByRole('button', {name: 'Save'})).toBeDisabled();
   expect(number).toHaveValue('-');
   expect(number).toBeInvalid();
-  expect(screen.getByRole('button', {name: 'Save'})).toBeDisabled();
   for (const invalidNumber of ['', '0', '-1', '1.5', '9007199254740992']) {
     await user.clear(number);
     if (invalidNumber) {
@@ -290,7 +289,10 @@ test('changing immutable route ID remounts the editable customer and history res
     client.customers.create({session, values})
   );
   await application.request(session, client =>
-    client.customers.create({session, values: {...values, firstName: 'Second'}})
+    client.customers.create({
+      session,
+      values: {...values, firstName: 'Second', province: 'bc'},
+    })
   );
   await router.navigate({to: '/customers/$customerId', params: {customerId: '1'}});
   await screen.findByRole('textbox', {name: 'First name'});
@@ -298,6 +300,7 @@ test('changing immutable route ID remounts the editable customer and history res
   await router.navigate({to: '/customers/$customerId', params: {customerId: '2'}});
   await screen.findByRole('textbox', {name: 'First name'});
   expect(screen.getByRole('textbox', {name: 'First name'})).toHaveValue('Second');
+  expect(screen.getByRole('combobox', {name: 'Province'})).toHaveValue('BC');
   router.history.back();
   expect(await screen.findByRole('heading', {name: 'First'})).toBeVisible();
   expect(screen.getByRole('textbox', {name: 'First name'})).toHaveValue('First');
@@ -561,11 +564,12 @@ test('obsolete Save completion cannot navigate into a replacement database sessi
     void router.navigate({to: '/customers', ignoreBlocker: true});
   });
   expect(application.getState().database?.session).toBe('replacement');
+  const navigate = vi.spyOn(router, 'navigate');
   release();
   await waitFor(() => expect(application.protection.getState().saving).toBe(false));
   await waitFor(() => expect(router.state.location.pathname).toBe('/customers'));
   expect(application.getState().database?.session).toBe('replacement');
-  expect(router.state.location.pathname).toBe('/customers');
+  expect(navigate).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
   expect(
     application.queryClient.getQueryData(customerKeys.detail('replacement', 1))

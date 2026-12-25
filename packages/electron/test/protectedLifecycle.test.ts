@@ -1,6 +1,6 @@
 import type {DraftRequest, DraftResolution} from '@shop-things/contract';
 import {getCustomer, openExistingDatabase, createDatabase} from '@shop-things/db';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 
 import {ActionService, databaseOperations} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
@@ -14,7 +14,6 @@ function simulatedEditor(coordinator: DraftCoordinator) {
     requests: [] as DraftRequest[],
     resolutions: [] as DraftResolution[],
     respond: true,
-    dirty: false,
   };
   const participant = {
     documentId: 'document-1',
@@ -22,7 +21,10 @@ function simulatedEditor(coordinator: DraftCoordinator) {
       editor.frozen = true;
       editor.requests.push(request);
       if (editor.respond) {
-        coordinator.reply(participant, {...request, hasUnsavedDraft: editor.dirty});
+        coordinator.reply(participant, {
+          ...request,
+          hasUnsavedDraft: editor.draft !== '',
+        });
       }
     },
     resolve(resolution: DraftResolution) {
@@ -40,7 +42,6 @@ function simulatedEditor(coordinator: DraftCoordinator) {
     participant,
     unregister,
     edit() {
-      editor.dirty = true;
       editor.draft = 'unsaved';
       editor.selection = 1;
       editor.requests = [];
@@ -77,8 +78,15 @@ test('protected switch/reopen rotates sessions while failure after discard prese
         await f.service.handlers['customers.get']({session: original.session!, id: 1})
       )
     ).toEqual(record);
-    expect(participant.editor.resolutions.every(r => r.outcome === 'aborted')).toBe(true);
-    expect(participant.editor.draft).toBe('unsaved');
+    expect(participant.editor.resolutions.map(r => r.outcome)).toEqual([
+      'aborted',
+      'aborted',
+    ]);
+    expect(participant.editor).toMatchObject({
+      frozen: false,
+      draft: 'unsaved',
+      selection: 1,
+    });
     f.choices.open = f.choices.create;
     const reopened = success(await f.service.handlers['database.retry']());
     expect(reopened.session).not.toBe(original.session);
@@ -86,9 +94,11 @@ test('protected switch/reopen rotates sessions while failure after discard prese
     const otherPath = f.directory + '/other.db';
     const other = await createDatabase(otherPath, {migrationsFolder});
     await databaseOperations.createCustomer(other.db, {firstName: 'Other'});
-    other.close();
+    await other.close();
     f.choices.open = otherPath;
+    const confirmDiscard = vi.spyOn(f.options.dialogs, 'confirmDiscard');
     const switched = success(await f.service.handlers['database.open']());
+    expect(confirmDiscard).not.toHaveBeenCalled();
     expect(switched.selectedPath).toBe(otherPath);
     expect(await f.settings.read()).toBe(otherPath);
     for (const invoke of [
@@ -233,11 +243,11 @@ test('pending close blocks admissions, waits active work, then aborts or closes 
     try {
       expect((await getCustomer(reopened.db, 1))?.firstName).toBe('Anne');
     } finally {
-      reopened.close();
+      await reopened.close();
     }
   } finally {
     release();
-    service.closeUnprotected();
+    await service.closeUnprotected();
     participant.unregister();
     await f.cleanup();
   }
@@ -262,7 +272,7 @@ test.each(['database.open', 'database.restore'] as const)(
     try {
       f.choices.open = f.choices.restoreSource;
       const candidate = await createDatabase(f.choices.open!, {migrationsFolder});
-      candidate.close();
+      await candidate.close();
       participant.edit();
       expect(await service.handlers[action]()).toMatchObject({status: 'error'});
       expect(service.status().selectedPath).toBeNull();
@@ -271,7 +281,7 @@ test.each(['database.open', 'database.restore'] as const)(
       await f.service.start();
       expect(f.service.status()).toMatchObject({available: false, selectedPath: null});
     } finally {
-      service.closeUnprotected();
+      await service.closeUnprotected();
       participant.unregister();
       await f.cleanup();
     }
@@ -294,7 +304,7 @@ test('document replacement during candidate migration closes candidate and prese
           ...candidate,
           close() {
             candidateClosed = true;
-            candidate.close();
+            return candidate.close();
           },
         };
       },
@@ -314,7 +324,7 @@ test('document replacement during candidate migration closes candidate and prese
       selection: 1,
     });
   } finally {
-    service.closeUnprotected();
+    await service.closeUnprotected();
     await f.cleanup();
   }
 });

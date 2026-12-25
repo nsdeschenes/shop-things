@@ -23,7 +23,7 @@ test('remembered missing file recovery never creates a replacement and Retry rec
     });
     await expect(readFile(remembered)).rejects.toMatchObject({code: 'ENOENT'});
     const initialized = await createDatabase(remembered, {migrationsFolder});
-    initialized.close();
+    await initialized.close();
     const recovered = success(await f.service.handlers['database.retry']());
     expect(recovered.available).toBe(true);
     expect(recovered.version).toBe(2);
@@ -41,7 +41,7 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
     const invalid = join(f.directory, 'unrelated.db');
     const handle = openDatabase(invalid);
     await handle.db.run('create table unrelated(id integer)');
-    handle.close();
+    await handle.close();
     f.choices.open = invalid;
     expect(await f.service.handlers['database.open']()).toMatchObject({
       status: 'error',
@@ -49,7 +49,7 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
     });
     const valid = join(f.directory, 'valid.db');
     const recognized = await createDatabase(valid, {migrationsFolder});
-    recognized.close();
+    await recognized.close();
     await chmod(valid, 0o444);
     f.choices.open = valid;
     expect(await f.service.handlers['database.open']()).toMatchObject({
@@ -74,7 +74,7 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
             ...candidate,
             close: () => {
               candidateClosed = true;
-              candidate.close();
+              return candidate.close();
             },
           };
         },
@@ -86,7 +86,7 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
     });
     expect(candidateClosed).toBe(true);
     expect(failing.status().available).toBe(false);
-    failing.closeUnprotected();
+    await failing.closeUnprotected();
     expect(await f.settings.read()).toBeNull();
   } finally {
     await f.cleanup();
@@ -139,7 +139,7 @@ test('one operation is admitted while status bypasses the gate and internal erro
     });
   } finally {
     release();
-    service.closeUnprotected();
+    await service.closeUnprotected();
     await f.cleanup();
   }
 });
@@ -165,7 +165,7 @@ test('placeholder shutdown waits admitted work and closes once without renderer 
           ...handle,
           close() {
             closed++;
-            handle.close();
+            return handle.close();
           },
         };
       },
@@ -258,7 +258,7 @@ test.each([
             ...handle,
             close() {
               closed++;
-              handle.close();
+              return handle.close();
             },
           };
         },
@@ -334,7 +334,7 @@ test.each([
 
       stay.resolve(false);
       await protectedRequest;
-      service.closeUnprotected();
+      await service.closeUnprotected();
       unregister();
       await f.cleanup();
     }

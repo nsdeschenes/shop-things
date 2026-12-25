@@ -93,6 +93,13 @@ function validateCustomerColumns(columns: CustomerColumn[], names: string[]): vo
   }
 }
 
+const revisionTrigger = `create trigger customers_revision after update on customers
+when new.revision = old.revision
+begin update customers set revision = old.revision + 1 where id = new.id; end`.replaceAll(
+  /\s+/g,
+  ' '
+);
+
 function recognizeCustomerIntegrity(
   db: AppDatabase,
   columns: CustomerColumn[]
@@ -111,7 +118,8 @@ function recognizeCustomerIntegrity(
           and(
             eq(indexList.arg, 'customers'),
             eq(indexList.name, indexName),
-            eq(indexList.unique, 1)
+            eq(indexList.unique, 1),
+            eq(indexList.partial, 0)
           )
         )
         .get()
@@ -143,7 +151,8 @@ function recognizeCustomerIntegrity(
         )
     );
 
-    if (triggers.length !== 1 || !triggers[0]?.sql?.includes('OLD.revision + 1')) {
+    const definition = triggers[0]?.sql?.replaceAll(/\s+/g, ' ').trim().toLowerCase();
+    if (triggers.length !== 1 || definition !== revisionTrigger) {
       throw new Error('Missing revision trigger');
     }
   });
@@ -322,7 +331,7 @@ export function openExistingDatabase(
           })
         ).pipe(
           Effect.catchCause(cause =>
-            attempt(() => handle.close()).pipe(
+            native(async () => handle.close()).pipe(
               Effect.flatMap(() => Effect.failCause(cause))
             )
           )
@@ -364,7 +373,7 @@ export function createDatabase(
 
         const handle = candidate;
         const closed = yield* Effect.exit(
-          handle === undefined ? Effect.void : attempt(() => handle.close())
+          handle === undefined ? Effect.void : native(async () => handle.close())
         );
         const removed = yield* Effect.exit(native(() => unlink(path)));
 

@@ -76,7 +76,12 @@ function defineCustomerRead<Input, Result, const Key extends readonly unknown[]>
       queryKey: read.key(session, input),
       // Scope controls request lifetime, not saved customer cache identity.
       meta: {requestScope: scope},
-      queryFn: async ({signal, meta}: QueryFunctionContext) =>
+      queryFn: async ({
+        client: queryClient,
+        queryKey,
+        signal,
+        meta,
+      }: QueryFunctionContext) =>
         unwrap(
           await application.read(
             session,
@@ -85,6 +90,12 @@ function defineCustomerRead<Input, Result, const Key extends readonly unknown[]>
               ...meta?.requestScope,
               signal,
               coalesceKey: meta?.requestScope?.coalesceKey ?? read.defaultCoalesceKey,
+              // A later return to this key must not reuse the superseded promise.
+              onSuperseded: () => {
+                if (!signal.aborted) {
+                  void queryClient.cancelQueries({queryKey, exact: true});
+                }
+              },
             }
           )
         ),

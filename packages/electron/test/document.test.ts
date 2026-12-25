@@ -3,6 +3,8 @@ import {EventEmitter} from 'node:events';
 import {expect, test} from 'vitest';
 
 import {isTrustedRendererUrl, trackAuthorizedDocument} from '../src/document.js';
+
+const documentIdPattern = /.+/;
 class Contents extends EventEmitter {
   mainFrame = {url: 'file:///app/renderer/index.html'};
   isDestroyed() {
@@ -20,13 +22,14 @@ test('document authorization changes on same-URL navigation and rejects unapprov
   expect(tracked.currentDocument()).toBeNull();
   contents.emit('dom-ready');
   const first = tracked.currentDocument();
-  expect(first).not.toBeNull();
+  expect(first?.documentId).toMatch(documentIdPattern);
   contents.emit('did-start-navigation', {}, contents.mainFrame.url, false, false);
   expect(tracked.currentDocument()).toBe(first);
   contents.emit('did-start-navigation', {}, contents.mainFrame.url, false, true);
   expect(tracked.currentDocument()).toBeNull();
   contents.emit('dom-ready');
   const next = tracked.currentDocument();
+  expect(next?.documentId).toMatch(documentIdPattern);
   expect(next?.documentId).not.toBe(first?.documentId);
   contents.mainFrame.url = 'file:///arbitrary/index.html';
   contents.emit('dom-ready');
@@ -84,6 +87,7 @@ test('blocked external attempts retain the document while an actual navigation c
   const tracked = trackAuthorizedDocument(contents, contents.mainFrame.url);
   contents.emit('dom-ready');
   const current = tracked.currentDocument();
+  expect(current?.documentId).toMatch(documentIdPattern);
   contents.emit('did-start-navigation', {}, 'https://example.com', false, true);
   expect(tracked.currentDocument()).toBe(current);
   contents.mainFrame.url = 'https://example.com';

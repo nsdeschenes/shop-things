@@ -1,6 +1,6 @@
 import {execFile, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {constants, realpathSync} from 'node:fs';
+import {constants, lstatSync, realpathSync} from 'node:fs';
 import type {BigIntStats} from 'node:fs';
 import {
   chmod,
@@ -108,6 +108,10 @@ function assertLocalAncestor(root: string, path: string, name: string): void {
     } catch (error) {
       if (!isErrno(error, 'ENOENT')) {
         throw error;
+      }
+
+      if (lstatSync(ancestor, {throwIfNoEntry: false})?.isSymbolicLink()) {
+        throw new Error(`Escaping fixture link: ${name}`, {cause: error});
       }
     }
 
@@ -559,8 +563,10 @@ export async function withBuildFixture<T>(
       join(diagnostics, `command-${number}.json`),
       JSON.stringify({state: 'running', executable, args, cwd, pid: child.pid})
     );
+    // Observe failures immediately, but propagate them only once the child closes.
+    void commandReceipt.catch(() => {});
     const chunks: Buffer[] = [];
-    let stdout = '';
+    const stdoutChunks: Buffer[] = [];
     let stderr = '';
     let stopping: Promise<void> | undefined;
     function stop() {
@@ -578,7 +584,7 @@ export async function withBuildFixture<T>(
         spawnError = error;
       });
       child.stdout.on('data', (bytes: Buffer) => {
-        stdout += bytes.toString();
+        stdoutChunks.push(bytes);
         chunks.push(bytes);
       });
       child.stderr.on('data', (bytes: Buffer) => {
@@ -603,6 +609,7 @@ export async function withBuildFixture<T>(
               error: spawnError?.message,
             })
           );
+          const stdout = Buffer.concat(stdoutChunks).toString();
           if (spawnError || code !== 0 || interrupted) {
             reject(
               new Error(

@@ -26,7 +26,7 @@ async function fixture(
     await work(handle, directory);
   } finally {
     vi.restoreAllMocks();
-    handle.close();
+    await handle.close();
     await rm(directory, {recursive: true, force: true});
   }
 }
@@ -164,9 +164,9 @@ test('interrupted recognition waits for a pending native query before closing it
         Effect.succeed(handle),
         resource => database.recognizeDatabase(resource.db),
         resource =>
-          Effect.sync(() => {
+          Effect.promise(async () => {
+            await resource.close();
             events.push('closed');
-            resource.close();
             closed = true;
           })
       ),
@@ -184,7 +184,7 @@ test('interrupted recognition waits for a pending native query before closing it
     release.resolve();
     vi.restoreAllMocks();
     if (!closed) {
-      handle.close();
+      await handle.close();
     }
 
     await rm(directory, {recursive: true, force: true});
@@ -202,7 +202,7 @@ test('successful candidates survive the opening scope and failed creation remove
     try {
       expect(await Effect.runPromise(database.listCustomers(handle.db))).toEqual([]);
     } finally {
-      handle.close();
+      await handle.close();
     }
 
     const failedPath = join(directory, 'failed.db');

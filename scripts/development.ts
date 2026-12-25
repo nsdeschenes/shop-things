@@ -1,39 +1,21 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 import {createRequire} from 'node:module';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 
 import {buildAll} from './build.ts';
 import {requestOrderlyExit, RestartSupervisor} from './processes.ts';
+import {developmentRenderer} from './renderer.ts';
 import {sourceVersion} from './sourceVersion.ts';
 import {testAll} from './test.ts';
 import {root} from './workspace.ts';
 
-const rendererUrl = 'http://127.0.0.1:5173';
-
-async function waitForRenderer(vite: ChildProcess): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (vite.exitCode === null && Date.now() <= deadline) {
-    const ready = await fetch(rendererUrl, {redirect: 'error'}).then(
-      response => response.ok,
-      () => false
-    );
-    if (ready) {
-      return;
-    }
-
-    await delay(100);
-  }
-
-  throw new Error('The development renderer did not become available');
-}
-
 export async function develop() {
   const requireElectron = createRequire(join(root, 'packages/electron/package.json'));
   let electron: ChildProcess | null = null;
-  let vite: ChildProcess | null = null;
+  const renderer = developmentRenderer();
   let stopping = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   const supervisor = new RestartSupervisor({
@@ -55,23 +37,10 @@ export async function develop() {
         return;
       }
 
-      if (vite === null) {
-        const requireInterface = createRequire(
-          join(root, 'packages/interface/package.json')
-        );
-        vite = spawn(
-          process.execPath,
-          [join(dirname(requireInterface.resolve('vite/package.json')), 'bin/vite.js')],
-          {
-            cwd: join(root, 'packages/interface'),
-            detached: true,
-            stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-          }
-        );
-        vite.on('error', console.error);
+      const rendererUrl = await renderer.ready();
+      if (stopping) {
+        return;
       }
-
-      await waitForRenderer(vite);
 
       electron = spawn(requireElectron('electron'), ['.'], {
         cwd: join(root, 'packages/electron'),
@@ -117,7 +86,7 @@ export async function develop() {
 
     // Vite holds no customer drafts; Electron always closes through parent IPC.
     terminal.close();
-    vite?.kill('SIGTERM');
+    renderer.stop();
   }
 
   process.on('SIGINT', () => {
@@ -141,14 +110,14 @@ export async function develop() {
 export async function watchTests() {
   let last = null;
   while (true) {
-    const version = await sourceVersion();
-    if (version !== last) {
-      last = version;
-      try {
+    try {
+      const version = await sourceVersion();
+      if (version !== last) {
+        last = version;
         await testAll();
-      } catch (error) {
-        console.error(error);
       }
+    } catch (error) {
+      console.error(error);
     }
 
     await delay(500);

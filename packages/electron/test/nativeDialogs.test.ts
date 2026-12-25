@@ -54,6 +54,7 @@ test('database, export and restore dialogs keep paths in main and use the curren
   );
   window = new BrowserWindow();
   expect(await dialogs.exportCsv()).toBe('/destination.db');
+  expect(boundary.showSaveDialog.mock.lastCall?.[0]).toBe(window);
   expect(boundary.showSaveDialog).toHaveBeenLastCalledWith(
     window,
     expect.objectContaining({
@@ -64,16 +65,19 @@ test('database, export and restore dialogs keep paths in main and use the curren
   expect(await dialogs.backupDatabase('/active/customers.sqlite')).toBe(
     '/destination.db'
   );
+  expect(boundary.showSaveDialog.mock.lastCall?.[0]).toBe(window);
   expect(boundary.showSaveDialog).toHaveBeenLastCalledWith(
     window,
     expect.objectContaining({title: 'Back up saved customers'})
   );
   expect(await dialogs.restoreSource()).toBe('/selected.db');
+  expect(boundary.showOpenDialog.mock.lastCall?.[0]).toBe(window);
   expect(boundary.showOpenDialog).toHaveBeenLastCalledWith(
     window,
     expect.objectContaining({title: 'Choose backup to restore'})
   );
   expect(await dialogs.restoreDestination()).toBe('/destination.db');
+  expect(boundary.showSaveDialog.mock.lastCall?.[0]).toBe(window);
   expect(boundary.showSaveDialog).toHaveBeenLastCalledWith(
     window,
     expect.objectContaining({title: 'Create restored working database'})

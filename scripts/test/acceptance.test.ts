@@ -1,5 +1,14 @@
 import {execFileSync, spawnSync} from 'node:child_process';
-import {chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -103,9 +112,6 @@ async function prepareRendererChecks(scenario: string) {
     cwd: directory,
     encoding: 'utf8',
     env: {...process.env, ACCEPTANCE_REPORT_DIR: reports},
-  });
-  await cp(join(reports, 'renderer'), join(reports, 'renderer-artifacts'), {
-    recursive: true,
   });
   await cp(
     join(reports, 'renderer/results.json'),
@@ -302,6 +308,7 @@ test('acceptance command reports passed with current-run diagnostics', async () 
   expect(report.environment).toMatchObject({
     platform: process.platform,
     architecture: process.arch,
+    noSandboxRequested: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
   });
   expect(report.environment.target).toBe(expectedTarget);
   expect(report.finishedAt).toBeTruthy();
@@ -363,8 +370,9 @@ test('acceptance command reports reused checks with current-run diagnostics', as
   expect(
     await readFile(join(reports, 'renderer-artifacts/results.json'), 'utf8')
   ).toContain('expected');
-  expect(report.sourceChecks).toMatchObject({
-    origin: 'prior-workflow-steps',
+  expect(report.sourceChecks).toEqual({
+    origin: 'prior-workflow-job',
+    commands: ['pnpm test --packages-only'],
     commit: git(['rev-parse', 'HEAD']),
   });
   expect(report.sourceTests.contract).toEqual({passed: 1, total: 1, skipped: 0});
@@ -406,11 +414,15 @@ test('acceptance command reports reused renderer checks with current-run diagnos
     );
   }
 
-  expect(
-    await readFile(join(reports, 'renderer-artifacts/results.json'), 'utf8')
-  ).toContain('expected');
-  expect(report.sourceChecks).toMatchObject({
-    origin: 'prior-workflow-steps',
+  expect(report.renderer.stats).toEqual({
+    expected: 1,
+    unexpected: 0,
+    skipped: 0,
+    flaky: 0,
+  });
+  expect(report.sourceChecks).toEqual({
+    origin: 'prior-workflow-job',
+    commands: ['pnpm test --packages-only'],
     commit: git(['rev-parse', 'HEAD']),
   });
   expect(report.sourceTests.contract).toEqual({passed: 1, total: 1, skipped: 0});
@@ -520,6 +532,29 @@ test
     expect(result.status).toBe(0);
     expect(report.shippedBackend.applicable).toBe(false);
     expect(report.shippedBackend.reason).toContain('Linux release artifact');
+  }
+);
+
+test
+  .runIf(process.platform === 'linux')
+  .each(['package-smoke.json', 'packaged-renderer.json'])(
+  'full acceptance rejects evidence from %s for a different installer',
+  async name => {
+    // Change one proof after both smoke commands have produced their reports.
+    await appendFile(
+      join(directory, 'acceptance/packagedRenderer.mjs'),
+      `
+      import {readFile} from 'node:fs/promises';
+      const path = join(directory, '${name}');
+      const proof = JSON.parse(await readFile(path, 'utf8'));
+      proof.artifacts[0].sha256 = 'wrong-hash';
+      await writeFile(path, JSON.stringify(proof));
+    `
+    );
+    const {result, report} = await runScenario('altered smoke');
+    expect(result.status).toBe(1);
+    expect(report.status).toBe('failed');
+    expect(report.error.message).toContain(`${name} must prove this installer`);
   }
 );
 

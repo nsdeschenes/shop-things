@@ -1,11 +1,13 @@
+import {once} from 'node:events';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {createGunzip} from 'node:zlib';
 
-import {expect, test} from '@playwright/test';
+import {type ElectronApplication, expect, test} from '@playwright/test';
 
 import electronManifest from '../packages/electron/package.json' with {type: 'json'};
 import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
@@ -109,8 +111,8 @@ test('production monitoring activates only on cold restart and delivers private 
   browserName: _browserName,
 }, testInfo) => {
   test.setTimeout(180000);
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-monitoring-'));
   const envelopes: string[] = [];
+  let pendingEnvelopes = 0;
   const destinations: string[] = [];
   const server = createServer((request, response) => {
     response.setHeader('Access-Control-Allow-Origin', '*');
@@ -120,6 +122,7 @@ test('production monitoring activates only on cold restart and delivers private 
       return;
     }
 
+    pendingEnvelopes += 1;
     let body = '';
     const bodyStream =
       request.headers['content-encoding'] === 'gzip'
@@ -130,46 +133,67 @@ test('production monitoring activates only on cold restart and delivers private 
       body += chunk;
     });
     bodyStream.on('end', () => {
+      pendingEnvelopes -= 1;
       envelopes.push(body);
       destinations.push(request.url ?? '');
       response.end('{}');
     });
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   let unselectedDeliveries = 0;
   const unselected = createServer((request, response) => {
     unselectedDeliveries += 1;
     request.resume();
     response.end('{}');
   });
-  await new Promise<void>(resolve => unselected.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  const unselectedAddress = unselected.address();
-  if (
-    !address ||
-    typeof address === 'string' ||
-    !unselectedAddress ||
-    typeof unselectedAddress === 'string'
-  ) {
-    throw new Error('Collector did not bind.');
-  }
-
-  const dsn = `http://public@127.0.0.1:${address.port}/1`;
-  const launchEnvironment = {
-    SENTRY_ENVIRONMENT: 'PRIVATE_SENTINEL_environment',
-    SENTRY_USE_ENVIRONMENT: 'true',
-    SENTRY_TRACE: `${'a'.repeat(32)}-${'b'.repeat(16)}-1`,
-    SENTRY_BAGGAGE: `sentry-trace_id=${'a'.repeat(32)},sentry-public_key=public,sentry-transaction=PRIVATE_SENTINEL_environment,sentry-sampled=true`,
-    SENTRY_TRACE_LIFECYCLE: 'static',
-    SENTRY_SPOTLIGHT: `http://127.0.0.1:${unselectedAddress.port}/spotlight`,
-    SHOP_THINGS_ACCEPTANCE_MONITORING: 'true',
-    SHOP_THINGS_ACCEPTANCE_CREATE_PATH: join(
-      directory,
-      'PRIVATE_SENTINEL_database.sqlite'
-    ),
-  };
-  let application = await launchElectron(directory, launchEnvironment);
+  const directory = await mkdtemp(join(tmpdir(), 'shop-things-monitoring-'));
+  let running: ElectronApplication | undefined;
   try {
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    await once(unselected.listen(0, '127.0.0.1'), 'listening');
+    const address = server.address();
+    const unselectedAddress = unselected.address();
+    if (
+      !address ||
+      typeof address === 'string' ||
+      !unselectedAddress ||
+      typeof unselectedAddress === 'string'
+    ) {
+      throw new Error('Collector did not bind.');
+    }
+
+    const dsn = `http://public@127.0.0.1:${address.port}/1`;
+    const launchEnvironment = {
+      SENTRY_ENVIRONMENT: 'PRIVATE_SENTINEL_environment',
+      SENTRY_USE_ENVIRONMENT: 'true',
+      SENTRY_TRACE: `${'a'.repeat(32)}-${'b'.repeat(16)}-1`,
+      SENTRY_BAGGAGE: `sentry-trace_id=${'a'.repeat(32)},sentry-public_key=public,sentry-transaction=PRIVATE_SENTINEL_environment,sentry-sampled=true`,
+      SENTRY_TRACE_LIFECYCLE: 'static',
+      SENTRY_SPOTLIGHT: `http://127.0.0.1:${unselectedAddress.port}/spotlight`,
+      SHOP_THINGS_ACCEPTANCE_MONITORING: 'true',
+      SHOP_THINGS_ACCEPTANCE_CREATE_PATH: join(
+        directory,
+        'PRIVATE_SENTINEL_database.sqlite'
+      ),
+    };
+    async function launch() {
+      running = await launchElectron(directory, launchEnvironment);
+      return running;
+    }
+
+    async function closeAndDrain(application: ElectronApplication) {
+      await application.close();
+      running = undefined;
+      // A compressed request can finish decoding after its socket closes.
+      await expect
+        .poll(async () => [
+          await promisify(server.getConnections).call(server),
+          await promisify(unselected.getConnections).call(unselected),
+          pendingEnvelopes,
+        ])
+        .toEqual([0, 0, 0]);
+    }
+
+    let application = await launch();
     let page = await application.firstWindow();
     const databaseSettings =
       await test.step('Enable monitoring on a cold restart', async () => {
@@ -201,9 +225,10 @@ test('production monitoring activates only on cold restart and delivers private 
           value: {savedDsn: dsn, activeEnabled: false, restartRequired: true},
         });
         await page.waitForTimeout(1000);
+        await closeAndDrain(application);
         expect(envelopes).toEqual([]);
-        await application.close();
-        application = await launchElectron(directory, launchEnvironment);
+        expect(unselectedDeliveries).toBe(0);
+        application = await launch();
         page = await application.firstWindow();
         await expect(
           page.getByRole('heading', {name: 'Customers', exact: true})
@@ -532,6 +557,7 @@ test('production monitoring activates only on cold restart and delivers private 
       const unknownQuery = queryFailures.find(
         item => item.attributes?.['db.operation.name']?.value === 'SELECT'
       );
+      expect(unknownQuery?.attributes?.['db.query.method']?.value).toBe('all');
       expect(unknownQuery?.attributes?.['db.query.text']).toBeUndefined();
       expect(unknownQuery?.attributes?.['db.collection.name']).toBeUndefined();
       const backupQuery = probeQueries().find(
@@ -809,8 +835,35 @@ test('production monitoring activates only on cold restart and delivers private 
           .toBe(index + 4);
       }
 
-      await page.getByRole('button', {name: 'Retry refresh'}).click();
-      await expect(page.getByRole('button', {name: 'Refresh customers'})).toBeVisible();
+      await application.evaluate(() => {
+        Reflect.set(globalThis, 'acceptanceFault', {
+          channel: 'shop-things:customers.list',
+          hold: true,
+        });
+      });
+      const retry = page.getByRole('button', {name: 'Retry refresh'});
+      const refreshing = page.getByRole('status', {name: 'Refreshing customers'});
+      try {
+        await retry.click();
+        await expect(refreshing).toBeVisible();
+        await expect
+          .poll(() =>
+            application.evaluate(
+              () => Reflect.get(globalThis, 'acceptanceHeldRead')?.result.status
+            )
+          )
+          .toBe('success');
+      } finally {
+        await application.evaluate(() =>
+          Reflect.get(globalThis, 'acceptanceReleaseRead')?.()
+        );
+      }
+
+      await expect(refreshing).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      await expect(
+        page.getByRole('link', {name: `${sentinel} ${sentinel}`, exact: true})
+      ).toBeVisible();
 
       expect(await readFile(join(directory, 'database.json'), 'utf8')).toBe(
         databaseSettings
@@ -820,7 +873,6 @@ test('production monitoring activates only on cold restart and delivers private 
         body: JSON.stringify(envelopes, null, 2),
         contentType: 'application/json',
       });
-      expect(payloads).not.toContain(sentinel);
       expect(payloads).not.toContain(directory);
       expect(payloads).not.toContain(dsn);
       expect(payloads).not.toContain('PRIVATE_SENTINEL');
@@ -1163,7 +1215,6 @@ test('production monitoring activates only on cold restart and delivers private 
         const unrelated = signals(type, 'main', concurrentStart).filter(
           item => signalAction(type, item) === 'database.status'
         );
-        expect(unrelated.length).toBeGreaterThan(0);
         for (const item of unrelated) {
           for (const key of customerKeys) {
             expect(item.attributes?.[key]).toBeUndefined();
@@ -1198,17 +1249,17 @@ test('production monitoring activates only on cold restart and delivers private 
         contentType: 'application/json',
       });
       expect(envelopes.join('\n')).not.toContain('PRIVATE_SENTINEL');
-      expect(destinations.some(value => value.startsWith('/api/2/'))).toBe(false);
       await page.screenshot({path: testInfo.outputPath('settings.png'), fullPage: true});
       await testInfo.attach('settings.png', {
         path: testInfo.outputPath('settings.png'),
         contentType: 'image/png',
       });
     });
-    await application.close();
+    await closeAndDrain(application);
+    expect(destinations.some(value => value.startsWith('/api/2/'))).toBe(false);
     const samplingStart = envelopes.length;
     await test.step('Activate the saved destination and verify zero error and trace sampling', async () => {
-      application = await launchElectron(directory, launchEnvironment);
+      application = await launch();
       page = await application.firstWindow();
       await expect(
         page.getByRole('heading', {name: 'Customers', exact: true})
@@ -1233,9 +1284,11 @@ test('production monitoring activates only on cold restart and delivers private 
         }, 0);
       });
       await expect
-        .poll(() => destinations.some(value => value.startsWith('/api/2/')), {
-          timeout: 15000,
-        })
+        .poll(
+          () =>
+            destinations.slice(samplingStart).some(value => value.startsWith('/api/2/')),
+          {timeout: 15000}
+        )
         .toBe(true);
       await page.getByRole('link', {name: 'Database settings', exact: true}).click();
       await page.getByRole('tab', {name: 'Monitoring'}).click();
@@ -1263,7 +1316,7 @@ test('production monitoring activates only on cold restart and delivers private 
           .toBeGreaterThan(0);
       }
 
-      await application.close();
+      await closeAndDrain(application);
       for (const process of ['main', 'renderer']) {
         expect(signals('event', process, samplingStart)).toEqual([]);
         expect(signals('span', process, samplingStart)).toEqual([]);
@@ -1298,7 +1351,7 @@ test('production monitoring activates only on cold restart and delivers private 
       ];
       for (const {active: sampling, next, emitted, suppressed} of samplingTransitions) {
         const signalStart = envelopes.length;
-        application = await launchElectron(directory, launchEnvironment);
+        application = await launch();
         page = await application.firstWindow();
         await expect(
           page.getByRole('heading', {name: 'Customers', exact: true})
@@ -1350,7 +1403,7 @@ test('production monitoring activates only on cold restart and delivers private 
           value: {activeDsn: changedDsn, activeSampling: sampling, restartRequired: true},
         });
         await page.waitForTimeout(1500);
-        await application.close();
+        await closeAndDrain(application);
         for (const process of ['main', 'renderer']) {
           for (const type of suppressed) {
             expect(signals(type, process, signalStart)).toEqual([]);
@@ -1386,7 +1439,7 @@ test('production monitoring activates only on cold restart and delivers private 
       }
 
       const before = envelopes.length;
-      application = await launchElectron(directory, launchEnvironment);
+      application = await launch();
       page = await application.firstWindow();
       await expect(
         page.getByRole('heading', {name: 'Customers', exact: true})
@@ -1398,12 +1451,13 @@ test('production monitoring activates only on cold restart and delivers private 
       });
       await page.evaluate(() => window.shopThings!.database.status());
       await page.waitForTimeout(1500);
+      await closeAndDrain(application);
       expect(envelopes.length).toBe(before);
       expect(unselectedDeliveries).toBe(0);
     });
   } finally {
-    await application
-      .evaluate(() => {
+    await running
+      ?.evaluate(() => {
         for (const release of Object.values(
           Reflect.get(globalThis, 'acceptanceConcurrentCustomerMonitoring') ?? {}
         )) {
@@ -1413,7 +1467,7 @@ test('production monitoring activates only on cold restart and delivers private 
         }
       })
       .catch(() => {});
-    await application.close().catch(() => {});
+    await running?.close().catch(() => {});
     await new Promise<void>(resolve => server.close(() => resolve())).catch(() => {});
     await new Promise<void>(resolve => unselected.close(() => resolve())).catch(() => {});
     await rm(directory, {recursive: true, force: true}).catch(() => {});

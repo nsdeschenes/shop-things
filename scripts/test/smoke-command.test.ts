@@ -44,6 +44,7 @@ test('packaged smoke validates existing outputs without rebuilding them', async 
         ...process.env,
         npm_execpath: '',
         ACCEPTANCE_REPORT_DIR: '',
+        SHOP_THINGS_COVERAGE_BLOBS: '',
         SMOKE_COMMAND_LOG: commands,
         PATH: join(directory, 'bin') + ':' + process.env.PATH,
       },
@@ -54,14 +55,18 @@ test('packaged smoke validates existing outputs without rebuilding them', async 
       .trim()
       .split('\n')
       .map(line => JSON.parse(line));
-    expect(invoked).toContainEqual([
-      '--filter',
-      'electron',
-      'exec',
-      'vitest',
-      'run',
-      '--config',
-      'vitest.smoke.config.ts',
+    expect(invoked).toEqual([
+      ['--filter', 'electron', 'exec', 'tsc', '-p', 'tsconfig.test.json'],
+      ['--filter', 'electron', 'exec', 'tsc', '-p', 'tsconfig.contract.json'],
+      [
+        '--filter',
+        'electron',
+        'exec',
+        'vitest',
+        'run',
+        '--config',
+        'vitest.smoke.config.ts',
+      ],
     ]);
   } finally {
     await rm(directory, {recursive: true, force: true});

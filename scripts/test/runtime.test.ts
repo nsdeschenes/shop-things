@@ -35,7 +35,6 @@ function command(
     throw new Error(result.stdout + result.stderr);
   }
 
-  expect(result.status).toBe(0);
   return result.stdout.trim();
 }
 
@@ -135,4 +134,9 @@ console.log(JSON.stringify({parent: process.version, child: child.stdout.trim(),
   } finally {
     await rm(directory, {recursive: true, force: true});
   }
+});
+
+test('the root start command points to the desktop launcher', async () => {
+  expect(manifest.scripts.start).toBe('node --experimental-strip-types scripts/start.ts');
+  await import('../start.ts');
 });

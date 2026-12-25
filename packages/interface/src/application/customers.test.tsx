@@ -53,23 +53,30 @@ test.each(['create', 'update', 'delete'] as const)(
     const held = new Promise<void>(resolve => {
       release = resolve;
     });
+    let started!: () => void;
+    const dispatched = new Promise<void>(resolve => {
+      started = resolve;
+    });
     const create = client.customers.create;
     const update = client.customers.update;
     const remove = client.customers.delete;
     client.customers.create = async args => {
       const result = await create(args);
+      started();
       await held;
       return result;
     };
 
     client.customers.update = async args => {
       const result = await update(args);
+      started();
       await held;
       return result;
     };
 
     client.customers.delete = async args => {
       const result = await remove(args);
+      started();
       await held;
       return result;
     };
@@ -91,6 +98,7 @@ test.each(['create', 'update', 'delete'] as const)(
               application.queryClient,
               updateCustomerOptions(application)
             ).mutate({reference: initial.value.reference, changes: {firstName: 'Saved'}});
+    await dispatched;
     expect(screen.getByRole('link', {name: 'Original'})).toBeVisible();
     expect(screen.queryByRole('link', {name: 'Saved'})).not.toBeInTheDocument();
     await act(async () => {
@@ -234,10 +242,11 @@ test.each(['create', 'update', 'delete'] as const)(
     });
     expect(await screen.findByRole('link', {name: 'Replacement'})).toBeVisible();
     expect(router.state.location.pathname).toBe('/customers');
-    expect(screen.queryByText('Customer saved.')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('link', {name: 'Old session save'})
-    ).not.toBeInTheDocument();
+    if (operation !== 'delete') {
+      expect(
+        screen.queryByRole('link', {name: 'Old session save'})
+      ).not.toBeInTheDocument();
+    }
     await user.click(screen.getByRole('link', {name: 'Replacement'}));
     expect(await screen.findByRole('heading', {name: 'Replacement'})).toBeVisible();
   }

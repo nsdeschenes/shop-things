@@ -25,6 +25,7 @@ export const indexList = sqliteTable('pragma_index_list', {
   arg: text().notNull(),
   name: text().notNull(),
   unique: integer().notNull(),
+  partial: integer().notNull(),
 });
 
 export const indexInfo = sqliteTable('pragma_index_info', {

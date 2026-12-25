@@ -398,9 +398,8 @@ function DaySchedule({date, appointments, customers, onChooseDay}: ScheduleProps
                   {clockTime(entry.start)} to {clockTime(entry.end)}
                 </span>
                 <strong>
-                  {durationLabel(Math.floor((entry.end - entry.start) / 60_000)) ||
-                    '0 min'}{' '}
-                  between bookings
+                  {durationLabel(Math.floor((entry.end - entry.start) / 60_000))} between
+                  bookings
                 </strong>
               </div>
             )

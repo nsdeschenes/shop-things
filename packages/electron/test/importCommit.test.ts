@@ -1,4 +1,4 @@
-import {access, cp, mkdir, writeFile} from 'node:fs/promises';
+import {access, cp, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
@@ -92,8 +92,9 @@ it('adds included rows with planned numbers, fresh IDs/revisions, and preserves 
   const saved = await f.list();
   expect(saved).toContainEqual(existing);
   const added = saved.filter(row => row.customer.id !== existing.customer.id);
-  expect(added.map(row => row.customer.customerNumber).sort((a, b) => a! - b!)).toEqual([
-    2, 3,
+  expect(added.map(row => row.customer)).toMatchObject([
+    {firstName: 'New', customerNumber: 2},
+    {firstName: 'Another', customerNumber: 3},
   ]);
   expect(
     added.every(
@@ -104,7 +105,7 @@ it('adds included rows with planned numbers, fresh IDs/revisions, and preserves 
   try {
     expect(await listCustomers(backup.db)).toHaveLength(1);
   } finally {
-    backup.close();
+    await backup.close();
   }
 
   expect(await f.service.handlers['imports.commit'](args)).toMatchObject({
@@ -134,7 +135,7 @@ it('imports into an opened legacy database using upgraded numbers for matches an
         "INSERT INTO customers (customerNumber,firstName,email,phone,stock,balance,comments) VALUES (1,'Assigned one','','',1,12.34,'Keep one'),(NULL,'Backfilled two','shared@example.test','555-1234',2,23.45,'Keep two'),(3,'Assigned three','','',3,34.56,'Keep three'),(NULL,'Backfilled four','','',4,45.67,'Keep four')"
       );
     } finally {
-      legacy.close();
+      await legacy.close();
     }
   });
   const existing = await f.list();
@@ -190,14 +191,20 @@ it('imports into an opened legacy database using upgraded numbers for matches an
   });
   const saved = await f.list();
   expect(saved.filter(row => row.customer.id <= 4)).toEqual(existing);
-  expect(saved.map(row => row.customer.customerNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(saved.filter(row => row.customer.id > 4).map(row => row.customer)).toMatchObject(
+    [
+      {firstName: 'Blank', customerNumber: 5},
+      {firstName: 'Reserved', customerNumber: 6},
+      {firstName: 'Collision', customerNumber: 7},
+    ]
+  );
   const backup = openDatabase(f.choices.backup!);
   try {
     expect(await listCustomers(backup.db)).toEqual(
       existing.map(row => ({...row.customer, revision: row.reference.revision}))
     );
   } finally {
-    backup.close();
+    await backup.close();
   }
 });
 
@@ -446,14 +453,19 @@ it.each(['add', 'skip'] as const)(
       await f.service.handlers['imports.resolve']({...args, recordNumber: 2, choice})
     );
     expect(confirmed.choicesResolved).toBe(true);
+    expect(confirmed.rows[1]).toMatchObject({recordNumber: 2, choice});
     expect(confirmed.rows[1]?.proposedCustomerNumber).toBeUndefined();
     expect(success(await f.service.handlers['imports.commit'](args))).toMatchObject({
       kind: 'committed',
       addedCount: choice === 'add' ? 2 : 1,
     });
-    expect(
-      (await f.list()).find(row => row.customer.customerNumber === 9)?.customer.email
-    ).toBe('new@example.test');
+    const saved = await f.list();
+    const expected = [{customerNumber: 9, email: 'new@example.test'}];
+    if (choice === 'add') {
+      expected.push({customerNumber: 10, email: 'corrected@example.test'});
+    }
+
+    expect(saved.map(row => row.customer)).toMatchObject(expected);
   }
 );
 
@@ -556,6 +568,7 @@ it('retains review after backup cancellation and failure; every retry backs up a
   expect(await f.service.handlers['imports.commit'](args)).toMatchObject({
     status: 'error',
   });
+  expect(await readFile(backupPath, 'utf8')).toBe('do not overwrite');
   expect(await f.list()).toEqual([]);
   expect(success(await f.service.handlers['imports.review'](args))).toEqual(review);
   f.choices.backup = backupPath + '.retry';
@@ -588,12 +601,17 @@ it('rejects concurrent submissions with BUSY and retains choices for a checked r
   });
   const dialog = vi.spyOn(f.options.dialogs, 'backupDatabase').mockReturnValueOnce(held);
   const first = f.service.handlers['imports.commit'](args);
-  await vi.waitFor(() => expect(dialog).toHaveBeenCalledOnce());
-  expect(await f.service.handlers['imports.commit'](args)).toMatchObject({
-    status: 'error',
-    error: {code: 'BUSY'},
-  });
-  release(null);
+  try {
+    await vi.waitFor(() => expect(dialog).toHaveBeenCalledOnce());
+    expect(await f.service.handlers['imports.commit'](args)).toMatchObject({
+      status: 'error',
+      error: {code: 'BUSY'},
+    });
+  } finally {
+    release(null);
+    await first;
+  }
+
   expect(await first).toEqual({status: 'cancelled'});
   expect(success(await f.service.handlers['imports.review'](args))).toEqual(review);
   expect(await f.list()).toHaveLength(1);
@@ -616,21 +634,20 @@ it.each([false, true])(
       );
     }
 
-    const dialog = vi.spyOn(f.options.dialogs, 'backupDatabase');
-    if (duringBackup) {
-      dialog.mockImplementationOnce(async () => {
-        await change();
-        return f.choices.backup;
-      });
-    } else {
-      await change();
-    }
-
     try {
+      const dialog = vi.spyOn(f.options.dialogs, 'backupDatabase');
+      if (duringBackup) {
+        dialog.mockImplementationOnce(async () => {
+          await change();
+          return f.choices.backup;
+        });
+      } else {
+        await change();
+      }
+
       const result = success(await f.service.handlers['imports.commit'](args));
-      expect(result.kind).toBe('changed');
       if (result.kind !== 'changed') {
-        throw new Error('Expected a revised plan');
+        throw new Error(`Expected a revised plan, received ${result.kind}`);
       }
 
       expect(result.review.rows.map(row => row.assignedCustomerNumber)).toEqual([1, 2]);
@@ -646,7 +663,7 @@ it.each([false, true])(
         (await f.list()).map(row => row.customer.customerNumber).sort((a, b) => a! - b!)
       ).toEqual([1, 2, 9]);
     } finally {
-      external.close();
+      await external.close();
     }
   }
 );
@@ -781,7 +798,7 @@ it('rolls back a later insert failure, keeps the successful backup, and retries 
       addedCount: 2,
     });
   } finally {
-    external.close();
+    await external.close();
   }
 });
 
@@ -799,13 +816,25 @@ it('expires a review when reopening the same destination under a new session', a
   };
   drafts.register(participant);
   f.options.drafts = drafts;
-  success(await f.service.handlers['database.open']());
+  const session = success(await f.service.handlers['database.open']()).session!;
   expect(
     await f.service.handlers['imports.commit']({
       session: f.session,
       importId: review.importId,
     })
   ).toMatchObject({status: 'error', error: {code: 'STALE_SESSION'}});
+  expect(
+    await f.service.handlers['imports.commit']({session, importId: review.importId})
+  ).toMatchObject({
+    status: 'error',
+    error: {
+      code: 'STALE_SESSION',
+      message: 'This import expired. Choose the file again.',
+    },
+  });
+  expect(
+    success(await f.service.handlers['customers.list']({session, query: ''}))
+  ).toEqual([]);
 });
 
 it.each([false, true])(
@@ -893,7 +922,7 @@ it.each([false, true])(
       });
       expect(dialog).toHaveBeenCalledTimes(duringBackup ? 2 : 1);
     } finally {
-      external.close();
+      await external.close();
     }
   }
 );
@@ -975,6 +1004,6 @@ it('keeps choices when match target identities remain unchanged while display de
     });
     expect(await f.list()).toHaveLength(1);
   } finally {
-    external.close();
+    await external.close();
   }
 });

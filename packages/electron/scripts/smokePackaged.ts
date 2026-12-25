@@ -110,10 +110,6 @@ function success<T>(
     | {status: 'cancelled'}
 ): T {
   assert.equal(outcome.status, 'success', JSON.stringify(outcome));
-  if (outcome.status !== 'success') {
-    throw new Error('Expected successful operation');
-  }
-
   return outcome.value;
 }
 
@@ -279,8 +275,8 @@ try {
     handles.add(handle);
     return {
       db: handle.db,
-      close() {
-        handle.close();
+      async close() {
+        await handle.close();
         handles.delete(handle);
       },
     };
@@ -326,7 +322,7 @@ try {
     try {
       return await db.listCustomers(handle.db);
     } finally {
-      handle.close();
+      await handle.close();
     }
   }
 
@@ -398,10 +394,7 @@ try {
     changes: {stock: 9},
   });
   assert.equal(stale.status, 'error');
-
-  if (stale.status === 'error') {
-    assert.equal(stale.error.code, 'STALE_REVISION');
-  }
+  assert.equal(stale.error.code, 'STALE_REVISION');
 
   const unicode = success(
     await service.handlers['customers.create']({
@@ -481,9 +474,7 @@ try {
   );
   const old = await service.handlers['customers.delete']({reference: updated.reference});
   assert.equal(old.status, 'error');
-  if (old.status === 'error') {
-    assert.equal(old.error.code, 'STALE_SESSION');
-  }
+  assert.equal(old.error.code, 'STALE_SESSION');
 
   phases.push(
     'saved-csv/snapshot/separate-restore/source-preservation/session-invalidation'
@@ -496,7 +487,7 @@ try {
   openPath = join(directory, 'unrelated.db');
   const unrelated = db.openDatabase(openPath);
   await unrelated.db.run('create table legacy (name text)');
-  unrelated.close();
+  await unrelated.close();
   assert.equal((await service.handlers['database.open']()).status, 'error');
   assert.deepEqual(service.status(), before);
   openPath = join(directory, 'readonly.db');
@@ -506,7 +497,7 @@ try {
   try {
     await db.backupDatabase(readonlySource.db, openPath);
   } finally {
-    readonlySource.close();
+    await readonlySource.close();
   }
 
   await chmod(openPath, 0o444);
@@ -517,7 +508,6 @@ try {
   assert.equal(handles.size, 0);
   const reopened = makeService();
   await reopened.start();
-  assert.ok(reopened.status().session);
   const reopenedSession = reopened.status().session;
   assert.ok(reopenedSession);
   assert.notEqual(reopenedSession, restored.session);
@@ -543,11 +533,7 @@ try {
   assert.equal(recovery.status().available, false);
   assert.equal(recovery.status().selectedPath, missingPath);
   assert.equal((await recovery.handlers['database.retry']()).status, 'error');
-  const missingInfo = await readFile(missingPath).then(
-    () => 'exists',
-    () => 'missing'
-  );
-  assert.equal(missingInfo, 'missing');
+  await assert.rejects(lstat(missingPath), {code: 'ENOENT'});
   openPath = paths.restored;
   success(await recovery.handlers['database.open']());
   success(await recovery.requestClose());
@@ -565,7 +551,7 @@ try {
   await pending.db.run(
     "insert into customers (customerNumber,firstName,balance) values (7,'Pending',12.34)"
   );
-  pending.close();
+  await pending.close();
   const pendingHash = await digest(paths.pending);
   restoreSource = paths.pending;
   restoreDestination = paths.pendingRestored;
@@ -603,7 +589,7 @@ try {
     const next = await db.createCustomer(migrated.db, {firstName: 'After migration'});
     assert.equal(next.customerNumber, 1);
   } finally {
-    migrated.close();
+    await migrated.close();
   }
 
   const original = db.openDatabase(paths.pending);
@@ -619,7 +605,7 @@ try {
       false
     );
   } finally {
-    original.close();
+    await original.close();
   }
 
   assert.equal(await digest(paths.pending), pendingHash);
@@ -669,13 +655,13 @@ try {
 } finally {
   for (const service of services) {
     try {
-      service.closeUnprotected();
+      await service.closeUnprotected();
     } catch {}
   }
 
   for (const handle of handles) {
     try {
-      handle.close();
+      await handle.close();
     } catch {}
   }
 

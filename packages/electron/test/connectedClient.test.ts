@@ -50,8 +50,8 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     connections.add(handle);
     return {
       ...handle,
-      close() {
-        handle.close();
+      async close() {
+        await handle.close();
         connections.delete(handle);
       },
     };
@@ -96,6 +96,7 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     initialReached = done;
   });
   let holdInitial = true;
+  let bridgeDeliveries = 0;
   function bridgeFor(
     target: InstanceType<BackendModule['ActionService']>
   ): ShopThingsBridge {
@@ -144,7 +145,11 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
         open: target.handlers['database.open'],
         backup: target.handlers['database.backup'],
         restore: target.handlers['database.restore'],
-        onStateChanged: callback => target.onStateChanged(callback),
+        onStateChanged: callback =>
+          target.onStateChanged(next => {
+            bridgeDeliveries++;
+            callback(next);
+          }),
       },
       imports: {
         commit: target.handlers['imports.commit'],
@@ -282,7 +287,6 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     expect(content).toContain('"Grace"');
     expect(content).toContain('"23.45"');
     expect(content).toContain('"Saved ""notes"", line\ntwo"');
-    expect(content).not.toContain(unsavedDraft);
     expect(content).not.toContain('revision');
     expect(success(await client.database.backup({session}))).toEqual({path: backupPath});
     expect(frozen).toBe(false);
@@ -298,7 +302,7 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     try {
       expect((await database.getCustomer(snapshot.db, 1))?.balance).toBe('23.45');
     } finally {
-      snapshot.close();
+      await snapshot.close();
     }
 
     const restored = success(await client.database.restore());
@@ -326,7 +330,7 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     try {
       expect((await database.getCustomer(original.db, 1))?.balance).toBe('99.99');
     } finally {
-      original.close();
+      await original.close();
     }
 
     success(await service.requestClose());
@@ -369,19 +373,24 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
         (await database.listCustomers(persisted.db)).map(row => row.firstName)
       ).toEqual(['Grace']);
     } finally {
-      persisted.close();
+      await persisted.close();
     }
 
-    unsubscribe();
     const eventCount = events.length;
-    service.closeUnprotected();
+    expect(eventCount).toBeGreaterThan(0);
+    expect(bridgeDeliveries).toBe(eventCount);
+    unsubscribe();
+    const version = service.status().version;
+    await service.closeUnprotected();
+    expect(service.status().version).toBeGreaterThan(version);
+    expect(bridgeDeliveries).toBe(eventCount);
     expect(events).toHaveLength(eventCount);
   } finally {
     releaseInitial();
     unsubscribe();
     unregister();
-    service.closeUnprotected();
-    fresh?.closeUnprotected();
+    await service.closeUnprotected();
+    await fresh?.closeUnprotected();
     expect(connections.size).toBe(0);
     await rm(directory, {recursive: true, force: true});
   }

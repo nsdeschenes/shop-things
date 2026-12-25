@@ -42,6 +42,13 @@ test('temporary canonical records normalize decimal strings and retain opaque re
     throw new Error('Preview get failed');
   }
 
+  for (const changes of [{firstName: undefined}, {email: undefined}]) {
+    expect(
+      await client.customers.update({reference: created.value.reference, changes})
+    ).toMatchObject({status: 'error', error: {code: 'VALIDATION'}});
+  }
+
+  expect(await client.customers.get({session, id: 1})).toEqual(loaded);
   const originalRevision = loaded.value.reference.revision;
   const saved = await client.customers.update({
     reference: created.value.reference,

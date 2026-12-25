@@ -115,6 +115,8 @@ function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
   );
 }
 
+const maxImportReviews = 8;
+
 const databaseFailureMessages = new Map<string, ContractError>([
   [
     'NOT_FOUND',
@@ -301,6 +303,12 @@ export class Backend {
               },
               saved
             );
+            if (this.imports.size >= maxImportReviews) {
+              const oldest = this.imports.keys().next();
+              if (!oldest.done) {
+                this.imports.delete(oldest.value);
+              }
+            }
             this.imports.set(review.importId, review);
             return structuredClone(review);
           })
@@ -647,12 +655,13 @@ export class Backend {
     return this.ordinary(() => this.retry()).pipe(Effect.asVoid);
   }
 
-  closeUnprotected(): void {
+  async closeUnprotected(): Promise<void> {
     if (this.owned.admission) {
       throw new Error('Wait for the current database operation');
     }
 
-    this.active?.close();
+    await this.active?.close();
+    this.imports.clear();
     this.active = null;
     this.publish({
       available: false,
@@ -663,7 +672,7 @@ export class Backend {
 
   closeUnprotectedWhenIdle(): Effect.Effect<void, BackendFailure> {
     return Effect.uninterruptibleMask(restore =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<void, BackendFailure> => {
         if (this.owned.lifecycle !== 'open') {
           return Effect.fail(
             new ActionError(
@@ -676,7 +685,7 @@ export class Backend {
         this.owned.lifecycle = 'unprotected';
         return Effect.ensuring(
           restore(
-            this.drain().pipe(Effect.andThen(Effect.sync(() => this.closeUnprotected())))
+            this.drain().pipe(Effect.andThen(native(() => this.closeUnprotected())))
           ),
           Effect.sync(() => {
             if (this.owned.lifecycle === 'unprotected') {
@@ -696,9 +705,9 @@ export class Backend {
     return this.lifecycle('closing', () =>
       this.transition(
         lease =>
-          Effect.sync(() => {
+          Effect.gen({self: this}, function* () {
             lease?.assertCurrent();
-            this.closeUnprotected();
+            yield* native(() => this.closeUnprotected());
             return {closed: true as const};
           }),
         true
@@ -1042,7 +1051,9 @@ export class Backend {
       );
       if (Exit.isFailure(prepared)) {
         const acquired = candidate as DatabaseHandle | null;
-        acquired?.close();
+        if (acquired) {
+          yield* native(async () => acquired.close());
+        }
         const error = originalCause(prepared.cause);
         if (error instanceof DatabaseError) {
           return yield* Effect.fail(error);
@@ -1076,10 +1087,10 @@ export class Backend {
       this.active = candidate;
       this.imports.clear();
       this.publish({available: true, selectedPath: path, session: randomUUID()});
-      try {
-        superseded?.close();
-      } catch (error) {
-        this.logError(error);
+      if (superseded) {
+        yield* native(async () => superseded.close()).pipe(
+          Effect.catch(error => Effect.sync(() => this.logError(error)))
+        );
       }
     }).pipe(Effect.uninterruptible);
   }

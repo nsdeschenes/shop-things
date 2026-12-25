@@ -358,6 +358,9 @@ const privateAttributes = new Set([
   'phone',
   'email',
   'comments',
+  'hasPickup',
+  'session',
+  'revision',
   'id',
   'customer',
   'arguments',
@@ -398,9 +401,11 @@ function isPrivateAttribute(key: string, attributes: Record<string, unknown>): b
     return true;
   }
 
-  const message =
-    key === 'sentry.message.template' || key.startsWith('sentry.message.parameter.');
-  return message && !(key in safeAttributes({[key]: attributes[key]}));
+  const requiresValidation =
+    key === 'sentry.trace.parent_span_id' ||
+    key === 'sentry.message.template' ||
+    key.startsWith('sentry.message.parameter.');
+  return requiresValidation && attributeParsers.get(key)?.(attributes[key]) === undefined;
 }
 
 function scrubPrivateAttributes(attributes: Record<string, unknown>): void {

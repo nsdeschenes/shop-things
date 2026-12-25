@@ -148,8 +148,8 @@ for (const width of [320, 375]) {
     await page.setViewportSize({width, height: 800});
     await page.goto('/#/settings/appearance');
     await expect(page.getByRole('group', {name: 'Color theme'})).toBeVisible();
-    for (const name of ['Database', 'Monitoring', 'Appearance']) {
-      await expect(page.getByRole('tab', {name, exact: true})).toBeInViewport();
+    for (const name of ['Database', 'Monitoring', 'Appearance', 'Appointments']) {
+      await expect(page.getByRole('tab', {name, exact: true})).toBeInViewport({ratio: 1});
     }
 
     expect(

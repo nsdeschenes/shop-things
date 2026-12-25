@@ -2,10 +2,11 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+import type {DraftRequest, DatabaseState} from '@shop-things/contract';
 import {createClient, applyNewerDatabaseState} from '@shop-things/contract/client';
 import type {ClientObservation} from '@shop-things/contract/client';
 import {actions, defaultTelemetrySampling} from '@shop-things/contract/schemas';
-import {expect, test} from 'vitest';
+import {assert, expect, test, vi} from 'vitest';
 
 import {ActionService} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
@@ -14,8 +15,6 @@ import type {ApprovedDocument, IpcSender, MainIpc, IpcOptions} from '../src/ipc.
 import {controls} from '../src/ipcWire.js';
 import {createPreloadBridge} from '../src/preloadBridge.js';
 import {FileTelemetrySettings} from '../src/telemetrySettings.js';
-const editorFailure = /editor/;
-import type {DraftRequest, DatabaseState} from '@shop-things/contract';
 
 function fixture(
   telemetrySettings?: FileTelemetrySettings,
@@ -263,7 +262,6 @@ test('main observes only approved customer argument attributes after authorizati
     expect(observations).toEqual([
       {name: 'customers.update', attributes: {stock: 0, balance: '-1.20', donate: false}},
     ]);
-    expect(JSON.stringify(observations)).not.toContain('PRIVATE');
     expect(
       await f.invoke('shop-things:customers.update', {
         ...payload,
@@ -289,7 +287,14 @@ test('complete named action surface denies wrong sender/frame/document and malfo
     return original(args);
   };
 
-  expect(f.handlers.size).toBe(Object.keys(actions).length + 3);
+  expect(new Set(f.handlers.keys())).toEqual(
+    new Set([
+      ...Object.keys(actions).map(name => `shop-things:${name}`),
+      controls.handshake,
+      controls.stateSubscribe,
+      controls.draftRegister,
+    ])
+  );
   const payload = {documentId: 'document-1', arguments: {session: 's', query: ''}};
   for (const event of [
     {sender: {}, senderFrame: f.frame},
@@ -363,30 +368,34 @@ test('malformed serialized results and thrown native errors become safe outcomes
 });
 test('injected named bridge validates payload-only versioned state and removes subscriptions', async () => {
   const f = fixture();
-  const client = createClient(createPreloadBridge(f.renderer, () => 'subscription'));
+  let id = 0;
+  const bridge = createPreloadBridge(f.renderer, () => `subscription-${++id}`);
+  const direct = vi.fn();
+  const stopDirect = bridge.database.onStateChanged(direct);
+  const client = createClient(bridge);
   let state: DatabaseState | null = null;
   const stop = client.database.onStateChanged(incoming => {
     state = applyNewerDatabaseState(state, incoming);
   });
-  await settle();
   const initial = await client.database.status();
-  f.service.closeUnprotected();
-  expect(state).toMatchObject({version: 1});
-  if (initial.status === 'success') {
-    state = applyNewerDatabaseState(state, initial.value);
-  }
-
-  expect(state).toMatchObject({version: 1});
+  assert(initial.status === 'success');
+  expect(initial.value.version).toBe(0);
   f.sender.send(controls.stateChanged, {
-    subscriptionId: 'subscription',
-    state: {available: 'invalid'},
+    subscriptionId: 'subscription-1',
+    state: {...initial.value, version: 2, available: 'invalid'},
   });
+  expect(direct).not.toHaveBeenCalled();
+  await f.service.closeUnprotected();
+  expect(direct).toHaveBeenCalledExactlyOnceWith(f.service.status());
   expect(state).toMatchObject({version: 1});
+  state = applyNewerDatabaseState(state, initial.value);
+  expect(state).toMatchObject({version: 1});
+  stopDirect();
   stop();
   await settle();
   expect(f.rendererListeners.get(controls.stateChanged)?.size).toBe(0);
   const count = f.sent.length;
-  f.service.closeUnprotected();
+  await f.service.closeUnprotected();
   expect(f.sent.length).toBe(count);
   f.stop();
 });
@@ -430,6 +439,11 @@ test.each(['rejected', 'malformed'] as const)(
         status: 'error',
         error: {code: 'DATABASE_UNAVAILABLE'},
       });
+      expect(observations[1]).toMatchObject({
+        action: 'customers.list',
+        outcome: 'error',
+        errorCode: 'DATABASE_UNAVAILABLE',
+      });
       expect(observations[1]?.fault).toBeUndefined();
     } finally {
       f.stop();
@@ -458,46 +472,65 @@ test('draft controls bypass admission and enforce document/registration/request 
   // Test malformed/unauthorized boundary payloads against a real pending coordinator.
   const {draftRequestSchema} = await import('@shop-things/contract/schemas');
   const parsed: DraftRequest = draftRequestSchema.parse(request);
-  const reply = {...parsed, hasUnsavedDraft: true};
-  f.mainListeners.get(controls.draftReply)?.(
-    {sender: {}, senderFrame: f.frame},
-    {documentId: 'document-1', registrationId: 'registration', reply}
-  );
-  f.send(controls.draftReply, {documentId: 'document-1', registrationId: 'other', reply});
-  f.send(controls.draftReply, {
+  const invalid = {
     documentId: 'document-1',
     registrationId: 'registration',
-    reply: {...reply, requestId: 'late'},
+    reply: {...parsed, hasUnsavedDraft: false},
+  };
+  f.mainListeners.get(controls.draftReply)?.({sender: {}, senderFrame: f.frame}, invalid);
+  f.send(controls.draftReply, {...invalid, documentId: 'old'});
+  f.send(controls.draftReply, {...invalid, registrationId: 'other'});
+  f.send(controls.draftReply, {
+    ...invalid,
+    reply: {...invalid.reply, requestId: 'late'},
   });
   f.send(controls.draftReply, {
-    documentId: 'document-1',
-    registrationId: 'registration',
-    reply,
+    ...invalid,
+    reply: {...parsed, hasUnsavedDraft: true},
   });
   const lease = await preparation;
   expect(lease.hasUnsavedDraft).toBe(true);
-  f.send(controls.draftReply, {
-    documentId: 'document-1',
-    registrationId: 'registration',
-    reply,
-  });
-  lease.finish('aborted');
-  const next = f.drafts.prepare();
-  const rejection = next.then(
-    () => null,
-    (error: unknown) => error
-  );
+  f.send(controls.draftReply, invalid);
+  lease.assertCurrent();
   f.invalidate();
-  expect(await rejection).toBeInstanceOf(Error);
-  expect(() => lease.assertCurrent()).toThrow();
+  expect(() => lease.assertCurrent()).toThrow('The prepared editor document changed');
   f.stop();
 });
-test('preload draft callbacks receive validated payloads and rejected preparation aborts safely', async () => {
+
+test('document invalidation aborts a pending preparation before its timeout', async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const f = fixture();
-  const client = createClient(createPreloadBridge(f.renderer, () => 'registration'));
+  f.send(controls.draftRegister, {
+    documentId: 'document-1',
+    registrationId: 'registration',
+  });
+  const preparation = f.drafts.prepare();
+  expect(f.sent.at(-1)?.channel).toBe(controls.draftPrepare);
+  f.invalidate();
+  await expect(preparation).rejects.toThrow(
+    'The editor did not complete draft preparation'
+  );
+  f.stop();
+});
+
+test('preload draft callbacks receive validated payloads and rejected preparation aborts safely', async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const f = fixture();
+  const send = vi.spyOn(f.renderer, 'send');
+  const bridge = createPreloadBridge(f.renderer, () => 'registration');
   const resolutions: unknown[] = [];
   let prepares = 0;
-  const stop = client.drafts.registerProtection({
+  const stop = bridge.drafts.registerProtection({
     prepare: async request => {
       prepares++;
       return {...request, hasUnsavedDraft: false};
@@ -511,7 +544,9 @@ test('preload draft callbacks receive validated payloads and rejected preparatio
     registrationId: 'registration',
     request: {documentId: 'document-1'},
   });
+  await settle();
   expect(prepares).toBe(0);
+  expect(send).not.toHaveBeenCalled();
   const lease = await f.drafts.prepare();
   expect(prepares).toBe(1);
   lease.finish('committed');
@@ -521,15 +556,31 @@ test('preload draft callbacks receive validated payloads and rejected preparatio
   await settle();
   expect(f.rendererListeners.get(controls.draftPrepare)?.size).toBe(0);
   expect(f.rendererListeners.get(controls.draftResolve)?.size).toBe(0);
-  await expect(f.drafts.prepare()).rejects.toThrow(editorFailure);
-  client.drafts.registerProtection({
-    prepare: async () => {
-      throw new Error('private error');
-    },
+  await expect(f.drafts.prepare()).rejects.toThrow(
+    'The current editor cannot prepare a protected transition'
+  );
+  const prepare = vi.fn(async (_request: DraftRequest) => {
+    throw new Error('private error');
+  });
+  const unregister = createClient(bridge).drafts.registerProtection({
+    prepare,
     resolve: () => {},
   });
   await settle();
-  await expect(f.drafts.prepare()).rejects.toThrow(editorFailure);
+  await expect(f.drafts.prepare()).rejects.toThrow(
+    'The editor did not complete draft preparation'
+  );
+  expect(prepare).toHaveBeenCalledTimes(1);
+  const request = prepare.mock.calls[0]![0];
+  expect(request).toMatchObject({
+    documentId: 'document-1',
+    requestId: expect.any(String),
+  });
+  expect(send).toHaveBeenLastCalledWith(controls.draftFailure, {
+    ...request,
+    registrationId: 'registration',
+  });
+  unregister();
   f.stop();
 });
 

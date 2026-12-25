@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest';
 
-import {dayEntries, weekDates, type Appointment} from './appointmentsModel';
+import {
+  dayEntries,
+  durationLabel,
+  weekDates,
+  type Appointment,
+} from './appointmentsModel';
 
 function appointment(
   id: string,
@@ -17,6 +22,10 @@ function appointment(
 }
 
 describe('appointment dates and gaps', () => {
+  it('labels a known zero-minute duration', () => {
+    expect(durationLabel(0)).toBe('0 min');
+  });
+
   it('keeps Sunday through Saturday together across a month and year boundary', () => {
     expect(weekDates('2027-01-01')).toEqual([
       '2026-12-27',

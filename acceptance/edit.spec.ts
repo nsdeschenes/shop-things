@@ -210,9 +210,12 @@ test('Chromium preview edits temporary saved records with exact contact and numb
   await page.goto('/?preview=true#/customers/new');
   await page.getByRole('textbox', {name: 'First name'}).fill('Temporary');
   await page.getByRole('button', {name: 'Save'}).click();
+  await page.getByRole('link', {name: 'Add customer'}).click();
+  await page.getByRole('textbox', {name: 'First name'}).fill('Other');
+  await page.getByRole('button', {name: 'Save'}).click();
   await page.getByRole('link', {name: 'Temporary', exact: true}).click();
-  await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
   const number = page.getByRole('textbox', {name: 'Customer number', exact: true});
+  await expect(number).toHaveValue('1');
   await number.fill('-');
   await number.press('Tab');
   await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
@@ -236,9 +239,17 @@ test('Chromium preview edits temporary saved records with exact contact and numb
     'AB CD'
   );
   await page.getByRole('link', {name: 'Back to customers'}).click();
-  await page.getByRole('textbox', {name: 'Search customers'}).fill('42');
-  await page.getByRole('textbox', {name: 'Search customers'}).press('Enter');
+  const search = page.getByRole('textbox', {name: 'Search customers'});
+  const other = page.getByRole('link', {name: 'Other', exact: true});
+  await expect(other).toBeVisible();
+  await search.fill('1');
+  await search.press('Enter');
+  await expect(page.getByRole('heading', {name: 'No Matching Customers'})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Edited', exact: true})).toHaveCount(0);
+  await search.fill('42');
+  await search.press('Enter');
   await expect(page.getByRole('link', {name: 'Edited', exact: true})).toBeVisible();
+  await expect(other).toHaveCount(0);
 });
 
 test('successful customer saves show a success toast and return to the list', async ({
@@ -288,23 +299,36 @@ test('saving keeps the customer form and buttons stable until redirecting', asyn
   await page.getByRole('link', {name: 'Layout customer', exact: true}).click();
   await page.getByRole('textbox', {name: 'City'}).fill('Saved city');
   await page.getByRole('button', {name: 'Save', exact: true}).hover();
-  await page.evaluate(() => {
-    const form = document.querySelector('form')!;
+  const editor = page
+    .getByRole('main')
+    .getByRole('form', {name: 'Customer details', exact: true});
+  await editor.evaluate(form => {
     const initialTop = form.getBoundingClientRect().top;
-    const buttons = [...document.querySelectorAll('main button')].filter(button =>
-      ['Save', 'Delete customer'].includes(button.textContent?.trim() ?? '')
-    );
+    const actions = [...form.closest('main')!.querySelectorAll('button')];
+    const buttons = ['Save', 'Delete customer'].map(name => {
+      const button = actions.find(action => action.textContent?.trim() === name);
+      if (!button) {
+        throw new Error(`Missing customer action ${name}`);
+      }
+
+      return button;
+    });
     const backgrounds = buttons.map(button => getComputedStyle(button).backgroundColor);
     const samples = {
+      busy: 0,
       maxShift: 0,
       remounted: false,
       buttonRemounted: false,
       buttonChangedColour: false,
     };
     const observer = new MutationObserver(() => {
-      if (!form.isConnected) {
-        samples.remounted ||= buttons[0]?.getAttribute('aria-busy') === 'true';
+      if (location.hash === '#/customers') {
+        observer.disconnect();
         return;
+      }
+
+      if (buttons.every(button => button.getAttribute('aria-busy') === 'true')) {
+        samples.busy++;
       }
 
       samples.maxShift = Math.max(
@@ -317,7 +341,7 @@ test('saving keeps the customer form and buttons stable until redirecting', asyn
         (button, index) => getComputedStyle(button).backgroundColor !== backgrounds[index]
       );
     });
-    observer.observe(document.querySelector('main')!, {
+    observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -335,6 +359,7 @@ test('saving keeps the customer form and buttons stable until redirecting', asyn
     observer.disconnect();
     return samples;
   });
+  expect(layout.busy).toBeGreaterThan(0);
   expect(layout.remounted).toBe(false);
   expect(layout.buttonRemounted).toBe(false);
   expect(layout.buttonChangedColour).toBe(false);

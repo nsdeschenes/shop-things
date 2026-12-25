@@ -118,7 +118,7 @@ async function importChoice(choice: 'skip' | 'add', deleted: boolean) {
     const row = {...customer, revision: reference.revision};
     await runBoundary(
       writeCustomerCsvEffect(f.choices.csv!, [
-        {...row, customerNumber: 2},
+        {...row, customerNumber: 2, firstName: 'Matched'},
         {...row, customerNumber: 3, email: '', firstName: 'Included'},
       ])
     );
@@ -130,11 +130,16 @@ async function importChoice(choice: 'skip' | 'add', deleted: boolean) {
     }
 
     const result = success(await handlers['imports.commit'](args));
-    const skipped =
-      result.kind === 'changed'
-        ? result.review.rows[0]!.choice === 'skip'
-        : result.skippedCount === 1;
-    return {choice, deleted, skipped};
+    const {kind} = result;
+    if (kind === 'changed') {
+      return {choice, deleted, kind, firstChoice: result.review.rows[0]!.choice};
+    }
+
+    const saved = success(await handlers['customers.list']({session, query: ''}));
+    const imported = saved
+      .filter(record => record.customer.id !== customer.id)
+      .map(({customer: {customerNumber, firstName}}) => ({customerNumber, firstName}));
+    return {choice, deleted, kind, skippedCount: result.skippedCount, imported};
   } finally {
     await f.cleanup();
   }

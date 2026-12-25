@@ -7,6 +7,7 @@ import * as stylex from '@stylexjs/stylex';
 import {useStore} from '@tanstack/react-form';
 import {
   isCancelledError,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -39,7 +40,7 @@ import {spacing} from '../../styles/spacing.stylex';
 import {typography} from '../../styles/typography.stylex';
 import Button from '../button/button';
 import buttonStyles from '../button/buttonStyles';
-import DeleteCustomer from '../deleteCustomer/deleteCustomer';
+import DeleteCustomer, {customerDeletionKey} from '../deleteCustomer/deleteCustomer';
 import fieldStyles from '../formFields/fieldStyles';
 import Input from '../input/input';
 import PageShell from '../pageShell/pageShell';
@@ -456,13 +457,17 @@ function customerFormAvailability(
   state: ApplicationState,
   session: string,
   {registered, frozen}: ReturnType<typeof useDraftProtection>,
-  saving: boolean
+  writing: boolean
 ) {
   const unavailable =
     !customerDatabaseAvailable(state) || state.database?.session !== session;
   const recoveryDisabled = databaseTransitionPending(state) || frozen;
   const disabled =
-    unavailable || recoveryDisabled || saving || state.refreshingCustomers || !registered;
+    unavailable ||
+    recoveryDisabled ||
+    writing ||
+    state.refreshingCustomers ||
+    !registered;
   return {unavailable, recoveryDisabled, disabled};
 }
 
@@ -640,11 +645,12 @@ export default function CustomerForm(props: CustomerFormProps) {
     pending,
     onDeleted,
   } = useCustomerDraft(props);
+  const deleting = useIsMutating({mutationKey: customerDeletionKey(savedRecord)}) > 0;
   const {unavailable, recoveryDisabled, disabled} = customerFormAvailability(
     state,
     session,
     protection,
-    pending
+    pending || deleting
   );
   const nextNumber = useQuery({
     ...nextCustomerNumberOptions(application, session),

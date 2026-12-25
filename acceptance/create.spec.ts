@@ -17,6 +17,9 @@ test('Create persists exact contacts and decimal balances across guarded reload 
     const search = page.getByRole('textbox', {name: 'Search customers'});
     await search.fill('Ada');
     await search.press('Enter');
+    await expect(
+      page.getByRole('heading', {name: 'No Matching Customers'})
+    ).toBeVisible();
     await page.getByRole('link', {name: 'Add customer'}).click();
     const number = page.getByRole('textbox', {name: 'Customer number', exact: true});
     await expect(number).toBeDisabled();
@@ -42,6 +45,8 @@ test('Create persists exact contacts and decimal balances across guarded reload 
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
+    await expect(search).toHaveValue('');
+    await expect(page.getByText('4 results', {exact: true})).toBeVisible();
     await page.getByRole('link', {name: 'Ada', exact: true}).click();
     await expect(page.getByRole('heading', {name: 'Ada', exact: true})).toBeVisible();
     await expect(number).toHaveValue('4');

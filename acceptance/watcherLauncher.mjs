@@ -8,7 +8,9 @@ const spawn = childProcess.spawn;
 function spawnTracked(command, args, options) {
   const child = spawn(command, args, options);
   if (options?.detached && child.pid) {
-    console.log('WATCHER_PROCESS_GROUP ' + JSON.stringify({pid: child.pid}));
+    // Only the launcher's private channel may identify groups for cleanup.
+    process.send({type: 'group-start', pid: child.pid});
+    child.once('exit', () => process.send({type: 'group-exit', pid: child.pid}));
   }
 
   return child;
@@ -16,6 +18,11 @@ function spawnTracked(command, args, options) {
 
 childProcess.spawn = (command, args, options) => {
   if (command !== executable) {
+    // prepare() starts every build by building the contract package.
+    if (args?.slice(-3).join(' ') === '--filter @shop-things/contract build') {
+      console.log('WATCHER_BUILD');
+    }
+
     return spawnTracked(command, args, options);
   }
 

@@ -13,7 +13,7 @@ export type AppDatabase = ReturnType<typeof createTypedDatabase>;
 
 export interface DatabaseHandle {
   db: AppDatabase;
-  close(): void;
+  close(): Promise<void> | void;
 }
 
 export interface OpenDatabaseOptions {

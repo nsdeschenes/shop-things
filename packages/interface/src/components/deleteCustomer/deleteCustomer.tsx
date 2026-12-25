@@ -65,6 +65,10 @@ function requestErrorCode(failure: unknown) {
   return failure instanceof CustomerRequestError ? failure.error.code : undefined;
 }
 
+export function customerDeletionKey(record: CustomerRecord | null) {
+  return ['deleteCustomer', record?.reference.session, record?.reference.id] as const;
+}
+
 function useCustomerDeletion({
   application,
   record,
@@ -78,7 +82,10 @@ function useCustomerDeletion({
   const mounted = useRef(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
-  const mutation = useMutation(deleteCustomerOptions(application));
+  const mutation = useMutation({
+    ...deleteCustomerOptions(application),
+    mutationKey: customerDeletionKey(record),
+  });
   useEffect(() => {
     mounted.current = true;
     return () => {
