@@ -1,7 +1,9 @@
 import {spawnSync} from 'node:child_process';
-import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+
+import {onTestFinished} from 'vitest';
 
 import {root} from '../workspace.ts';
 
@@ -15,6 +17,7 @@ export const packagePaths = [
 
 export async function createReleaseFixture() {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-release-'));
+  onTestFinished(() => rm(directory, {recursive: true, force: true}));
   for (const path of packagePaths) {
     await mkdir(join(directory, path, '..'), {recursive: true});
     await writeFile(

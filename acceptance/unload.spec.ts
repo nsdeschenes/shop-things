@@ -1,19 +1,12 @@
 import {expect, test} from '@playwright/test';
 
+import openSavedPreviewCustomer from './openSavedPreviewCustomer.js';
+
 test('native preview unload warning preserves a dismissed invalid draft and accepted reload clears all temporary storage', async ({
   page,
   browser,
 }) => {
-  await page.goto('/?preview=true');
-  await page.getByRole('link', {name: 'Add customer'}).click();
-  await page.getByRole('textbox', {name: 'First name'}).fill('Unload Probe');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
-  await expect(page.getByRole('heading', {name: 'Customers', exact: true})).toBeVisible();
-  await page.getByRole('link', {name: 'Unload Probe', exact: true}).click();
-  await expect(
-    page.getByRole('heading', {name: 'Unload Probe', exact: true})
-  ).toBeVisible();
-  await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
+  await openSavedPreviewCustomer(page, 'Unload Probe');
   await page.getByRole('textbox', {name: 'Balance ($)', exact: true}).fill('-');
   let accept = false;
   const dialogs: string[] = [];

@@ -12,11 +12,11 @@ import {
   backupDatabase,
 } from '@shop-things/db';
 import type {DatabaseFailure} from '@shop-things/db/effect';
-import {Effect} from 'effect';
+import type {Effect} from 'effect';
 
 import {Backend} from './backend.js';
 import type {DraftCoordinator} from './draftCoordinator.js';
-import {native, runBoundary} from './effectBoundary.js';
+import {runBoundary} from './effectBoundary.js';
 import type {DatabaseSettings} from './settings.js';
 
 export interface BackendDialogs {
@@ -78,24 +78,13 @@ export class ActionService {
   constructor(options: ActionServiceOptions) {
     this.backend = new Backend(options);
     const handlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
-    const effects: Record<
-      string,
-      (...args: unknown[]) => Effect.Effect<unknown, unknown>
-    > = {};
-    for (const [name, handler] of Object.entries(this.backend.handlers)) {
-      const original = (...args: unknown[]) =>
-        runBoundary(Reflect.apply(handler, this.backend.handlers, args));
-      handlers[name] = original;
-      effects[name] = (...args: unknown[]) =>
-        Effect.suspend(() =>
-          handlers[name] === original
-            ? Reflect.apply(handler, this.backend.handlers, args)
-            : native(() => handlers[name]!(...args))
-        );
+    this.effectHandlers = this.backend.handlers;
+    for (const [name, handler] of Object.entries(this.effectHandlers)) {
+      handlers[name] = (...args: unknown[]) =>
+        runBoundary(Reflect.apply(handler, this.effectHandlers, args));
     }
 
     this.handlers = handlers as typeof this.handlers;
-    this.effectHandlers = effects as typeof this.effectHandlers;
   }
 
   status(): DatabaseState {

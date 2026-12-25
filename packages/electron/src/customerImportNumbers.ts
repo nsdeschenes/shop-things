@@ -3,17 +3,14 @@ import type {ImportRow} from '@shop-things/contract';
 export function numberCustomerImportRows(
   rows: ImportRow[],
   savedNumbers: Iterable<number>,
-  includedRecordNumbers?: ReadonlySet<number>
+  includedRecordNumbers: ReadonlySet<number>
 ): {rows: ImportRow[]; numberChangeCount: number} {
   const usedNumbers = new Set(savedNumbers);
   const reservations = new Map<number, number>();
-  function included(row: ImportRow) {
-    return !includedRecordNumbers || includedRecordNumbers.has(row.recordNumber);
-  }
 
   for (const row of rows) {
     if (
-      included(row) &&
+      includedRecordNumbers.has(row.recordNumber) &&
       row.sourceCustomerNumber !== null &&
       !usedNumbers.has(row.sourceCustomerNumber)
     ) {
@@ -25,7 +22,7 @@ export function numberCustomerImportRows(
   let nextNumber = 1;
   let numberChangeCount = 0;
   const numberedRows = rows.map(row => {
-    if (!included(row)) {
+    if (!includedRecordNumbers.has(row.recordNumber)) {
       return {...row, assignedCustomerNumber: null};
     }
 

@@ -1,18 +1,21 @@
 import type {ToastManager} from '@base-ui/react/toast';
 import type {
   Client,
+  ContractError,
   DatabaseState,
   DraftRequest,
-  CustomerTarget,
-  CustomerRecord,
 } from '@shop-things/contract';
 import {applyNewerDatabaseState, getClient} from '@shop-things/contract/client';
-import {CancelledError, QueryClient} from '@tanstack/react-query';
+import {QueryClient} from '@tanstack/react-query';
 import {Cause, Deferred, Effect, Exit, Scope, Semaphore} from 'effect';
 
-import {customerRequestsPaused, databaseFileActionsBlocked} from './availability';
-import {CustomerRequestError, customerKeys} from './customers';
-import {nativePromise, nextMicrotask, runRenderer} from './effects';
+import {
+  customerRequestsPaused,
+  databaseFileActionsBlocked,
+  draftOperationPending,
+} from './availability';
+import {customerKeys} from './customers';
+import {nativePromise, nextMicrotask} from './effects';
 import createPreviewClient from './preview';
 import {createDraftProtection} from './protection';
 import toastManager, {createToasts} from './toasts';
@@ -59,20 +62,16 @@ const busy = {
     message: 'Wait for the current operation to finish, then try again.',
   },
 } as const;
-const recoveryCodes = new Set(['STALE_SESSION', 'DATABASE_UNAVAILABLE']);
 
-function requiresDatabaseRecovery(result: {status: string}) {
-  if (result.status !== 'error' || !('error' in result)) {
-    return false;
-  }
+type RequestResult =
+  | {status: 'success' | 'cancelled' | 'obsolete'}
+  | {status: 'error'; error: ContractError};
 
-  const {error} = result;
+function requiresDatabaseRecovery(result: RequestResult) {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    typeof error.code === 'string' &&
-    recoveryCodes.has(error.code)
+    result.status === 'error' &&
+    (result.error.code === 'STALE_SESSION' ||
+      result.error.code === 'DATABASE_UNAVAILABLE')
   );
 }
 
@@ -96,7 +95,7 @@ interface RendererCoordinator {
 export function createApplication(
   url: string,
   attached = Reflect.has(window, 'shopThings'),
-  options: {client?: Client; queryClient?: QueryClient; toastManager?: ToastManager} = {}
+  options: {client?: Client; toastManager?: ToastManager} = {}
 ) {
   const notifications = options.toastManager ?? toastManager;
   const toasts = createToasts(notifications);
@@ -105,14 +104,12 @@ export function createApplication(
     : new URL(url).searchParams.get('preview') === 'true'
       ? 'preview'
       : 'unavailable';
-  const queryClient =
-    options.queryClient ??
-    new QueryClient({
-      defaultOptions: {
-        queries: {retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false},
-        mutations: {retry: false},
-      },
-    });
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false},
+      mutations: {retry: false},
+    },
+  });
   let client: Client | null = options.client ?? null;
   const protection = createDraftProtection(() => client);
   let state: ApplicationState = {
@@ -164,8 +161,9 @@ export function createApplication(
     const {database, previousSession} = pendingSessionChange;
     pendingSessionChange = null;
     if (previousSession !== null) {
-      void queryClient.cancelQueries({queryKey: ['customers', previousSession]});
-      queryClient.removeQueries({queryKey: ['customers', previousSession]});
+      const filter = {queryKey: customerKeys.session(previousSession)};
+      void queryClient.cancelQueries(filter);
+      queryClient.removeQueries(filter);
     }
 
     for (const listener of sessionListeners) {
@@ -261,7 +259,7 @@ export function createApplication(
     });
   }
 
-  function reconcileRequestResult<T extends {status: string}>(
+  function reconcileRequestResult<T extends RequestResult>(
     result: T,
     relevant: () => boolean
   ) {
@@ -281,26 +279,26 @@ export function createApplication(
     });
   }
 
-  function requestsBlocked(replacement?: () => boolean) {
+  function requestsBlocked(navigationReadCurrent?: () => boolean) {
     return (
       customerRequestsPaused(state) ||
       protectionRequest ||
-      (protection.getState().frozen && !replacement?.())
+      (protection.getState().frozen && !navigationReadCurrent?.())
     );
   }
 
-  function coordinatedRequest<T extends {status: string}>(
+  function coordinatedRequest<T extends RequestResult>(
     session: string,
     operation: (client: Client) => Promise<T>,
     scope: RequestScope = {},
-    replacement?: () => boolean
+    navigationReadCurrent?: () => boolean
   ) {
     return Effect.gen(function* () {
       if (!isCurrentSession(session) || !client || state.recoveryRequired) {
         return unavailable;
       }
 
-      if (requestsBlocked(replacement)) {
+      if (requestsBlocked(navigationReadCurrent)) {
         return busy;
       }
 
@@ -323,7 +321,7 @@ export function createApplication(
           isCurrentAttempt(attempt, session) &&
           !scope.signal?.aborted &&
           (scope.isRelevant?.() ?? true) &&
-          (!replacement || replacement()) &&
+          (!navigationReadCurrent || navigationReadCurrent()) &&
           ownsSearch()
         );
       }
@@ -338,7 +336,7 @@ export function createApplication(
             return unavailable;
           }
 
-          if (requestsBlocked(replacement)) {
+          if (requestsBlocked(navigationReadCurrent)) {
             return busy;
           }
 
@@ -357,57 +355,12 @@ export function createApplication(
     });
   }
 
-  function request<T extends {status: string}>(
+  function request<T extends RequestResult>(
     session: string,
     operation: (client: Client) => Promise<T>,
     scope: RequestScope = {}
   ) {
-    return runRenderer(coordinatedRequest(session, operation, scope));
-  }
-
-  function reloadCustomer(
-    target: CustomerTarget,
-    commit: (record: CustomerRecord) => void
-  ) {
-    return Effect.gen(function* () {
-      if (!isCurrentSession(target.session) || !client || state.recoveryRequired) {
-        throw new CustomerRequestError(unavailable.error);
-      }
-
-      if (state.pendingTransition || state.reconciling || protectionRequest) {
-        throw new CustomerRequestError(busy.error);
-      }
-
-      const attempt = coordinator.generation;
-      return yield* protection.effects.replaceDraft(
-        replacement =>
-          Effect.gen(function* () {
-            const result = yield* coordinatedRequest(
-              target.session,
-              client => client.customers.get({session: target.session, id: target.id}),
-              {isRelevant: replacement},
-              replacement
-            );
-            if (result.status === 'error') {
-              throw new CustomerRequestError(result.error);
-            }
-
-            if (result.status !== 'success') {
-              throw new CancelledError({silent: true});
-            }
-
-            return result.value;
-          }),
-        record => {
-          if (attempt !== coordinator.generation || !isCurrentSession(target.session)) {
-            throw new CancelledError({silent: true});
-          }
-
-          commit(record);
-          queryClient.removeQueries({queryKey: ['customers', target.session, 'list']});
-        }
-      );
-    });
+    return Effect.runPromise(coordinatedRequest(session, operation, scope));
   }
 
   function refreshCustomers() {
@@ -424,13 +377,8 @@ export function createApplication(
         return;
       }
 
-      const captured = {generation: coordinator.generation, session};
-      function current() {
-        return (
-          captured.generation === coordinator.generation &&
-          isCurrentSession(captured.session)
-        );
-      }
+      const generation = coordinator.generation;
+      const current = () => isCurrentAttempt(generation, session);
 
       publish({...state, refreshingCustomers: true, refreshError: null});
       notifications.close('customer-refresh');
@@ -441,6 +389,16 @@ export function createApplication(
           queryClient.invalidateQueries({...filter, refetchType: 'none'})
         );
         let failure: unknown;
+        function attempt(work: () => Promise<void>) {
+          return nativePromise(work).pipe(
+            Effect.catchCause(cause =>
+              Effect.sync(() => {
+                failure ??= Cause.squash(cause);
+              })
+            )
+          );
+        }
+
         for (const query of queryClient
           .getQueryCache()
           .findAll({...filter, type: 'active'})) {
@@ -448,16 +406,10 @@ export function createApplication(
             return;
           }
 
-          yield* nativePromise(() =>
+          yield* attempt(() =>
             queryClient.refetchQueries(
               {queryKey: query.queryKey, exact: true, type: 'active'},
               {throwOnError: true}
-            )
-          ).pipe(
-            Effect.catchCause(cause =>
-              Effect.sync(() => {
-                failure ??= Cause.squash(cause);
-              })
             )
           );
         }
@@ -471,13 +423,7 @@ export function createApplication(
             return;
           }
 
-          yield* nativePromise(listener).pipe(
-            Effect.catchCause(cause =>
-              Effect.sync(() => {
-                failure ??= Cause.squash(cause);
-              })
-            )
-          );
+          yield* attempt(listener);
         }
 
         if (failure) {
@@ -503,7 +449,7 @@ export function createApplication(
         ),
         Effect.ensuring(
           Effect.sync(() => {
-            if (captured.generation === coordinator.generation) {
+            if (generation === coordinator.generation) {
               publish({...state, refreshingCustomers: false});
             }
           })
@@ -561,6 +507,15 @@ export function createApplication(
     });
   }
 
+  function importBlocked() {
+    return (
+      state.refreshingCustomers ||
+      customerRequestsPaused(state) ||
+      protectionRequest !== null ||
+      draftOperationPending(protection.getState())
+    );
+  }
+
   function finishFileOperation(attempt: number) {
     return Effect.sync(() => {
       if (attempt === coordinator.generation) {
@@ -570,7 +525,7 @@ export function createApplication(
     });
   }
 
-  function sessionFileOperation<T extends {status: string}>(
+  function sessionFileOperation<T extends RequestResult>(
     session: string | null | undefined,
     attempt: number,
     operation: (client: Client, session: string) => Promise<T>
@@ -683,13 +638,7 @@ export function createApplication(
         return;
       }
 
-      publish({
-        ...state,
-        phase: 'loading',
-        error: null,
-        pendingTransition: false,
-        reconciling: false,
-      });
+      publish({...state, error: null});
       return yield* Effect.gen(function* () {
         client ??=
           mode === 'live'
@@ -703,7 +652,7 @@ export function createApplication(
         yield* Scope.addFinalizer(coordinator.scope, Effect.sync(stopState));
         const stopProtection = client.drafts.registerProtection({
           prepare: request =>
-            runRenderer(
+            Effect.runPromise(
               Effect.suspend(() => {
                 if (protectionRequest) {
                   throw new Error('Another preparation is active.');
@@ -737,9 +686,7 @@ export function createApplication(
         }
 
         if (result.status !== 'success') {
-          throw new Error(
-            result.status === 'error' ? result.error.message : 'Startup was cancelled.'
-          );
+          return yield* Effect.fail(result);
         }
 
         acceptDatabase(result.value);
@@ -766,7 +713,6 @@ export function createApplication(
     toasts,
     getState: () => state,
     getClient: () => client,
-    isCurrentSession,
     captureSession(session: string) {
       const attempt = coordinator.generation;
       return {
@@ -775,7 +721,7 @@ export function createApplication(
       };
     },
     request,
-    read<T extends {status: string}>(
+    read<T extends RequestResult>(
       session: string,
       operation: (client: Client) => Promise<T>,
       scope: RequestScope = {}
@@ -785,20 +731,12 @@ export function createApplication(
         token && protection.isNavigationReadCurrent(token)
           ? () => protection.isNavigationReadCurrent(token)
           : undefined;
-      return runRenderer(coordinatedRequest(session, operation, scope, admitted));
+      return Effect.runPromise(coordinatedRequest(session, operation, scope, admitted));
     },
     commitImport(session: string, importId: string) {
-      return runRenderer(
+      return Effect.runPromise(
         Effect.gen(function* () {
-          if (
-            state.pendingFile ||
-            state.refreshingCustomers ||
-            state.pendingTransition ||
-            state.reconciling ||
-            protectionRequest ||
-            protection.getState().frozen ||
-            protection.getState().saving
-          ) {
+          if (importBlocked()) {
             return busy;
           }
 
@@ -811,19 +749,10 @@ export function createApplication(
       );
     },
     prepareImport() {
-      return runRenderer(
+      return Effect.runPromise(
         Effect.gen(function* () {
           const session = state.database?.session;
-          if (
-            !session ||
-            state.pendingFile ||
-            state.refreshingCustomers ||
-            state.pendingTransition ||
-            state.reconciling ||
-            protectionRequest ||
-            protection.getState().frozen ||
-            protection.getState().saving
-          ) {
+          if (!session || importBlocked()) {
             return busy;
           }
 
@@ -836,19 +765,17 @@ export function createApplication(
       );
     },
     fileAction: (action: Parameters<typeof fileAction>[0]) =>
-      runRenderer(fileAction(action)),
-    refreshCustomers: () => runRenderer(refreshCustomers()),
+      Effect.runPromise(fileAction(action)),
+    refreshCustomers: () => Effect.runPromise(refreshCustomers()),
     onCustomersRefreshed(listener: () => Promise<void>) {
       refreshListeners.add(listener);
       return () => {
         refreshListeners.delete(listener);
       };
     },
-    reloadCustomer: (target: CustomerTarget, commit: (record: CustomerRecord) => void) =>
-      runRenderer(reloadCustomer(target, commit)),
     transition: (action: Parameters<typeof transition>[0]) =>
-      runRenderer(transition(action)),
-    reconcile: () => runRenderer(reconcile()),
+      Effect.runPromise(transition(action)),
+    reconcile: () => Effect.runPromise(reconcile()),
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -861,7 +788,7 @@ export function createApplication(
         sessionListeners.delete(listener);
       };
     },
-    start: () => runRenderer(start()),
+    start: () => Effect.runPromise(start()),
     dispose: () => Effect.runSync(dispose()),
   };
 }

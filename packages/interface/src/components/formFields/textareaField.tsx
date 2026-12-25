@@ -9,18 +9,12 @@ export type TextareaFieldProps = {
   disabled?: boolean;
   readOnly?: boolean;
   label: string;
-  style?: stylex.StyleXStyles;
 };
 
-export default function TextareaField({
-  label,
-  style,
-  disabled,
-  readOnly,
-}: TextareaFieldProps) {
+export default function TextareaField({label, disabled, readOnly}: TextareaFieldProps) {
   const field = formContexts.useFieldContext<string>();
   return (
-    <FieldLayout name={field.name} meta={field.state.meta} label={label} style={style}>
+    <FieldLayout name={field.name} meta={field.state.meta} label={label}>
       <Field.Control
         render={<textarea />}
         disabled={disabled}

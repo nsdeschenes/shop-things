@@ -5,8 +5,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-import {expect, test} from '@playwright/test';
-import type {Page} from '@playwright/test';
+import {expect, test, type ElectronApplication, type Page} from '@playwright/test';
 
 import launchElectron from './launchElectron.js';
 
@@ -53,8 +52,6 @@ test('packaged application omits the developer tools menu command', async () => 
     await rm(directory, {recursive: true, force: true});
   }
 });
-
-type DevelopmentApplication = Awaited<ReturnType<typeof launchElectron>>;
 
 async function seedWarmCache(directory: string, cacheDir: string) {
   const imports = new Set(['react/jsx-runtime', 'react/jsx-dev-runtime']);
@@ -134,7 +131,7 @@ async function seedWarmCache(directory: string, cacheDir: string) {
 }
 
 async function verifyDevTools(
-  application: DevelopmentApplication,
+  application: ElectronApplication,
   page: Page,
   warm: boolean
 ) {
@@ -206,7 +203,7 @@ async function verifyDevTools(
 }
 
 async function closeDevelopmentProbe(
-  application: DevelopmentApplication,
+  application: ElectronApplication,
   diagnostics: string[]
 ) {
   await application
@@ -237,7 +234,7 @@ async function verifyDevelopmentBoot(warm: boolean) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-vite-'));
   const initialCwd = process.cwd();
   const diagnostics: string[] = [];
-  let application: Awaited<ReturnType<typeof launchElectron>> | undefined;
+  let application: ElectronApplication | undefined;
   let server: Awaited<ReturnType<typeof createServer>>;
   let passed = false;
   try {

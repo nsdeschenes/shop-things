@@ -5,11 +5,7 @@ import {isCancelledError, useMutation} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
 
 import type {Application} from '../../application/controller';
-import {
-  CustomerRequestError,
-  customerKeys,
-  deleteCustomerOptions,
-} from '../../application/customers';
+import {CustomerRequestError, deleteCustomerOptions} from '../../application/customers';
 import {colors} from '../../styles/colors.stylex';
 import {radii} from '../../styles/radii.stylex';
 import {spacing} from '../../styles/spacing.stylex';
@@ -50,8 +46,6 @@ export interface DeleteCustomerProps {
   onDeleted(this: void): void;
   onMissing?(this: void): void;
   onStale?(this: void): void;
-  onReloaded?(this: void): void;
-  showReload?: boolean;
 }
 
 const blockingErrors = new Set([
@@ -76,12 +70,9 @@ function useCustomerDeletion({
   onDeleted,
   onMissing,
   onStale,
-  onReloaded,
 }: DeleteCustomerProps) {
   const [selected, setSelected] = useState<CustomerRecord | null>(null);
   const mounted = useRef(false);
-  const [reloadError, setReloadError] = useState<string | null>(null);
-  const [reloading, setReloading] = useState(false);
   const mutation = useMutation({
     ...deleteCustomerOptions(application),
     mutationKey: customerDeletionKey(record),
@@ -96,9 +87,7 @@ function useCustomerDeletion({
     mutation.variables?.revision === record.reference.revision ? mutation.error : null;
   const errorCode = requestErrorCode(failure);
   const blocked = errorCode !== undefined && blockingErrors.has(errorCode);
-  const reloadDisabled = disabled || reloading;
   const deleteDisabled = disabled || mutation.isPending || blocked;
-  const deleteButtonDisabled = deleteDisabled || reloading;
   async function confirmDelete() {
     if (!selected || deleteDisabled) {
       return;
@@ -132,102 +121,34 @@ function useCustomerDeletion({
     }
   }
 
-  async function reload() {
-    if (reloadDisabled) {
-      return;
-    }
-
-    setReloading(true);
-    setReloadError(null);
-    try {
-      await application.reloadCustomer(record.reference, fresh => {
-        application.queryClient.setQueryData(
-          customerKeys.detail(fresh.reference.session, fresh.customer.id),
-          fresh
-        );
-        mutation.reset();
-        onReloaded?.();
-      });
-    } catch (failure) {
-      if (requestErrorCode(failure) === 'CUSTOMER_DELETED') {
-        onMissing?.();
-      }
-
-      if (!isCancelledError(failure)) {
-        setReloadError(
-          failure instanceof Error ? failure.message : 'Could not reload the customer.'
-        );
-      }
-    } finally {
-      setReloading(false);
-    }
-  }
-
   return {
     selected,
     setSelected,
-    reloadError,
     confirmDelete,
-    reload,
     failure,
-    errorCode,
-    reloadDisabled,
-    deleteButtonDisabled,
+    deleteDisabled,
     deleting: mutation.isPending,
   };
 }
 
 export default function DeleteCustomer(props: DeleteCustomerProps) {
-  const {record, disabled, busy = false, onMissing, showReload = true} = props;
-  const deletion = useCustomerDeletion(props);
-  const {
-    selected,
-    setSelected,
-    reloadError,
-    confirmDelete,
-    reload,
-    failure,
-    errorCode,
-    reloadDisabled,
-    deleteButtonDisabled,
-    deleting,
-  } = deletion;
+  const {record, busy = false} = props;
+  const {selected, setSelected, confirmDelete, failure, deleteDisabled, deleting} =
+    useCustomerDeletion(props);
   return (
     <>
       <Button
         variant="danger"
         busy={busy}
-        disabled={deleteButtonDisabled}
+        disabled={deleteDisabled}
         onClick={() => setSelected(record)}
       >
         {deleting ? 'Deleting customer…' : 'Delete customer'}
       </Button>
       {failure && !isCancelledError(failure) && <p role="alert">{failure.message}</p>}
-      {errorCode === 'STALE_REVISION' && showReload && (
-        <section>
-          <p>The saved customer changed. Reload before deleting again.</p>
-          <Button
-            disabled={reloadDisabled}
-            onClick={() => {
-              void reload();
-            }}
-          >
-            Reload customer
-          </Button>
-        </section>
-      )}
-      {errorCode === 'CUSTOMER_DELETED' && (
-        <section>
-          <p>This customer no longer exists.</p>
-          <Button disabled={disabled} onClick={() => onMissing?.()}>
-            Show customer not found
-          </Button>
-        </section>
-      )}
-      {reloadError && <p role="alert">{reloadError}</p>}
       <DeleteConfirmation
         selected={selected}
-        disabled={deleteButtonDisabled}
+        disabled={deleteDisabled}
         onClose={() => setSelected(null)}
         onConfirm={confirmDelete}
       />

@@ -1,10 +1,13 @@
-import {mkdtemp, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-
 import {expect, test, type Page} from '@playwright/test';
 
-import launchElectron from './launchElectron';
+import {
+  devTest,
+  holdRead,
+  queueCustomerDatabase,
+  releaseRead,
+  seededTest,
+  waitForHeldRead,
+} from './customerTest.js';
 
 async function expectCustomerOrder(page: Page, names: string[]) {
   const links = page.getByRole('list', {name: 'Customers'}).getByRole('link');
@@ -19,13 +22,9 @@ const alphaDetailLink = /\/customers\/2$/;
 const hasPickupDescription = /Has pickup/;
 const noPickupDescription = /No pickup/;
 
-test('saved customer list/search/detail through actual bundled hash renderer IPC', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-customers-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'saved customer list/search/detail through actual bundled hash renderer IPC',
+  async ({application, page}) => {
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     await expectCustomerOrder(page, ['Zed Two', 'Alpha One', 'Numbered Three']);
     await expect(page.getByRole('link', {name: 'Add customer'})).toBeVisible();
@@ -88,19 +87,12 @@ test('saved customer list/search/detail through actual bundled hash renderer IPC
     ).toEqual(
       expect.arrayContaining(['shop-things:customers.list', 'shop-things:customers.get'])
     );
-  } finally {
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('saved pickup status and filter work with text search through Electron IPC', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-customer-filters-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'saved pickup status and filter work with text search through Electron IPC',
+  async ({page}) => {
     await page.getByRole('link', {name: 'Add customer'}).click();
     await page.getByRole('textbox', {name: 'First name'}).fill('Alpha Pickup');
     const pickup = page.getByRole('checkbox', {name: 'Has items to pick up'});
@@ -134,20 +126,12 @@ test('saved pickup status and filter work with text search through Electron IPC'
     await expect(
       page.getByRole('link', {name: 'Alpha Pickup'})
     ).toHaveAccessibleDescription(noPickupDescription);
-  } finally {
-    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('header lookup opens exact saved numbers and retains focus through held reads and error toasts', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-customer-lookup-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'header lookup opens exact saved numbers and retains focus through held reads and error toasts',
+  async ({application, page}) => {
     await page.getByRole('link', {name: 'Alpha One', exact: true}).click();
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).fill('42');
     await page.getByRole('textbox', {name: 'Phone', exact: true}).fill('9025551234');
@@ -185,13 +169,7 @@ test('header lookup opens exact saved numbers and retains focus through held rea
       }, outcome);
       await input.fill(value);
       await input.press('Enter');
-      await expect
-        .poll(() =>
-          application.evaluate(
-            () => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel
-          )
-        )
-        .toBe('shop-things:customers.list');
+      await waitForHeldRead(application, 'shop-things:customers.list');
       await expect(input).toBeEnabled();
       await expect(input).toHaveAttribute('readonly', '');
       await expect(input).toBeFocused();
@@ -199,10 +177,7 @@ test('header lookup opens exact saved numbers and retains focus through held rea
       await page.keyboard.type('1');
       await page.keyboard.press('Enter');
       await expect(input).toHaveValue(value);
-      await application.evaluate(() => {
-        Reflect.get(globalThis, 'acceptanceReleaseRead')();
-        Reflect.set(globalThis, 'acceptanceHeldRead', null);
-      });
+      await releaseRead(application);
       await expect(input).not.toHaveAttribute('readonly');
       await expect(input).toBeFocused();
       await expect(go).toBeEnabled();
@@ -233,20 +208,12 @@ test('header lookup opens exact saved numbers and retains focus through held rea
       page.getByRole('heading', {name: 'Alpha One', exact: true})
     ).toBeVisible();
     expect(new URL(page.url()).hash).toBe('#/customers/2');
-  } finally {
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('superseded reads stay loading for new targets and cannot paint obsolete success or failure', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-customer-delay-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
-  });
-  try {
-    const page = await application.firstWindow();
+devTest(
+  'superseded reads stay loading for new targets and cannot paint obsolete success or failure',
+  async ({application, page, profile}) => {
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     const search = page.getByRole('textbox', {name: 'Search customers'});
     await application.evaluate(() => {
@@ -258,35 +225,19 @@ test('superseded reads stay loading for new targets and cannot paint obsolete su
     });
     await search.fill('Alpha');
     await search.press('Enter');
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.list');
+    await waitForHeldRead(application, 'shop-things:customers.list');
     await search.fill('Zed');
     await search.press('Enter');
     await expect(page.getByRole('status')).toHaveText('Loading customers…');
     await expect(page.getByRole('link', {name: 'Alpha One'})).toHaveCount(0);
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     await expect(page.getByRole('link', {name: 'Zed Two'})).toBeVisible();
     await expect(page.getByText('Obsolete search failure')).toHaveCount(0);
-    await application.evaluate(() => {
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.get',
-        hold: true,
-      });
-    });
+    await holdRead(application, 'shop-things:customers.get');
     await page.evaluate(() => {
       location.hash = '/customers/2?q=Zed';
     });
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.get');
+    await waitForHeldRead(application, 'shop-things:customers.get');
     await page.evaluate(() => {
       location.hash = '/customers/1?q=Zed';
     });
@@ -294,10 +245,7 @@ test('superseded reads stay loading for new targets and cannot paint obsolete su
     await expect(page.getByRole('heading', {name: 'Alpha One', exact: true})).toHaveCount(
       0
     );
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     await expect(page.getByRole('heading', {name: 'Zed Two', exact: true})).toBeVisible();
     await expect(page.getByRole('heading', {name: 'Alpha One', exact: true})).toHaveCount(
       0
@@ -335,20 +283,11 @@ test('superseded reads stay loading for new targets and cannot paint obsolete su
     await page.evaluate(() => {
       location.hash = '/customers/2?q=Zed';
     });
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.get');
+    await waitForHeldRead(application, 'shop-things:customers.get');
     const priorSession = await application.evaluate(
       () => Reflect.get(globalThis, 'acceptanceHeldRead').result.value.reference.session
     );
-    await application.evaluate(
-      ({dialog}, path) => {
-        dialog.showOpenDialog = async () => ({canceled: false, filePaths: [path]});
-      },
-      join(directory, 'customers.sqlite')
-    );
+    await queueCustomerDatabase(application, profile.directory);
     const opened = await page.evaluate(() =>
       Reflect.get(window, 'shopThings').database.open()
     );
@@ -358,17 +297,12 @@ test('superseded reads stay loading for new targets and cannot paint obsolete su
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
     await expect(page.getByRole('status')).toHaveText('Loading customers…');
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-    });
+    await releaseRead(application);
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     await expect(search).toHaveValue('');
     await expect(page.getByText('Previous database failure')).toHaveCount(0);
-  } finally {
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
 test('temporary Chromium preview distinguishes empty/search and missing detail and preserves switches', async ({
   page,

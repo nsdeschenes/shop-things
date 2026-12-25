@@ -5,13 +5,11 @@ import {app, ipcMain, session} from 'electron';
 // Test-only observation preserves real Electron events, senderFrame and production handlers.
 const record = {incoming: [], outgoing: []};
 globalThis.acceptanceBoundary = record;
-function incoming(kind, channel, event, args) {
+function incoming(channel, event, args) {
   const message = {
-    kind,
     channel,
     wc: event.sender.id,
     main: event.senderFrame === event.sender.mainFrame,
-    frameUrl: event.senderFrame?.url ?? null,
     payload: args[0],
   };
   record.incoming.push(message);
@@ -21,7 +19,7 @@ function incoming(kind, channel, event, args) {
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, listener) =>
   handle(channel, async (event, ...args) => {
-    const message = incoming('invoke', channel, event, args);
+    const message = incoming(channel, event, args);
     const result = await listener(event, ...args);
     message.result = result;
     return result;
@@ -32,7 +30,7 @@ const wrapped = new Map();
 ipcMain.on = (channel, listener) => {
   function observe(event, ...args) {
     if (channel.startsWith('shop-things:')) {
-      incoming('send', channel, event, args);
+      incoming(channel, event, args);
     }
 
     return listener(event, ...args);
@@ -55,16 +53,12 @@ ipcMain.removeListener = (channel, listener) => {
   return remove(channel, observe ?? listener);
 };
 
-const observed = new Set([
-  'shop-things:state-changed',
-  'shop-things:draft-prepare',
-  'shop-things:draft-resolve',
-]);
+const observed = new Set(['shop-things:state-changed', 'shop-things:draft-prepare']);
 app.on('web-contents-created', (_event, contents) => {
   const send = contents.send.bind(contents);
   contents.send = (channel, ...args) => {
     if (observed.has(channel)) {
-      record.outgoing.push({wc: contents.id, channel, payload: args[0]});
+      record.outgoing.push({channel, payload: args[0]});
     }
 
     return send(channel, ...args);

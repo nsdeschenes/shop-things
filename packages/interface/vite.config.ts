@@ -11,7 +11,6 @@ function failReleaseBuild(error: Error): never {
   throw error;
 }
 
-// https://vite.dev/config/
 export default defineConfig({
   base: './',
   plugins: [

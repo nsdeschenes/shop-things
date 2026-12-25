@@ -245,10 +245,7 @@ describe('main Effect telemetry', {concurrent: false}, () => {
 
   test('records concurrent action completions once with their own attributes and original errors', async () => {
     const main = await telemetry();
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const {promise: held, resolve: release} = Promise.withResolvers<void>();
     const success = {status: 'success', value: 42};
     const expected = {status: 'error', error: {code: 'BUSY'}};
     const failure = new Error('private-effect-action-error');
@@ -343,11 +340,11 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     expect(signals('trace_metric')).toHaveLength(sampling.metrics === 0 ? 0 : 2);
   });
 
-  test('keeps application results and errors when an SDK metric export throws', async () => {
-    const main = await telemetry();
-    collector.failMetric = true;
-    const result = {status: 'success', value: 42};
-    const failure = new Error('private-effect-operation-error');
+  async function expectActionIdentity(
+    main: ReturnType<typeof createMainTelemetry>,
+    result: {status: string; value?: number},
+    failure: Error
+  ) {
     let executions = 0;
     expect(
       await main.observeAction('customers.list', async () => {
@@ -364,6 +361,14 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     await main.flush();
 
     expect(executions).toBe(2);
+  }
+
+  test('keeps application results and errors when an SDK metric export throws', async () => {
+    const main = await telemetry();
+    collector.failMetric = true;
+    const result = {status: 'success', value: 42};
+    const failure = new Error('private-effect-operation-error');
+    await expectActionIdentity(main, result, failure);
     expect(signals('log')).toHaveLength(2);
     expect(signals('trace_metric').map(item => item.name)).toEqual([
       'application.action.duration',
@@ -380,22 +385,7 @@ describe('main Effect telemetry', {concurrent: false}, () => {
       const main = await telemetry(mode !== 'disabled');
       const result = {status: 'success'};
       const failure = new Error('private-effect-disabled-error');
-      let executions = 0;
-      expect(
-        await main.observeAction('customers.list', async () => {
-          executions++;
-          return result;
-        })
-      ).toBe(result);
-      await expect(
-        main.observeAction('customers.delete', async () => {
-          executions++;
-          throw failure;
-        })
-      ).rejects.toBe(failure);
-      await main.flush();
-
-      expect(executions).toBe(2);
+      await expectActionIdentity(main, result, failure);
       expect(collector.envelopes).toEqual([]);
     }
   );

@@ -107,7 +107,6 @@ export default function CustomerLookup({application}: {application: Application}
     });
     const customers = await application.queryClient.fetchQuery({
       staleTime: 0,
-      retry: options.retry,
       meta: options.meta,
       queryKey: [...customerKeys.session(session), 'lookup', String(number)],
       queryFn: context => options.queryFn!({...context, queryKey: options.queryKey}),

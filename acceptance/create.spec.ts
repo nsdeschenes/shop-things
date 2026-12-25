@@ -4,15 +4,20 @@ import {join} from 'node:path';
 
 import {expect, test} from '@playwright/test';
 
+import {
+  devTest,
+  holdRead,
+  ipcCount,
+  queueCustomerDatabase,
+  releaseRead,
+  seededTest,
+  waitForHeldRead,
+} from './customerTest.js';
 import launchElectron from './launchElectron';
 
-test('Create persists exact contacts and decimal balances across guarded reload and database reopen', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-create-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'Create persists exact contacts and decimal balances across guarded reload and database reopen',
+  async ({application, page, profile}) => {
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     const search = page.getByRole('textbox', {name: 'Search customers'});
     await search.fill('Ada');
@@ -67,12 +72,7 @@ test('Create persists exact contacts and decimal balances across guarded reload 
     await expect(
       page.getByRole('textbox', {name: 'Balance ($)', exact: true})
     ).toHaveValue('-1.23');
-    await application.evaluate(
-      ({dialog}, path) => {
-        dialog.showOpenDialog = async () => ({canceled: false, filePaths: [path]});
-      },
-      join(directory, 'customers.sqlite')
-    );
+    await queueCustomerDatabase(application, profile.directory);
     expect(
       (await page.evaluate(() => Reflect.get(window, 'shopThings').database.open()))
         .status
@@ -83,36 +83,18 @@ test('Create persists exact contacts and decimal balances across guarded reload 
     await expect(
       page.getByRole('textbox', {name: 'Balance ($)', exact: true})
     ).toHaveValue('-1.23');
-  } finally {
-    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('actual Save freezes edits, prevents duplicates and protects failure versus native close', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-create-races-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
-  });
-  try {
-    const page = await application.firstWindow();
+devTest(
+  'actual Save freezes edits, prevents duplicates and protects failure versus native close',
+  async ({application, page, profile}) => {
     await page.getByRole('link', {name: 'Add customer'}).click();
     const name = page.getByRole('textbox', {name: 'First name'});
     await name.fill('Submitted');
-    await application.evaluate(() =>
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.create',
-        hold: true,
-      })
-    );
+    await holdRead(application, 'shop-things:customers.create');
     await page.getByRole('button', {name: 'Save'}).click();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.create');
+    await waitForHeldRead(application, 'shop-things:customers.create');
     await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
     await expect(name).toBeDisabled();
     await expect(page.getByRole('textbox', {name: 'Comments'})).toBeDisabled();
@@ -125,10 +107,7 @@ test('actual Save freezes edits, prevents duplicates and protects failure versus
     await expect(
       page.getByRole('heading', {name: 'New Customer', exact: true})
     ).toBeVisible();
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
@@ -136,37 +115,16 @@ test('actual Save freezes edits, prevents duplicates and protects failure versus
     await expect(
       page.getByRole('heading', {name: 'Submitted', exact: true})
     ).toBeVisible();
-    expect(
-      await application.evaluate(
-        () =>
-          Reflect.get(globalThis, 'acceptanceIpc').filter(
-            (channel: string) => channel === 'shop-things:customers.create'
-          ).length
-      )
-    ).toBe(1);
+    expect(await ipcCount(application, 'shop-things:customers.create')).toBe(1);
     expect(new URL(page.url()).hash).toBe('#/customers/4');
     await page.getByRole('link', {name: 'Back to customers'}).click();
     await expect(page.getByText('4 results', {exact: true})).toBeVisible();
     await page.getByRole('link', {name: 'Add customer'}).click();
     await name.fill('Saved before transition');
-    await application.evaluate(
-      ({dialog}, path) => {
-        dialog.showOpenDialog = async () => ({canceled: false, filePaths: [path]});
-      },
-      join(directory, 'customers.sqlite')
-    );
-    await application.evaluate(() =>
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.create',
-        hold: true,
-      })
-    );
+    await queueCustomerDatabase(application, profile.directory);
+    await holdRead(application, 'shop-things:customers.create');
     await page.getByRole('button', {name: 'Save'}).click();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.create');
+    await waitForHeldRead(application, 'shop-things:customers.create');
     const opening = page.evaluate(() =>
       Reflect.get(window, 'shopThings').database.open()
     );
@@ -178,10 +136,7 @@ test('actual Save freezes edits, prevents duplicates and protects failure versus
       )
       .toBe(true);
     await expect(name).toBeDisabled();
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     expect((await opening).status).toBe('success');
     await expect(page.getByText('5 results', {exact: true})).toBeVisible();
     await expect(page.getByRole('link', {name: 'Saved before transition'})).toBeVisible();
@@ -201,17 +156,10 @@ test('actual Save freezes edits, prevents duplicates and protects failure versus
       })
     );
     await page.getByRole('button', {name: 'Save'}).click();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.create');
+    await waitForHeldRead(application, 'shop-things:customers.create');
     await application.evaluate(({app}) => app.quit());
     await expect(name).toBeDisabled();
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     await expect(name).toBeEnabled();
     await expect(name).toHaveValue('Retained failure');
     await expect(
@@ -221,15 +169,8 @@ test('actual Save freezes edits, prevents duplicates and protects failure versus
     await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
     await page.getByRole('link', {name: 'Cancel'}).click();
     await expect(page.getByText('5 results', {exact: true})).toBeVisible();
-  } finally {
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')?.();
-      Reflect.set(globalThis, 'acceptanceDiscard', true);
-    });
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
 test('Chromium preview Create shares validation and safe draft guards with temporary saved data', async ({
   page,
@@ -274,25 +215,16 @@ test('native close waits for an admitted Save and the saved customer survives re
     const page = await application.firstWindow();
     await page.getByRole('link', {name: 'Add customer'}).click();
     await page.getByRole('textbox', {name: 'First name'}).fill('Saved before close');
-    await application.evaluate(() =>
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.create',
-        hold: true,
-      })
-    );
+    await holdRead(application, 'shop-things:customers.create');
     await page.getByRole('textbox', {name: 'First name'}).press('Enter');
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.create');
+    await waitForHeldRead(application, 'shop-things:customers.create');
     await application.evaluate(({BrowserWindow}) =>
       BrowserWindow.getAllWindows()[0].close()
     );
     await expect(page.getByRole('textbox', {name: 'First name'})).toBeDisabled();
     expect(application.windows()).toHaveLength(1);
     const closed = page.waitForEvent('close');
-    await application.evaluate(() => Reflect.get(globalThis, 'acceptanceReleaseRead')());
+    await releaseRead(application);
     await closed;
     await application.close();
     application = await launchElectron(directory);

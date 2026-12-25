@@ -364,40 +364,29 @@ test('sanitizes transport, permissions, malformed responses, and repeated pagina
           'Square access is missing permissions. Enable appointments, customers, and catalog read access.',
       },
     });
+    const unavailable = {
+      status: 'error',
+      error: {
+        code: 'INTERNAL',
+        message: 'Square is unavailable. Check your connection and try again.',
+      },
+    };
     for (const response of [
       json({detail: token}, 500),
       json({bookings: [{id: token}]}),
       json({errors: [{code: 'SECRET_UPSTREAM_ERROR', detail: token}]}),
     ]) {
       f.request.mockResolvedValueOnce(response);
-      expect(await f.square.listAppointments(range)).toEqual({
-        status: 'error',
-        error: {
-          code: 'INTERNAL',
-          message: 'Square is unavailable. Check your connection and try again.',
-        },
-      });
+      expect(await f.square.listAppointments(range)).toEqual(unavailable);
     }
 
     f.request.mockRejectedValueOnce(new Error(`network request with ${token} failed`));
-    expect(await f.square.listAppointments(range)).toEqual({
-      status: 'error',
-      error: {
-        code: 'INTERNAL',
-        message: 'Square is unavailable. Check your connection and try again.',
-      },
-    });
+    expect(await f.square.listAppointments(range)).toEqual(unavailable);
     const beforePagination = f.request.mock.calls.length;
     f.request
       .mockResolvedValueOnce(json({cursor: 'same-page'}))
       .mockResolvedValueOnce(json({cursor: 'same-page'}));
-    expect(await f.square.listAppointments(range)).toEqual({
-      status: 'error',
-      error: {
-        code: 'INTERNAL',
-        message: 'Square is unavailable. Check your connection and try again.',
-      },
-    });
+    expect(await f.square.listAppointments(range)).toEqual(unavailable);
     expect(f.request).toHaveBeenCalledTimes(beforePagination + 2);
   } finally {
     await f.close();

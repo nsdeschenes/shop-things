@@ -1,4 +1,4 @@
-import type {DatabaseState, ImportReview} from '@shop-things/contract';
+import type {Client, ImportReview} from '@shop-things/contract';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
@@ -6,6 +6,8 @@ import {expect, test, vi} from 'vitest';
 import {createApplication} from '../../src/application/controller';
 import {customerKeys} from '../../src/application/customers';
 import createPreviewClient from '../../src/application/preview';
+import {deferred} from '../deferred';
+import {customerValues, installDatabaseEmitter} from '../fixtures';
 import renderRoute from '../renderRoute';
 
 const numberingExplanation = /Unused source customer numbers are reserved first/;
@@ -26,22 +28,12 @@ const review: ImportReview = {
       choice: 'include',
       sourceCustomerNumber: 42,
       assignedCustomerNumber: 42,
-      values: {
+      values: customerValues({
         firstName: 'Anne',
         lastName: 'Smith',
-        address: '',
-        city: '',
-        province: '',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
         balance: '12.34',
-        previousBalance: '0.00',
-        donate: false,
-        hasPickup: false,
         comments: 'Notes',
-      },
+      }),
     },
   ],
   matchGroups: [],
@@ -56,12 +48,11 @@ const review: ImportReview = {
   numberChangeCount: 0,
 };
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => {
-    resolve = done;
-  });
-  return {promise, resolve};
+function committedImport() {
+  return vi.fn<Client['imports']['commit']>(async ({session}) => ({
+    status: 'success',
+    value: {kind: 'committed', session, addedCount: 1, skippedCount: 0},
+  }));
 }
 
 function fixture(selected = review, replacement?: ImportReview) {
@@ -544,10 +535,7 @@ test('explains a shared email and identifies the other CSV customer before choos
 
 test('gates Add on choices and included totals; prevents duplicate clicks and cancellation during commit', async () => {
   const f = fixture();
-  let finish!: () => void;
-  const held = new Promise<void>(resolve => {
-    finish = resolve;
-  });
+  const {promise: held, resolve: finish} = deferred<void>();
   f.client.imports.commit = vi.fn<typeof f.client.imports.commit>(async args => {
     await held;
     return {
@@ -668,10 +656,7 @@ test('retries only saved-view refresh after repeated failures, blocks duplicates
     status: 'error' as const,
     error: {code: 'INTERNAL' as const, message: 'Read failed'},
   };
-  let finish!: () => void;
-  const held = new Promise<void>(resolve => {
-    finish = resolve;
-  });
+  const {promise: held, resolve: finish} = deferred<void>();
   f.client.customers.list = vi
     .fn<typeof f.client.customers.list>()
     .mockResolvedValueOnce(failedRead)
@@ -721,20 +706,10 @@ test('ignores a successful refresh response from a replaced session', async () =
     throw new Error('Preview create failed');
   }
 
-  let notify!: (state: DatabaseState) => void;
-  f.client.database.onStateChanged = listener => {
-    notify = listener;
-    return () => {};
-  };
+  const notify = installDatabaseEmitter(f.client);
 
-  f.client.imports.commit = vi.fn<typeof f.client.imports.commit>(async args => ({
-    status: 'success',
-    value: {kind: 'committed', session: args.session, addedCount: 1, skippedCount: 0},
-  }));
-  let finish!: () => void;
-  const held = new Promise<void>(resolve => {
-    finish = resolve;
-  });
+  f.client.imports.commit = committedImport();
+  const {promise: held, resolve: finish} = deferred<void>();
   f.client.customers.list = vi
     .fn<typeof f.client.customers.list>(async () => ({status: 'success', value: []}))
     .mockResolvedValueOnce({
@@ -805,10 +780,7 @@ test('retains review after backup cancellation and reports revised plans before 
 
 test('gates refresh retry until a failed status check recovers in the same session', async () => {
   const f = fixture();
-  f.client.imports.commit = vi.fn<typeof f.client.imports.commit>(async args => ({
-    status: 'success',
-    value: {kind: 'committed', session: args.session, addedCount: 1, skippedCount: 0},
-  }));
+  f.client.imports.commit = committedImport();
   f.client.customers.list = vi
     .fn<typeof f.client.customers.list>(async () => ({status: 'success', value: []}))
     .mockResolvedValueOnce({

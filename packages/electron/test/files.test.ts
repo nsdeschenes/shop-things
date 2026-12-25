@@ -1,45 +1,20 @@
 import {chmod, cp, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import type {DraftRequest, DraftResolution} from '@shop-things/contract';
 import {openDatabase, openExistingDatabase, runMigrations} from '@shop-things/db';
 import {expect, test, vi} from 'vitest';
 
 import {ActionService, databaseOperations} from '../src/actionService.js';
-import {DraftCoordinator} from '../src/draftCoordinator.js';
-import {fixture, migrationsFolder, success, values} from './backendFixture.js';
-
-function protection() {
-  const drafts = new DraftCoordinator();
-  const editor = {draft: '', selection: null as number | null, frozen: false};
-  const participant = {
-    documentId: 'files-document',
-    prepare(request: DraftRequest) {
-      editor.frozen = true;
-      drafts.reply(participant, {...request, hasUnsavedDraft: editor.draft !== ''});
-    },
-    resolve(resolution: DraftResolution) {
-      editor.frozen = false;
-      if (resolution.outcome === 'committed') {
-        editor.draft = '';
-        editor.selection = null;
-      }
-    },
-  };
-  const unregister = drafts.register(participant);
-  return {
-    drafts,
-    editor,
-    unregister,
-    edit() {
-      editor.draft = 'unsaved';
-      editor.selection = 1;
-    },
-  };
-}
+import {
+  fixture,
+  migrationsFolder,
+  simulatedEditor,
+  success,
+  values,
+} from './backendFixture.js';
 
 test('cancelled or failed file operations preserve active references and approved drafts', async () => {
-  const participant = protection();
+  const participant = simulatedEditor();
   const f = await fixture({drafts: participant.drafts});
   try {
     const state = success(await f.service.handlers['database.create']());
@@ -136,7 +111,7 @@ test.each(['-wal', '-shm'])(
 );
 
 test('pending migration restore migrates only the separate writable copy of a read-only source', async () => {
-  const participant = protection();
+  const participant = simulatedEditor();
   const f = await fixture({drafts: participant.drafts});
   try {
     success(await f.service.handlers['database.create']());
@@ -208,7 +183,7 @@ test('pending migration restore migrates only the separate writable copy of a re
 });
 
 test('injected native snapshot and remembered-path failures clean new files while preserving sources', async () => {
-  const participant = protection();
+  const participant = simulatedEditor();
   const f = await fixture({drafts: participant.drafts});
   let failSettings = false;
   const service = new ActionService({

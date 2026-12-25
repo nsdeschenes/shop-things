@@ -1,6 +1,11 @@
 import * as Sentry from '@sentry/electron/main';
 import type {TelemetryEnvironment} from '@shop-things/contract';
-import {safeAttributes, safeOperation} from '@shop-things/contract/monitoring';
+import {
+  envelopeAttributeType,
+  readEnvelopeAttributeValues,
+  safeAttributes,
+  safeOperation,
+} from '@shop-things/contract/monitoring';
 import {safeQueryAttributes} from '@shop-things/db';
 import type {QueryObserver, QueryCompletion, SafeQueryDetails} from '@shop-things/db';
 
@@ -53,25 +58,6 @@ function safeSpanTimestamps(span: SpanJSON) {
     start_timestamp: Number.isFinite(span.start_timestamp) ? span.start_timestamp : 0,
     ...(Number.isFinite(span.end_timestamp) ? {end_timestamp: span.end_timestamp} : {}),
   };
-}
-
-function readEnvelopeAttributes(raw: SpanJSON): Record<string, unknown> {
-  const attributes: Record<string, unknown> = {};
-  for (const [name, attribute] of Object.entries(raw.attributes ?? {})) {
-    if (typeof attribute === 'object' && attribute !== null && 'value' in attribute) {
-      attributes[name] = attribute.value;
-    }
-  }
-
-  return attributes;
-}
-
-function envelopeAttributeType(value: unknown): string {
-  if (typeof value !== 'number') {
-    return typeof value;
-  }
-
-  return Number.isInteger(value) ? 'integer' : 'double';
 }
 
 export function createQuerySpans(
@@ -174,7 +160,10 @@ export function createQuerySpans(
         }
 
         const raw = item as SpanJSON;
-        const projected = project({...raw, attributes: readEnvelopeAttributes(raw)});
+        const projected = project({
+          ...raw,
+          attributes: readEnvelopeAttributeValues(raw.attributes ?? {}),
+        });
         owned.delete(key(raw.trace_id, raw.span_id));
         return [
           {

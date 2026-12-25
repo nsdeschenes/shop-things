@@ -8,7 +8,12 @@ import {databaseOperations} from '../src/actionService.js';
 import {Backend} from '../src/backend.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
 import {native, runBoundary} from '../src/effectBoundary.js';
-import {fixture, success, values} from './backendFixture.js';
+import {
+  createDatabaseWithCloseObserver,
+  fixture,
+  success,
+  values,
+} from './backendFixture.js';
 
 test('interruption drains a started native query before releasing admission or closing its database', async () => {
   const f = await fixture();
@@ -19,16 +24,9 @@ test('interruption drains a started native query before releasing admission or c
     ...f.options,
     database: {
       ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            order.push('close');
-            return handle.close();
-          },
-        };
-      },
+      createDatabase: createDatabaseWithCloseObserver(() => {
+        order.push('close');
+      }),
       listCustomers: async (...args) => {
         entered.resolve();
         await release.promise;
@@ -81,16 +79,9 @@ test('interruption waits for persisted candidate selection and publication befor
     },
     database: {
       ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            closed++;
-            return handle.close();
-          },
-        };
-      },
+      createDatabase: createDatabaseWithCloseObserver(() => {
+        closed++;
+      }),
     },
   });
   try {
@@ -390,16 +381,9 @@ test('interrupting unprotected drain releases its lifecycle while the admitted n
     ...f.options,
     database: {
       ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            closed++;
-            return handle.close();
-          },
-        };
-      },
+      createDatabase: createDatabaseWithCloseObserver(() => {
+        closed++;
+      }),
       listCustomers: async (...args) => {
         entered.resolve();
         await release.promise;

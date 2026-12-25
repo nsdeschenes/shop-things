@@ -7,11 +7,16 @@ import {
   listCustomers,
   type AppDatabase,
 } from '@shop-things/db';
-import {afterEach, expect, it, vi} from 'vitest';
+import {afterEach, assert, expect, it, vi} from 'vitest';
 
 import {databaseOperations, type ActionServiceOptions} from '../src/actionService.js';
-import {DraftCoordinator} from '../src/draftCoordinator.js';
-import {fixture, migrationsFolder, success, values} from './backendFixture.js';
+import {
+  fixture,
+  migrationsFolder,
+  simulatedEditor,
+  success,
+  values,
+} from './backendFixture.js';
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
@@ -53,6 +58,12 @@ async function setup(
       );
       return success(await f.service.handlers['imports.prepare']({session}));
     },
+    async expectCommitted(importId: string, addedCount: number) {
+      const result = success(
+        await f.service.handlers['imports.commit']({session, importId})
+      );
+      expect(result).toMatchObject({kind: 'committed', addedCount});
+    },
     async list() {
       return success(await f.service.handlers['customers.list']({session, query: ''}));
     },
@@ -67,13 +78,11 @@ it('adds included rows with planned numbers, fresh IDs/revisions, and preserves 
       values: {...values, email: 'shared@example.test'},
     })
   );
-  const initial = await f.prepare(
-    [
-      {customerNumber: 2, ...values, email: 'shared@example.test'},
-      {customerNumber: 2, ...values, firstName: 'New'},
-      {customerNumber: 0, ...values, firstName: 'Another'},
-    ].map(row => ({...row, customerNumber: row.customerNumber || ''}))
-  );
+  const initial = await f.prepare([
+    {customerNumber: 2, ...values, email: 'shared@example.test'},
+    {customerNumber: 2, ...values, firstName: 'New'},
+    {customerNumber: '', ...values, firstName: 'Another'},
+  ]);
   const args = {session: f.session, importId: initial.importId};
   const review = success(
     await f.service.handlers['imports.resolve']({
@@ -227,14 +236,7 @@ it.each([
   ]);
   expect(review.status).toBe('ready');
   expect(review.diagnostics).toEqual([]);
-  expect(
-    success(
-      await f.service.handlers['imports.commit']({
-        session: f.session,
-        importId: review.importId,
-      })
-    )
-  ).toMatchObject({kind: 'committed', addedCount: 1});
+  await f.expectCommitted(review.importId, 1);
   expect((await f.list())[0]?.customer).toMatchObject({
     balance: saved,
     previousBalance: saved,
@@ -247,14 +249,7 @@ it('imports and saves empty stock as zero', async () => {
   expect(review.status).toBe('ready');
   expect(review.diagnostics).toEqual([]);
   expect(review.rows[0]?.values.stock).toBe(0);
-  expect(
-    success(
-      await f.service.handlers['imports.commit']({
-        session: f.session,
-        importId: review.importId,
-      })
-    )
-  ).toMatchObject({kind: 'committed', addedCount: 1});
+  await f.expectCommitted(review.importId, 1);
   expect((await f.list())[0]?.customer.stock).toBe(0);
 });
 
@@ -275,14 +270,7 @@ it('imports reordered CSV balances and numeric donate', async () => {
     sourceCustomerNumber: 9,
     values: {balance: '25.93', previousBalance: '25.83', donate: false},
   });
-  expect(
-    success(
-      await f.service.handlers['imports.commit']({
-        session: f.session,
-        importId: review.importId,
-      })
-    )
-  ).toMatchObject({kind: 'committed', addedCount: 1});
+  await f.expectCommitted(review.importId, 1);
   expect((await f.list())[0]?.customer).toMatchObject({
     customerNumber: 9,
     balance: '25.93',
@@ -306,14 +294,7 @@ it('imports customers sharing first and last names with each other and a saved c
     unresolvedCount: 0,
     choicesResolved: true,
   });
-  expect(
-    success(
-      await f.service.handlers['imports.commit']({
-        session: f.session,
-        importId: review.importId,
-      })
-    )
-  ).toMatchObject({kind: 'committed', addedCount: 2});
+  await f.expectCommitted(review.importId, 2);
   expect(
     (await f.list()).map(row => [row.customer.firstName, row.customer.lastName])
   ).toEqual([
@@ -595,10 +576,7 @@ it('rejects concurrent submissions with BUSY and retains choices for a checked r
   const review = success(
     await f.service.handlers['imports.resolve']({...args, recordNumber: 1, choice: 'add'})
   );
-  let release!: (path: string | null) => void;
-  const held = new Promise<string | null>(resolve => {
-    release = resolve;
-  });
+  const {promise: held, resolve: release} = Promise.withResolvers<string | null>();
   const dialog = vi.spyOn(f.options.dialogs, 'backupDatabase').mockReturnValueOnce(held);
   const first = f.service.handlers['imports.commit'](args);
   try {
@@ -646,10 +624,7 @@ it.each([false, true])(
       }
 
       const result = success(await f.service.handlers['imports.commit'](args));
-      if (result.kind !== 'changed') {
-        throw new Error(`Expected a revised plan, received ${result.kind}`);
-      }
-
+      assert(result.kind === 'changed', `Expected changed, received ${result.kind}`);
       expect(result.review.rows.map(row => row.assignedCustomerNumber)).toEqual([1, 2]);
       expect(await f.list()).toHaveLength(1);
       expect(dialog).toHaveBeenCalledTimes(duringBackup ? 1 : 0);
@@ -689,10 +664,7 @@ it('retains Skip when the last saved match disappears before commit', async () =
   success(await f.service.handlers['customers.delete']({reference: saved.reference}));
 
   const revised = success(await f.service.handlers['imports.commit'](args));
-  if (revised.kind !== 'changed') {
-    throw new Error('Expected a revised review');
-  }
-
+  assert(revised.kind === 'changed', `Expected changed, received ${revised.kind}`);
   expect(revised.review.rows[0]).toMatchObject({
     choice: 'skip',
     assignedCustomerNumber: null,
@@ -725,10 +697,7 @@ it('rejects newly matching saved customers without silently adding an unresolved
       importId: review.importId,
     })
   );
-  if (result.kind !== 'changed') {
-    throw new Error('Expected a revised review');
-  }
-
+  assert(result.kind === 'changed', `Expected changed, received ${result.kind}`);
   expect(result.review).toMatchObject({choicesResolved: false, unresolvedCount: 1});
   expect(result.review.rows[0]?.choice).toBe('unresolved');
   expect(await f.list()).toHaveLength(1);
@@ -768,10 +737,7 @@ it('reopens every choice when a shared group changes members without changing si
   );
 
   const result = success(await f.service.handlers['imports.commit'](args));
-  if (result.kind !== 'changed') {
-    throw new Error('Expected a revised review');
-  }
-
+  assert(result.kind === 'changed', `Expected changed, received ${result.kind}`);
   expect(result.review.matchGroups[0]?.targets).toHaveLength(3);
   expect(result.review.rows.map(row => row.choice)).toEqual(['unresolved', 'unresolved']);
 });
@@ -806,16 +772,7 @@ it('expires a review when reopening the same destination under a new session', a
   const f = await setup();
   const review = await f.prepare();
   f.choices.open = f.choices.create;
-  const drafts = new DraftCoordinator();
-  const participant = {
-    documentId: 'test',
-    prepare(request: Parameters<typeof drafts.reply>[1]) {
-      drafts.reply(participant, {...Object(request), hasUnsavedDraft: false});
-    },
-    resolve() {},
-  };
-  drafts.register(participant);
-  f.options.drafts = drafts;
+  f.options.drafts = simulatedEditor().drafts;
   const session = success(await f.service.handlers['database.open']()).session!;
   expect(
     await f.service.handlers['imports.commit']({
@@ -891,10 +848,7 @@ it.each([false, true])(
       }
 
       const revised = success(await f.service.handlers['imports.commit'](args));
-      if (revised.kind !== 'changed') {
-        throw new Error('Expected changed review');
-      }
-
+      assert(revised.kind === 'changed', `Expected changed, received ${revised.kind}`);
       expect(revised.review.rows.map(row => row.choice)).toEqual(['unresolved', 'skip']);
       expect(revised.review).toMatchObject({
         includedCount: 0,
@@ -986,10 +940,7 @@ it('keeps choices when match target identities remain unchanged while display de
   try {
     await external.db.run('UPDATE customers SET customerNumber=9');
     const result = success(await f.service.handlers['imports.commit'](args));
-    if (result.kind !== 'changed') {
-      throw new Error('Expected revised plan');
-    }
-
+    assert(result.kind === 'changed', `Expected changed, received ${result.kind}`);
     expect(result.review.rows[0]).toMatchObject({
       choice: 'add',
       assignedCustomerNumber: 1,

@@ -57,7 +57,6 @@ function appointmentsOptions(application: Application, date: string, preview: bo
     },
     initialData: preview ? () => sampleAppointments(weekStart) : undefined,
     staleTime: preview ? Infinity : 30_000,
-    retry: false,
   });
 }
 

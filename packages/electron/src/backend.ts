@@ -194,15 +194,6 @@ export class Backend {
   private set active(value: DatabaseHandle | null) {
     this.owned.active = value;
   }
-  private get state() {
-    return this.owned.database;
-  }
-  private set state(value: DatabaseState) {
-    this.owned.database = value;
-  }
-  private get imports() {
-    return this.owned.imports;
-  }
 
   constructor(private readonly options: ActionServiceOptions) {
     this.database = options.effectDatabase ?? databasePort(options.database);
@@ -234,7 +225,7 @@ export class Backend {
                 yield* this.database.listCustomers(handle.db)
               );
               if (JSON.stringify(revised) !== JSON.stringify(review)) {
-                this.imports.set(review.importId, revised);
+                this.owned.imports.set(review.importId, revised);
                 return {kind: 'changed' as const, review: structuredClone(revised)};
               }
 
@@ -263,11 +254,11 @@ export class Backend {
                   });
               });
               if (added === null) {
-                this.imports.set(review.importId, revised);
+                this.owned.imports.set(review.importId, revised);
                 return {kind: 'changed' as const, review: structuredClone(revised)};
               }
 
-              this.imports.delete(review.importId);
+              this.owned.imports.delete(review.importId);
               return {
                 kind: 'committed' as const,
                 session: args.session,
@@ -303,13 +294,13 @@ export class Backend {
               },
               saved
             );
-            if (this.imports.size >= maxImportReviews) {
-              const oldest = this.imports.keys().next();
+            if (this.owned.imports.size >= maxImportReviews) {
+              const oldest = this.owned.imports.keys().next();
               if (!oldest.done) {
-                this.imports.delete(oldest.value);
+                this.owned.imports.delete(oldest.value);
               }
             }
-            this.imports.set(review.importId, review);
+            this.owned.imports.set(review.importId, review);
             return structuredClone(review);
           })
         ),
@@ -376,7 +367,7 @@ export class Backend {
                     saved,
                     row.recordNumber
                   );
-            this.imports.set(review.importId, updated);
+            this.owned.imports.set(review.importId, updated);
             return structuredClone(updated);
           })
         ),
@@ -466,7 +457,7 @@ export class Backend {
     };
   }
   status(): DatabaseState {
-    return structuredClone(this.state);
+    return structuredClone(this.owned.database);
   }
 
   onStateChanged(callback: (state: DatabaseState) => void): () => void {
@@ -548,11 +539,14 @@ export class Backend {
 
   private record(row: CustomerData): CustomerRecord {
     const {revision, ...customer} = row;
-    if (!this.state.session) {
+    if (!this.owned.database.session) {
       throw new ActionError('DATABASE_UNAVAILABLE', 'Choose a database first.');
     }
 
-    return {customer, reference: {session: this.state.session, id: row.id, revision}};
+    return {
+      customer,
+      reference: {session: this.owned.database.session, id: row.id, revision},
+    };
   }
 
   private requireSession(session: string): DatabaseHandle {
@@ -563,7 +557,7 @@ export class Backend {
       );
     }
 
-    if (this.state.session !== session) {
+    if (this.owned.database.session !== session) {
       throw new ActionError(
         'STALE_SESSION',
         'The selected database changed. Reload the customer list.'
@@ -579,7 +573,7 @@ export class Backend {
   ): Effect.Effect<{handle: DatabaseHandle; review: ImportReview}, ActionError> {
     return Effect.suspend(() => {
       const handle = this.requireSession(session);
-      const review = this.imports.get(importId);
+      const review = this.owned.imports.get(importId);
       return review?.session === session
         ? Effect.succeed({handle, review})
         : Effect.fail(
@@ -592,7 +586,7 @@ export class Backend {
   }
 
   private publish(next: Omit<DatabaseState, 'version'>): void {
-    this.state = {...next, version: this.state.version + 1};
+    this.owned.database = {...next, version: this.owned.database.version + 1};
     for (const listener of this.listeners) {
       try {
         listener(this.status());
@@ -661,11 +655,11 @@ export class Backend {
     }
 
     await this.active?.close();
-    this.imports.clear();
+    this.owned.imports.clear();
     this.active = null;
     this.publish({
       available: false,
-      selectedPath: this.state.selectedPath,
+      selectedPath: this.owned.database.selectedPath,
       session: null,
     });
   }
@@ -891,7 +885,7 @@ export class Backend {
     return Effect.gen({self: this}, function* () {
       const handle = this.requireSession(session);
       const selected = yield* native(() =>
-        this.options.dialogs.backupDatabase(this.state.selectedPath!)
+        this.options.dialogs.backupDatabase(this.owned.database.selectedPath!)
       );
       if (selected === null) {
         return null;
@@ -955,7 +949,7 @@ export class Backend {
           }
 
           if (!this.active) {
-            this.state = {...this.state, selectedPath: path};
+            this.owned.database = {...this.owned.database, selectedPath: path};
           }
 
           yield* this.prepareCandidate(path, false, lease);
@@ -978,7 +972,7 @@ export class Backend {
       if (!this.active) {
         this.publish({
           available: false,
-          selectedPath: this.state.selectedPath,
+          selectedPath: this.owned.database.selectedPath,
           session: null,
           recoveryError,
         });
@@ -1011,7 +1005,7 @@ export class Backend {
         if (!this.active) {
           this.publish({
             available: false,
-            selectedPath: this.state.selectedPath,
+            selectedPath: this.owned.database.selectedPath,
             session: null,
             recoveryError: this.safeError(originalCause(prepared.cause)),
           });
@@ -1043,7 +1037,7 @@ export class Backend {
           yield* this.writeSettings(path);
           const checked = yield* Effect.exit(Effect.sync(() => lease?.assertCurrent()));
           if (Exit.isFailure(checked)) {
-            yield* this.writeSettings(this.state.selectedPath);
+            yield* this.writeSettings(this.owned.database.selectedPath);
 
             return yield* Effect.failCause(checked.cause);
           }
@@ -1085,7 +1079,7 @@ export class Backend {
 
       const superseded = this.active;
       this.active = candidate;
-      this.imports.clear();
+      this.owned.imports.clear();
       this.publish({available: true, selectedPath: path, session: randomUUID()});
       if (superseded) {
         yield* native(async () => superseded.close()).pipe(

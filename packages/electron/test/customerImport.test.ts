@@ -2,8 +2,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 
 import {afterEach, expect, it} from 'vitest';
 
-import {DraftCoordinator} from '../src/draftCoordinator.js';
-import {fixture, success, values} from './backendFixture.js';
+import {fixture, simulatedEditor, success, values} from './backendFixture.js';
 
 const header = [
   'customerNumber',
@@ -342,16 +341,7 @@ it('cancels the picker and releases admission during review; reopening expires p
     status: 'cancelled',
   });
   f.choices.open = f.choices.create;
-  const drafts = new DraftCoordinator();
-  const participant = {
-    documentId: 'test',
-    prepare(request: Parameters<typeof drafts.reply>[1]) {
-      drafts.reply(participant, {...Object(request), hasUnsavedDraft: false});
-    },
-    resolve() {},
-  };
-  drafts.register(participant);
-  f.options.drafts = drafts;
+  f.options.drafts = simulatedEditor().drafts;
   const session = success(await f.service.handlers['database.open']()).session!;
   expect(
     await f.service.handlers['imports.review']({
@@ -402,8 +392,6 @@ it.each([
       plan.sourceNumbers.map((customerNumber, index) => ({
         ...source,
         firstName: `Number ${index}`,
-        email: '',
-        phone: '',
         customerNumber,
       }))
     )
@@ -474,12 +462,9 @@ it('groups normalized CSV matches by signal and requires an explicit choice for 
   );
   expect(skipped.rows[0]).toMatchObject({recordNumber: 1, choice: 'skip'});
   expect(skipped).toMatchObject({includedCount: 3, skippedCount: 1, unresolvedCount: 1});
-  for (const recordNumber of [2]) {
-    success(
-      await f.service.handlers['imports.resolve']({...args, recordNumber, choice: 'add'})
-    );
-  }
-
+  success(
+    await f.service.handlers['imports.resolve']({...args, recordNumber: 2, choice: 'add'})
+  );
   const resolved = success(await f.service.handlers['imports.review'](args));
   expect(resolved).toMatchObject({
     includedCount: 4,

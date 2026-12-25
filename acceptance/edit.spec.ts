@@ -1,18 +1,19 @@
-import {mkdtemp, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-
 import {expect, test} from '@playwright/test';
 
-import launchElectron from './launchElectron';
+import {
+  devTest,
+  holdRead,
+  ipcCount,
+  queueCustomerDatabase,
+  releaseRead,
+  seededTest,
+  updateCustomerExternally,
+  waitForHeldRead,
+} from './customerTest.js';
 
-test('Edit validates duplicate, missing and invalid numbers and persists exact text after reopening', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-edit-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'Edit validates duplicate, missing and invalid numbers and persists exact text after reopening',
+  async ({application, page, profile}) => {
     await page.getByRole('link', {name: 'Alpha One'}).click();
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
     await expect(page.getByRole('textbox', {name: 'Phone'})).toHaveValue(
@@ -79,12 +80,7 @@ test('Edit validates duplicate, missing and invalid numbers and persists exact t
     await expect(
       page.getByRole('heading', {name: 'Numbered Three', exact: true})
     ).toBeVisible();
-    await application.evaluate(
-      ({dialog}, path) => {
-        dialog.showOpenDialog = async () => ({canceled: false, filePaths: [path]});
-      },
-      join(directory, 'customers.sqlite')
-    );
+    await queueCustomerDatabase(application, profile.directory);
     expect(
       (await page.evaluate(() => Reflect.get(window, 'shopThings').database.open()))
         .status
@@ -104,38 +100,20 @@ test('Edit validates duplicate, missing and invalid numbers and persists exact t
     await expect(
       page.getByRole('textbox', {name: 'Customer number', exact: true})
     ).toHaveValue('7');
-  } finally {
-    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('held Update freezes editing and rejects retained stale revisions', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-edit-race-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
-  });
-  try {
-    const page = await application.firstWindow();
+devTest(
+  'held Update freezes editing and rejects retained stale revisions',
+  async ({application, page}) => {
     await page.getByRole('link', {name: 'Alpha One'}).click();
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
     const name = page.getByRole('textbox', {name: 'First name'});
     await page.getByRole('textbox', {name: 'Phone'}).fill('9025551234');
     await name.fill('Submitted');
-    await application.evaluate(() =>
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.update',
-        hold: true,
-      })
-    );
+    await holdRead(application, 'shop-things:customers.update');
     await page.getByRole('button', {name: 'Save'}).click();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.update');
+    await waitForHeldRead(application, 'shop-things:customers.update');
     await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
     await expect(name).toBeDisabled();
     await expect(
@@ -149,10 +127,7 @@ test('held Update freezes editing and rejects retained stale revisions', async (
     await expect(
       page.getByRole('heading', {name: 'Alpha One', exact: true})
     ).toBeVisible();
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-      Reflect.set(globalThis, 'acceptanceHeldRead', null);
-    });
+    await releaseRead(application);
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
@@ -160,26 +135,10 @@ test('held Update freezes editing and rejects retained stale revisions', async (
     await expect(
       page.getByRole('heading', {name: 'Submitted One', exact: true})
     ).toBeVisible();
-    expect(
-      await application.evaluate(
-        () =>
-          Reflect.get(globalThis, 'acceptanceIpc').filter(
-            (value: string) => value === 'shop-things:customers.update'
-          ).length
-      )
-    ).toBe(1);
+    expect(await ipcCount(application, 'shop-things:customers.update')).toBe(1);
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
     await name.fill('Retained draft');
-    const external = await page.evaluate(async () => {
-      const client = Reflect.get(window, 'shopThings');
-      const status = await client.database.status();
-      const loaded = await client.customers.get({session: status.value.session, id: 2});
-      return client.customers.update({
-        reference: loaded.value.reference,
-        changes: {firstName: 'External'},
-      });
-    });
-    expect(external.status).toBe('success');
+    await updateCustomerExternally(page);
     await page.getByRole('button', {name: 'Save'}).click();
     await expect(
       page
@@ -194,15 +153,8 @@ test('held Update freezes editing and rejects retained stale revisions', async (
     await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
     await page.getByRole('link', {name: 'Back to customers'}).click();
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
-  } finally {
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')?.();
-      Reflect.set(globalThis, 'acceptanceDiscard', true);
-    });
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
 test('Chromium preview edits temporary saved records with exact contact and number drafts', async ({
   page,

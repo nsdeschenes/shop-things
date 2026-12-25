@@ -3,6 +3,8 @@ import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
 
+import {deferred} from '../../../test/deferred';
+import {customerValues} from '../../../test/fixtures';
 import renderRoute from '../../../test/renderRoute';
 import {createApplication} from '../../application/controller';
 import {customerKeys} from '../../application/customers';
@@ -162,22 +164,14 @@ test('Edit requires valid contacts and retains the original revision across back
   const {application, router} = renderRoute('/customers');
   await screen.findByRole('link', {name: 'Add customer'});
   const session = application.getState().database!.session!;
-  const values = {
+  const values = customerValues({
     firstName: 'Loaded',
-    lastName: '',
-    address: '',
-    city: '',
     province: 'custom province',
     postalCode: 'aB cd',
     phone: '+1 (902) 555',
     email: 'contact text',
-    stock: 0,
     balance: '-1.23',
-    previousBalance: '0.00',
-    donate: false,
-    hasPickup: false,
-    comments: '',
-  };
+  });
   const created = await application.request(session, client =>
     client.customers.create({session, values})
   );
@@ -269,22 +263,7 @@ test('changing immutable route ID remounts the editable customer and history res
   const {application, router} = renderRoute('/customers');
   await screen.findByRole('link', {name: 'Add customer'});
   const session = application.getState().database!.session!;
-  const values = {
-    firstName: 'First',
-    lastName: '',
-    address: '',
-    city: '',
-    province: '',
-    postalCode: '',
-    phone: '',
-    email: '',
-    stock: 0,
-    balance: '0.00',
-    previousBalance: '0.00',
-    donate: false,
-    hasPickup: false,
-    comments: '',
-  };
+  const values = customerValues({firstName: 'First'});
   await application.request(session, client =>
     client.customers.create({session, values})
   );
@@ -310,18 +289,9 @@ test('a queued file transition suppresses clean Save navigation even before nati
   const user = userEvent.setup();
   const client = createPreviewClient(async () => true);
   const originalCreate = client.customers.create;
-  let releaseSave!: () => void;
-  let releaseOpen!: () => void;
-  let startedSave!: () => void;
-  const pendingSave = new Promise<void>(resolve => {
-    releaseSave = resolve;
-  });
-  const pendingOpen = new Promise<void>(resolve => {
-    releaseOpen = resolve;
-  });
-  const started = new Promise<void>(resolve => {
-    startedSave = resolve;
-  });
+  const {promise: pendingSave, resolve: releaseSave} = deferred<void>();
+  const {promise: pendingOpen, resolve: releaseOpen} = deferred<void>();
+  const {promise: started, resolve: startedSave} = deferred<void>();
   client.customers.create = async args => {
     const result = await originalCreate(args);
     startedSave();
@@ -395,10 +365,7 @@ test.each(['create', 'update'] as const)(
       await user.type(screen.getByRole('textbox', {name: 'First name'}), ' edit');
     }
 
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const {promise: held, resolve: release} = deferred<void>();
     const originalCreate = client.customers.create;
     const originalUpdate = client.customers.update;
     const write =
@@ -454,10 +421,7 @@ test.each(['create', 'update'] as const)(
 test('a recoverable Save failure retains the draft and allows correction and retry', async () => {
   const user = userEvent.setup();
   const client = createPreviewClient();
-  let release!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const {promise: held, resolve: release} = deferred<void>();
   vi.spyOn(client.customers, 'create').mockImplementationOnce(async () => {
     await held;
     return {
@@ -541,10 +505,7 @@ test('obsolete Save completion cannot navigate into a replacement database sessi
   };
 
   const create = client.customers.create;
-  let release!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const {promise: held, resolve: release} = deferred<void>();
   client.customers.create = async args => {
     const result = await create(args);
     await held;

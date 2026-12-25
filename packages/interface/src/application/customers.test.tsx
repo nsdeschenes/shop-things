@@ -1,11 +1,13 @@
-import type {DatabaseState} from '@shop-things/contract';
+import type {Client, CustomerReference} from '@shop-things/contract';
 import {CancelledError, MutationObserver} from '@tanstack/react-query';
 import {act, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test} from 'vitest';
 
-import renderRoute from '../../test/renderRoute';
-import {createApplication} from './controller';
+import {deferred} from '../../test/deferred';
+import {customerValues, installDatabaseEmitter} from '../../test/fixtures';
+import {renderStartedRoute} from '../../test/renderRoute';
+import {type Application, createApplication} from './controller';
 import {
   createCustomerOptions,
   deleteCustomerOptions,
@@ -16,24 +18,53 @@ import {
 } from './customers';
 import createPreviewClient from './preview';
 
-const values = {
-  firstName: 'Original',
-  lastName: '',
-  address: '',
-  city: '',
-  province: '',
-  postalCode: '',
-  phone: '',
-  email: '',
-  stock: 0,
-  balance: '0.00',
-  previousBalance: '0.00',
-  donate: false,
-  hasPickup: false,
-  comments: '',
-};
+const operations = ['create', 'update', 'delete'] as const;
 
-test.each(['create', 'update', 'delete'] as const)(
+function startHeldMutation(
+  client: Client,
+  application: Application,
+  operation: (typeof operations)[number],
+  session: string,
+  reference: CustomerReference,
+  firstName: string
+) {
+  const {promise: held, resolve: release} = deferred<void>();
+  const {promise: dispatched, resolve: started} = deferred<void>();
+
+  function holdResponse<Args, Result>(write: (args: Args) => Promise<Result>) {
+    return async (args: Args) => {
+      const result = await write(args);
+      started();
+      await held;
+      return result;
+    };
+  }
+
+  client.customers.create = holdResponse(client.customers.create);
+  client.customers.update = holdResponse(client.customers.update);
+  client.customers.delete = holdResponse(client.customers.delete);
+
+  // Save's draft guard blocks navigation while pending. Exercise the same mutation
+  // options with an already mounted list to verify shared completion ownership.
+  const {queryClient} = application;
+  const pending =
+    operation === 'create'
+      ? new MutationObserver(
+          queryClient,
+          createCustomerOptions(application, session)
+        ).mutate(customerValues({firstName}))
+      : operation === 'delete'
+        ? new MutationObserver(queryClient, deleteCustomerOptions(application)).mutate(
+            reference
+          )
+        : new MutationObserver(queryClient, updateCustomerOptions(application)).mutate({
+            reference,
+            changes: {firstName},
+          });
+  return {dispatched, release, pending};
+}
+
+test.each(operations)(
   'a delayed %s refreshes the visible list when its response settles',
   async operation => {
     const client = createPreviewClient();
@@ -42,62 +73,24 @@ test.each(['create', 'update', 'delete'] as const)(
     });
     await application.start();
     const session = application.getState().database!.session!;
-    const initial = await client.customers.create({session, values});
+    const initial = await client.customers.create({
+      session,
+      values: customerValues({firstName: 'Original'}),
+    });
     if (initial.status !== 'success') {
       throw new Error('Preview create failed');
     }
 
-    renderRoute('/customers', application);
+    renderStartedRoute('/customers', application);
     await screen.findByRole('link', {name: 'Original'});
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let started!: () => void;
-    const dispatched = new Promise<void>(resolve => {
-      started = resolve;
-    });
-    const create = client.customers.create;
-    const update = client.customers.update;
-    const remove = client.customers.delete;
-    client.customers.create = async args => {
-      const result = await create(args);
-      started();
-      await held;
-      return result;
-    };
-
-    client.customers.update = async args => {
-      const result = await update(args);
-      started();
-      await held;
-      return result;
-    };
-
-    client.customers.delete = async args => {
-      const result = await remove(args);
-      started();
-      await held;
-      return result;
-    };
-
-    // Save's draft guard blocks navigation while pending. Exercise the same mutation
-    // options with an already mounted list to verify shared completion ownership.
-    const pending =
-      operation === 'create'
-        ? new MutationObserver(
-            application.queryClient,
-            createCustomerOptions(application, session)
-          ).mutate({...values, firstName: 'Saved'})
-        : operation === 'delete'
-          ? new MutationObserver(
-              application.queryClient,
-              deleteCustomerOptions(application)
-            ).mutate(initial.value.reference)
-          : new MutationObserver(
-              application.queryClient,
-              updateCustomerOptions(application)
-            ).mutate({reference: initial.value.reference, changes: {firstName: 'Saved'}});
+    const {dispatched, release, pending} = startHeldMutation(
+      client,
+      application,
+      operation,
+      session,
+      initial.value.reference,
+      'Saved'
+    );
     await dispatched;
     expect(screen.getByRole('link', {name: 'Original'})).toBeVisible();
     expect(screen.queryByRole('link', {name: 'Saved'})).not.toBeInTheDocument();
@@ -125,17 +118,19 @@ test('a failed edit preserves the draft and existing list after discarding', asy
   });
   await application.start();
   const session = application.getState().database!.session!;
-  await client.customers.create({session, values});
+  await client.customers.create({
+    session,
+    values: customerValues({firstName: 'Original'}),
+  });
   let writes = 0;
   client.customers.update = async () => {
     writes++;
     return {status: 'error', error: {code: 'INTERNAL', message: 'Save failed'}};
   };
 
-  const {router} = renderRoute('/customers', application);
+  const {router} = renderStartedRoute('/customers', application);
   await user.click(await screen.findByRole('link', {name: 'Original'}));
-  await screen.findByRole('textbox', {name: 'First name'});
-  const name = screen.getByRole('textbox', {name: 'First name'});
+  const name = await screen.findByRole('textbox', {name: 'First name'});
   await user.clear(name);
   await user.type(name, 'Unsaved');
   await user.click(screen.getByRole('button', {name: 'Save'}));
@@ -149,79 +144,35 @@ test('a failed edit preserves the draft and existing list after discarding', asy
   expect(writes).toBe(1);
 });
 
-test.each(['create', 'update', 'delete'] as const)(
+test.each(operations)(
   'an obsolete %s cannot repaint or navigate the replacement session',
   async operation => {
     const user = userEvent.setup();
     const client = createPreviewClient();
-    let notify!: (state: DatabaseState) => void;
-    client.database.onStateChanged = listener => {
-      notify = listener;
-      return () => {};
-    };
-
+    const notify = installDatabaseEmitter(client);
     const application = createApplication('http://localhost/?preview=true', false, {
       client,
     });
     await application.start();
     const database = application.getState().database!;
-    const initial = await client.customers.create({session: database.session!, values});
+    const initial = await client.customers.create({
+      session: database.session!,
+      values: customerValues({firstName: 'Original'}),
+    });
     if (initial.status !== 'success') {
       throw new Error('Preview create failed');
     }
 
-    let release!: () => void;
-    let started!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const dispatched = new Promise<void>(resolve => {
-      started = resolve;
-    });
-    const create = client.customers.create;
-    const update = client.customers.update;
-    const remove = client.customers.delete;
-    client.customers.create = async args => {
-      const result = await create(args);
-      started();
-      await held;
-      return result;
-    };
-
-    client.customers.update = async args => {
-      const result = await update(args);
-      started();
-      await held;
-      return result;
-    };
-
-    client.customers.delete = async args => {
-      const result = await remove(args);
-      started();
-      await held;
-      return result;
-    };
-
-    const {router} = renderRoute('/customers', application);
+    const {router} = renderStartedRoute('/customers', application);
     await screen.findByRole('link', {name: 'Original'});
-    const pending =
-      operation === 'create'
-        ? new MutationObserver(
-            application.queryClient,
-            createCustomerOptions(application, database.session!)
-          ).mutate({...values, firstName: 'Old session save'})
-        : operation === 'delete'
-          ? new MutationObserver(
-              application.queryClient,
-              deleteCustomerOptions(application)
-            ).mutate(initial.value.reference)
-          : new MutationObserver(
-              application.queryClient,
-              updateCustomerOptions(application)
-            ).mutate({
-              reference: initial.value.reference,
-              changes: {firstName: 'Old session save'},
-            });
+    const {dispatched, release, pending} = startHeldMutation(
+      client,
+      application,
+      operation,
+      database.session!,
+      initial.value.reference,
+      'Old session save'
+    );
     const settled = pending.catch(failure => failure);
     await dispatched;
     const replacement = createPreviewClient();
@@ -232,7 +183,7 @@ test.each(['create', 'update', 'delete'] as const)(
 
     await replacement.customers.create({
       session: status.value.session!,
-      values: {...values, firstName: 'Replacement'},
+      values: customerValues({firstName: 'Replacement'}),
     });
     client.customers = replacement.customers;
     await act(async () => {
@@ -259,7 +210,10 @@ test('import refresh reconciles saved caches without overwriting an editor draft
   });
   await application.start();
   const session = application.getState().database!.session!;
-  const initial = await client.customers.create({session, values});
+  const initial = await client.customers.create({
+    session,
+    values: customerValues({firstName: 'Original'}),
+  });
   if (initial.status !== 'success') {
     throw new Error('Preview create failed');
   }
@@ -269,13 +223,13 @@ test('import refresh reconciles saved caches without overwriting an editor draft
     initial.value,
   ]);
   application.queryClient.setQueryData(customerKeys.list('another', ''), []);
-  renderRoute('/customers/1', application);
+  renderStartedRoute('/customers/1', application);
   const name = await screen.findByRole('textbox', {name: 'First name'});
   await userEvent.clear(name);
   await userEvent.type(name, 'Unsaved draft');
   const imported = await client.customers.create({
     session,
-    values: {...values, firstName: 'Imported'},
+    values: customerValues({firstName: 'Imported'}),
   });
   if (imported.status !== 'success') {
     throw new Error('Preview create failed');

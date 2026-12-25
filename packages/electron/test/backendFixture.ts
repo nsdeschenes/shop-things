@@ -3,9 +3,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import type {DraftRequest, DraftResolution} from '@shop-things/contract';
+
 import type {ActionServiceOptions, BackendDialogs} from '../src/actionService.js';
-import {ActionService} from '../src/actionService.js';
+import {ActionService, databaseOperations} from '../src/actionService.js';
+import {DraftCoordinator} from '../src/draftCoordinator.js';
 import {FileDatabaseSettings} from '../src/settings.js';
+
+export {success} from './success.js';
 
 export const migrationsFolder = fileURLToPath(
   new URL('../../db/migrations', import.meta.url)
@@ -27,17 +32,65 @@ export const values = {
   hasPickup: false,
   comments: '',
 };
-export function success<T>(
-  result:
-    | {status: 'success'; value: T}
-    | {status: 'cancelled'}
-    | {status: 'error'; error: unknown}
-): T {
-  if (result.status !== 'success') {
-    throw new Error(`Expected success: ${JSON.stringify(result)}`);
-  }
 
-  return result.value;
+export function createDatabaseWithCloseObserver(
+  onClose: () => void
+): typeof databaseOperations.createDatabase {
+  return async (...args) => {
+    const handle = await databaseOperations.createDatabase(...args);
+    return {
+      ...handle,
+      close() {
+        onClose();
+        return handle.close();
+      },
+    };
+  };
+}
+
+export function simulatedEditor(drafts = new DraftCoordinator()) {
+  const editor = {
+    frozen: false,
+    draft: '',
+    selection: null as number | null,
+    requests: [] as DraftRequest[],
+    resolutions: [] as DraftResolution[],
+    respond: true,
+  };
+  const participant = {
+    documentId: 'document-1',
+    prepare(request: DraftRequest) {
+      editor.frozen = true;
+      editor.requests.push(request);
+      if (editor.respond) {
+        drafts.reply(participant, {
+          ...request,
+          hasUnsavedDraft: editor.draft !== '',
+        });
+      }
+    },
+    resolve(resolution: DraftResolution) {
+      editor.resolutions.push(resolution);
+      editor.frozen = false;
+      if (resolution.outcome === 'committed') {
+        editor.draft = '';
+        editor.selection = null;
+      }
+    },
+  };
+  const unregister = drafts.register(participant);
+  return {
+    drafts,
+    editor,
+    participant,
+    unregister,
+    edit() {
+      editor.draft = 'unsaved';
+      editor.selection = 1;
+      editor.requests = [];
+      editor.resolutions = [];
+    },
+  };
 }
 
 export async function fixture(overrides: Partial<ActionServiceOptions> = {}) {

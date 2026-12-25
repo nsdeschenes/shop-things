@@ -95,6 +95,17 @@ beforeEach(async () => {
   };
 });
 
+const windowOptions = {
+  width: 800,
+  height: 600,
+  webPreferences: {
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    preload: fileURLToPath(new URL('../src/preload.cjs', import.meta.url)),
+  },
+};
+
 async function startApp() {
   await import('../src/main.ts');
   await vi.waitFor(() => expect(electron.BrowserWindow).toHaveBeenCalledTimes(1));
@@ -104,16 +115,7 @@ test('loads the development server when configured', async () => {
   vi.stubEnv('VITE_DEV_SERVER_URL', 'http://127.0.0.1:5173');
   await startApp();
 
-  expect(electron.BrowserWindow).toHaveBeenCalledWith({
-    width: 800,
-    height: 600,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      preload: fileURLToPath(new URL('../src/preload.cjs', import.meta.url)),
-    },
-  });
+  expect(electron.BrowserWindow).toHaveBeenCalledWith(windowOptions);
   expect(electron.loadURL).toHaveBeenCalledWith('http://127.0.0.1:5173');
   expect(electron.loadFile).not.toHaveBeenCalled();
 });
@@ -231,16 +233,7 @@ test('activation after closing the window reopens the remembered database withou
 
 test('attaches sandboxed preload while rejecting unknown senders', async () => {
   await startApp();
-  expect(electron.BrowserWindow).toHaveBeenCalledWith({
-    width: 800,
-    height: 600,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      preload: fileURLToPath(new URL('../src/preload.cjs', import.meta.url)),
-    },
-  });
+  expect(electron.BrowserWindow).toHaveBeenCalledWith(windowOptions);
   const status = electron.ipcMain.handle.mock.calls.find(
     ([channel]) => channel === 'shop-things:database.status'
   )?.[1];

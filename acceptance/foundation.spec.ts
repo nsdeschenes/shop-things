@@ -78,18 +78,16 @@ for (const development of [true, false]) {
       await expect(
         page.getByRole('heading', {name: 'Set Up Your Database', exact: true})
       ).toBeVisible();
-      expect(
-        await application.evaluate(() => Reflect.get(globalThis, 'acceptanceIpc'))
-      ).toEqual(
+      const messages = await application.evaluate(() =>
+        Reflect.get(globalThis, 'acceptanceIpc')
+      );
+      expect(messages).toEqual(
         expect.arrayContaining([
           'shop-things:document',
           'shop-things:state-subscribe',
           'shop-things:draft-register',
           'shop-things:database.status',
         ])
-      );
-      const messages = await application.evaluate(() =>
-        Reflect.get(globalThis, 'acceptanceIpc')
       );
       expect(messages.indexOf('shop-things:state-subscribe')).toBeLessThan(
         messages.indexOf('shop-things:database.status')

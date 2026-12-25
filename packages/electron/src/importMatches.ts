@@ -4,6 +4,7 @@ import type {CustomerData} from '@shop-things/db';
 type Group = ImportReview['matchGroups'][number];
 type Contact = Pick<ImportRow['values'], 'email' | 'phone'>;
 type Reason = keyof Contact;
+type ContactGroup = Group & {reason: Reason};
 
 function matchKeys(contact: Contact): [Reason, string][] {
   const email = contact.email.trim().toLowerCase();
@@ -25,7 +26,10 @@ export function matchCustomerImportRows(
   rows: ImportRow[],
   saved: CustomerData[]
 ): Pick<ImportReview, 'rows' | 'matchGroups'> {
-  const index = {email: new Map<string, Group>(), phone: new Map<string, Group>()};
+  const index = {
+    email: new Map<string, ContactGroup>(),
+    phone: new Map<string, ContactGroup>(),
+  };
   const groups: Group[] = [];
   const rowGroups = rows.map(row =>
     matchKeys(row.values).map(([reason, value]) => {
@@ -61,9 +65,7 @@ export function matchCustomerImportRows(
         }
 
         matches.push(id);
-        if (reason !== 'name') {
-          collisionFields.add(reason);
-        }
+        collisionFields.add(reason);
       }
 
       return {

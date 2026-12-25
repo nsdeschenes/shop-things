@@ -39,16 +39,13 @@
  */
 import type {SquareAppointment} from '@shop-things/contract';
 import {differs, oracleProperty, pass, type Observation} from '@tanstack/oracles';
-import {QueryClientProvider} from '@tanstack/react-query';
-import {createMemoryHistory, createRouter, RouterProvider} from '@tanstack/react-router';
-import {render, screen} from '@testing-library/react';
+import {screen} from '@testing-library/react';
 import fc from 'fast-check';
 import {afterAll, vi} from 'vitest';
 
-import {AppearanceProvider} from '../../src/application/appearance';
 import {createApplication} from '../../src/application/controller';
 import createPreviewClient from '../../src/application/preview';
-import {routeTree} from '../../src/routeTree.gen';
+import {renderStartedRoute} from '../renderRoute';
 
 vi.stubEnv('TZ', 'America/Toronto');
 afterAll(() => vi.unstubAllEnvs());
@@ -236,25 +233,16 @@ async function driver(
     value: plan.bookings,
   });
   const application = createApplication('http://localhost/', true, {client});
-  const {queryClient} = application;
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({
-      initialEntries: [`/appointments?date=${plan.date}&view=day`],
-    }),
-    context: {queryClient, application},
-    // The laws start at the rendered panel, after the pending UI.
-    defaultPendingMinMs: 0,
-  });
   let unmount: (() => void) | undefined;
   try {
     void application.start();
-    ({unmount} = render(
-      <AppearanceProvider initialPreference="system">
-        <QueryClientProvider client={queryClient}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </AppearanceProvider>
+    // The laws start at the rendered panel, after the pending UI.
+    ({unmount} = renderStartedRoute(
+      `/appointments?date=${plan.date}&view=day`,
+      application,
+      {
+        defaultPendingMinMs: 0,
+      }
     ));
     const panel = await screen.findByRole(
       'region',
@@ -280,7 +268,7 @@ async function driver(
   } finally {
     unmount?.();
     application.dispose();
-    queryClient.clear();
+    application.queryClient.clear();
   }
 }
 

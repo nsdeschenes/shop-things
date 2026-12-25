@@ -1,6 +1,7 @@
 import {redirect} from '@tanstack/react-router';
 import {useSyncExternalStore} from 'react';
 
+import {customerDatabaseAvailable, databaseTransitionPending} from './availability';
 import type {Application, RequestScope} from './controller';
 
 export function useCustomerRouteState(application: Application) {
@@ -10,8 +11,8 @@ export function useCustomerRouteState(application: Application) {
     application.protection.getState
   );
   const session = state.database?.session ?? '';
-  const available = state.database?.available === true && !state.recoveryRequired;
-  const disabled = !available || state.pendingTransition || state.reconciling || frozen;
+  const available = customerDatabaseAvailable(state);
+  const disabled = !available || databaseTransitionPending(state) || frozen;
   return {state, session, available, disabled};
 }
 
@@ -40,11 +41,9 @@ export function admitCustomerRoute({
   location: {state: object};
 }) {
   const state = application.getState();
+  const available = customerDatabaseAvailable(state);
   // Staying on an admitted route retains its editor through database outages.
-  if (
-    cause !== 'stay' &&
-    (state.phase !== 'ready' || !state.database?.available || state.recoveryRequired)
-  ) {
+  if (cause !== 'stay' && (state.phase !== 'ready' || !available)) {
     throw redirect({to: '/'});
   }
 
@@ -53,8 +52,7 @@ export function admitCustomerRoute({
     navigationReadToken: typeof token === 'string' ? token : undefined,
   };
   const canRead =
-    state.database?.available &&
-    !state.recoveryRequired &&
+    available &&
     (!application.protection.getState().frozen ||
       application.protection.isNavigationReadCurrent(scope.navigationReadToken ?? ''));
   return {

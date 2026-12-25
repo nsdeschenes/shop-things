@@ -1,7 +1,5 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
-import {createRequire} from 'node:module';
-import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -10,10 +8,9 @@ import {requestOrderlyExit, RestartSupervisor} from './processes.ts';
 import {developmentRenderer} from './renderer.ts';
 import {sourceVersion} from './sourceVersion.ts';
 import {testAll} from './test.ts';
-import {root} from './workspace.ts';
+import {electronRoot, requireElectron} from './workspace.ts';
 
 export async function develop() {
-  const requireElectron = createRequire(join(root, 'packages/electron/package.json'));
   let electron: ChildProcess | null = null;
   const renderer = developmentRenderer();
   let stopping = false;
@@ -27,7 +24,7 @@ export async function develop() {
 
       return electron === null ? 'exited' : requestOrderlyExit(electron);
     },
-    build: () => buildAll(),
+    build: buildAll,
     report: error => {
       console.error(error);
       console.error('Fix any build errors, then type r and press Enter to retry.');
@@ -43,7 +40,7 @@ export async function develop() {
       }
 
       electron = spawn(requireElectron('electron'), ['.'], {
-        cwd: join(root, 'packages/electron'),
+        cwd: electronRoot,
         detached: true,
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
         env: {

@@ -43,6 +43,20 @@ test('actual stale and duplicate draft resolutions cannot clear or unfreeze a ne
     }
 
     const first = await prepareOpen();
+    function replayFirstResolution() {
+      return application.evaluate(
+        ({BrowserWindow}, first) =>
+          BrowserWindow.getAllWindows()[0]!.webContents.send(
+            'shop-things:draft-resolve',
+            {
+              registrationId: first.payload.registrationId,
+              resolution: {...first.payload.request, outcome: 'committed'},
+            }
+          ),
+        first
+      );
+    }
+
     for (const kind of ['registration', 'request', 'document']) {
       await application.evaluate(
         ({BrowserWindow}, {first, kind}) => {
@@ -78,28 +92,14 @@ test('actual stale and duplicate draft resolutions cannot clear or unfreeze a ne
     );
     await expect(input).toBeEnabled();
     await expect(input).toHaveValue('-');
-    await application.evaluate(
-      ({BrowserWindow}, first) =>
-        BrowserWindow.getAllWindows()[0]!.webContents.send('shop-things:draft-resolve', {
-          registrationId: first.payload.registrationId,
-          resolution: {...first.payload.request, outcome: 'committed'},
-        }),
-      first
-    );
+    await replayFirstResolution();
     await expect(input).toHaveValue('-');
     await application.evaluate(() =>
       Reflect.get(globalThis, 'acceptanceFiles').push({hold: true})
     );
     const second = await prepareOpen();
     expect(second.payload.request.requestId).not.toBe(first.payload.request.requestId);
-    await application.evaluate(
-      ({BrowserWindow}, first) =>
-        BrowserWindow.getAllWindows()[0]!.webContents.send('shop-things:draft-resolve', {
-          registrationId: first.payload.registrationId,
-          resolution: {...first.payload.request, outcome: 'committed'},
-        }),
-      first
-    );
+    await replayFirstResolution();
     await expect(input).toHaveValue('-');
     await expect(input).toBeDisabled();
     await application.evaluate(() =>

@@ -4,7 +4,6 @@ import {constants, watch} from 'node:fs';
 import {
   access,
   chmod,
-  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -428,10 +427,6 @@ test('workspace and native dependencies resolve within an independently installe
   await withBuildFixture(
     'dependency-isolation',
     async fixture => {
-      await copyFile(
-        join(root, 'scripts/test/buildFixture.test.ts'),
-        fixture.path('probe-source.txt')
-      );
       await writeFile(
         fixture.path('dependency-probe.mjs'),
         `

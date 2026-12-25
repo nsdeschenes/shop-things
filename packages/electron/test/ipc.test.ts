@@ -5,23 +5,27 @@ import {join} from 'node:path';
 import type {DraftRequest, DatabaseState} from '@shop-things/contract';
 import {createClient, applyNewerDatabaseState} from '@shop-things/contract/client';
 import type {ClientObservation} from '@shop-things/contract/client';
-import {actions, defaultTelemetrySampling} from '@shop-things/contract/schemas';
+import {
+  actions,
+  defaultTelemetrySampling,
+  draftRequestSchema,
+} from '@shop-things/contract/schemas';
 import {assert, expect, test, vi} from 'vitest';
 
 import {ActionService} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
 import {registerIpc} from '../src/ipc.js';
 import type {ApprovedDocument, IpcSender, MainIpc, IpcOptions} from '../src/ipc.js';
-import {controls} from '../src/ipcWire.js';
+import {controls, isRecord} from '../src/ipcWire.js';
 import {createPreloadBridge} from '../src/preloadBridge.js';
 import {FileTelemetrySettings} from '../src/telemetrySettings.js';
 
-function fixture(
-  telemetrySettings?: FileTelemetrySettings,
-  ready?: () => Promise<void>,
-  observeAction?: IpcOptions['observeAction'],
-  square?: IpcOptions['square']
-) {
+function fixture({
+  promiseOnly,
+  ...options
+}: Pick<IpcOptions, 'telemetrySettings' | 'ready' | 'observeAction' | 'square'> & {
+  promiseOnly?: boolean;
+} = {}) {
   const handlers = new Map<
     string,
     (event: IpcSender, ...payloads: unknown[]) => unknown
@@ -87,11 +91,13 @@ function fixture(
   });
   const stop = registerIpc({
     ipc,
-    ...(telemetrySettings ? {telemetrySettings} : {}),
-    ...(ready ? {ready} : {}),
-    ...(observeAction ? {observeAction} : {}),
-    ...(square ? {square} : {}),
-    service,
+    ...options,
+    service: promiseOnly
+      ? {
+          handlers: service.handlers,
+          onStateChanged: callback => service.onStateChanged(callback),
+        }
+      : service,
     drafts,
     currentDocument: () => document,
     onDocumentChanged(callback) {
@@ -137,7 +143,6 @@ function fixture(
     frame,
     sender,
     sent,
-    event,
     service,
     drafts,
     stop,
@@ -168,26 +173,29 @@ async function settle() {
 test('Square works before database readiness and requires authorized validated requests', async () => {
   const writes: unknown[] = [];
   const ranges: unknown[] = [];
-  const current = fixture(undefined, () => new Promise<void>(() => {}), undefined, {
-    status: async () => ({status: 'success', value: {configured: false}}),
-    save: async args => {
-      writes.push(args);
-      return {status: 'success', value: {configured: args.accessToken !== null}};
-    },
-    listAppointments: async args => {
-      ranges.push(args);
-      return {
-        status: 'success',
-        value: [
-          {
-            id: 'booking',
-            startAt: '2026-12-01T10:00:00.000Z',
-            durationMinutes: 30,
-            name: 'Ada',
-            service: 'Consultation',
-          },
-        ],
-      };
+  const current = fixture({
+    ready: () => new Promise<void>(() => {}),
+    square: {
+      status: async () => ({status: 'success', value: {configured: false}}),
+      save: async args => {
+        writes.push(args);
+        return {status: 'success', value: {configured: args.accessToken !== null}};
+      },
+      listAppointments: async args => {
+        ranges.push(args);
+        return {
+          status: 'success',
+          value: [
+            {
+              id: 'booking',
+              startAt: '2026-12-01T10:00:00.000Z',
+              durationMinutes: 30,
+              name: 'Ada',
+              service: 'Consultation',
+            },
+          ],
+        };
+      },
     },
   });
   try {
@@ -244,9 +252,11 @@ test('Square works before database readiness and requires authorized validated r
 
 test('main observes only approved customer argument attributes after authorization and validation', async () => {
   const observations: {name: string; attributes: unknown}[] = [];
-  const f = fixture(undefined, undefined, async (name, operation, attributes) => {
-    observations.push({name, attributes});
-    return operation();
+  const f = fixture({
+    observeAction: async (name, operation, attributes) => {
+      observations.push({name, attributes});
+      return operation();
+    },
   });
   try {
     const payload = {
@@ -279,7 +289,7 @@ test('main observes only approved customer argument attributes after authorizati
 });
 
 test('complete named action surface denies wrong sender/frame/document and malformed input before service', async () => {
-  const f = fixture();
+  const f = fixture({promiseOnly: true});
   let calls = 0;
   const original = f.service.handlers['customers.list'];
   f.service.handlers['customers.list'] = async args => {
@@ -342,7 +352,7 @@ test('complete named action surface denies wrong sender/frame/document and malfo
   expect(f.changes.size).toBe(0);
 });
 test('malformed serialized results and thrown native errors become safe outcomes', async () => {
-  const f = fixture();
+  const f = fixture({promiseOnly: true});
   Reflect.set(f.service.handlers, 'customers.list', async () => ({
     status: 'success',
     value: [{privateRow: true}],
@@ -450,28 +460,20 @@ test.each(['rejected', 'malformed'] as const)(
     }
   }
 );
-test('draft controls bypass admission and enforce document/registration/request correlation', async () => {
+test('draft replies require document/registration/request correlation', async () => {
   const f = fixture();
-  f.send(controls.draftRegister, {
-    documentId: 'document-1',
-    registrationId: 'registration',
-  });
+  expect(
+    await f.invoke(controls.draftRegister, {
+      documentId: 'document-1',
+      registrationId: 'registration',
+    })
+  ).toBe(true);
   const preparation = f.drafts.prepare();
   const requestValue = f.sent.find(
     entry => entry.channel === controls.draftPrepare
   )?.payload;
-  if (
-    typeof requestValue !== 'object' ||
-    requestValue === null ||
-    !('request' in requestValue)
-  ) {
-    throw new Error('No preparation request');
-  }
-
-  const request = requestValue.request;
-  // Test malformed/unauthorized boundary payloads against a real pending coordinator.
-  const {draftRequestSchema} = await import('@shop-things/contract/schemas');
-  const parsed: DraftRequest = draftRequestSchema.parse(request);
+  assert(isRecord(requestValue, ['registrationId', 'request']), 'No preparation request');
+  const parsed = draftRequestSchema.parse(requestValue.request);
   const invalid = {
     documentId: 'document-1',
     registrationId: 'registration',
@@ -505,10 +507,12 @@ test('document invalidation aborts a pending preparation before its timeout', as
     vi.useRealTimers();
   });
   const f = fixture();
-  f.send(controls.draftRegister, {
-    documentId: 'document-1',
-    registrationId: 'registration',
-  });
+  expect(
+    await f.invoke(controls.draftRegister, {
+      documentId: 'document-1',
+      registrationId: 'registration',
+    })
+  ).toBe(true);
   const preparation = f.drafts.prepare();
   expect(f.sent.at(-1)?.channel).toBe(controls.draftPrepare);
   f.invalidate();
@@ -587,7 +591,10 @@ test('preload draft callbacks receive validated payloads and rejected preparatio
 test('authorized monitoring settings bypass held database readiness and retain exact action trust', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'settings-ipc-'));
   const settings = new FileTelemetrySettings(join(directory, 'telemetry.json'));
-  const current = fixture(settings, () => new Promise(() => {}));
+  const current = fixture({
+    telemetrySettings: settings,
+    ready: () => new Promise(() => {}),
+  });
   const client = createClient(createPreloadBridge(current.renderer));
   try {
     expect(await client.telemetry.status()).toMatchObject({

@@ -35,7 +35,6 @@ const styles = stylex.create({
   success: {backgroundColor: colors.toastSuccessBackground},
   error: {backgroundColor: colors.toastErrorBackground},
   warning: {backgroundColor: colors.toastWarningBackground},
-  notice: {backgroundColor: colors.toastNoticeBackground},
   content: {
     gap: spacing.space6,
     alignItems: 'center',
@@ -94,8 +93,7 @@ export default function Toasts() {
               styles.toast,
               toast.type === 'error' && styles.error,
               toast.type === 'success' && styles.success,
-              toast.type === 'warning' && styles.warning,
-              toast.type === 'notice' && styles.notice
+              toast.type === 'warning' && styles.warning
             )}
           >
             <Toast.Content {...stylex.props(styles.content)}>

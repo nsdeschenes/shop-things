@@ -6,7 +6,11 @@ import {app, BrowserWindow, ipcMain, Menu, dialog, safeStorage} from 'electron';
 import type {Input} from 'electron';
 
 import {ActionService} from './actionService.js';
-import type {CloseOutcome} from './actionService.js';
+import type {
+  CloseOutcome,
+  DatabaseOperations,
+  EffectDatabaseOperations,
+} from './actionService.js';
 import {effectDatabaseOperations as databaseOperations} from './backend.js';
 import {isTrustedRendererUrl, trackAuthorizedDocument} from './document.js';
 import {DraftCoordinator} from './draftCoordinator.js';
@@ -180,6 +184,12 @@ async function reloadWindow(win: BrowserWindow) {
   }
 }
 
+function databasePhase<K extends keyof DatabaseOperations>(name: K) {
+  const operations: EffectDatabaseOperations = databaseOperations;
+  return (...args: Parameters<DatabaseOperations[K]>) =>
+    telemetry.phaseEffect(`database.${name}`, () => operations[name](...args));
+}
+
 function startBackend() {
   const drafts = new DraftCoordinator();
   service = new ActionService({
@@ -198,38 +208,14 @@ function startBackend() {
             ...telemetry.databaseOptions,
           })
         ),
-      listCustomers: (...args) =>
-        telemetry.phaseEffect('database.listCustomers', () =>
-          databaseOperations.listCustomers(...args)
-        ),
-      nextCustomerNumber: (...args) =>
-        telemetry.phaseEffect('database.nextCustomerNumber', () =>
-          databaseOperations.nextCustomerNumber(...args)
-        ),
-      getCustomer: (...args) =>
-        telemetry.phaseEffect('database.getCustomer', () =>
-          databaseOperations.getCustomer(...args)
-        ),
-      createCustomer: (...args) =>
-        telemetry.phaseEffect('database.createCustomer', () =>
-          databaseOperations.createCustomer(...args)
-        ),
-      updateCustomer: (...args) =>
-        telemetry.phaseEffect('database.updateCustomer', () =>
-          databaseOperations.updateCustomer(...args)
-        ),
-      deleteCustomer: (...args) =>
-        telemetry.phaseEffect('database.deleteCustomer', () =>
-          databaseOperations.deleteCustomer(...args)
-        ),
-      importCustomerBatch: (...args) =>
-        telemetry.phaseEffect('database.importCustomerBatch', () =>
-          databaseOperations.importCustomerBatch(...args)
-        ),
-      backupDatabase: (...args) =>
-        telemetry.phaseEffect('database.backupDatabase', () =>
-          databaseOperations.backupDatabase(...args)
-        ),
+      listCustomers: databasePhase('listCustomers'),
+      nextCustomerNumber: databasePhase('nextCustomerNumber'),
+      getCustomer: databasePhase('getCustomer'),
+      createCustomer: databasePhase('createCustomer'),
+      updateCustomer: databasePhase('updateCustomer'),
+      deleteCustomer: databasePhase('deleteCustomer'),
+      importCustomerBatch: databasePhase('importCustomerBatch'),
+      backupDatabase: databasePhase('backupDatabase'),
     },
     settings: new FileDatabaseSettings(join(app.getPath('userData'), 'database.json')),
     migrationsFolder: app.isPackaged

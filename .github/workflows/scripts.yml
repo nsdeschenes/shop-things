@@ -2,7 +2,7 @@ name: Script tooling
 
 on:
   pull_request:
-    paths:
+    paths: &source-paths
       - 'scripts/**'
       - 'packages/electron/**'
       - 'packages/contract/**'
@@ -19,21 +19,7 @@ on:
       - '.github/workflows/scripts.yml'
   push:
     branches: [main]
-    paths:
-      - 'scripts/**'
-      - 'packages/electron/**'
-      - 'packages/contract/**'
-      - 'packages/db/**'
-      - 'packages/interface/package.json'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'tsconfig*.json'
-      - '.npmrc'
-      - '.gitignore'
-      - '.oxlintrc.json'
-      - '.oxfmtrc.json'
-      - '.github/workflows/scripts.yml'
+    paths: *source-paths
   workflow_dispatch:
 
 # Supersede stale PR runs while keeping every main push and manual run independent.

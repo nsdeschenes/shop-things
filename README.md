@@ -76,10 +76,10 @@ pnpm --filter electron typecheck
 pnpm --filter @shop-things/interface typecheck
 ```
 
-All test suites are written in TypeScript. Run `pnpm test` to type-check tests
-and run Vitest in all three packages, or `pnpm test:watch` to
-watch all suites. Run a single suite with `pnpm --filter <package-name> test`
-or `test:watch` (`@shop-things/db`, `electron`, or `@shop-things/interface`).
+Run `pnpm test` to type-check and test all four packages and the root scripts.
+Use `pnpm --filter <package-name> test` for one package. The root, Electron
+and interface `test:watch` commands all rerun the workspace suite. For a
+database-only watch, run `pnpm --filter @shop-things/db test:watch`.
 
 The Electron and interface test commands also accept Vitest file and test-name
 filters after the package command. They still build and type-check first.

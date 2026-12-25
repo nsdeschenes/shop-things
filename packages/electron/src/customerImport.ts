@@ -211,12 +211,6 @@ function reviewRecords(review: ImportReview, header: string[], records: string[]
         const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
         if (cents > 100000000000000n) {
           diagnostic(column, 'Money must not exceed one trillion in absolute value.');
-        } else if (
-          BigInt(
-            Math.round((Number(value.startsWith('-') ? -cents : cents) / 100) * 100)
-          ) !== (value.startsWith('-') ? -cents : cents)
-        ) {
-          diagnostic(column, 'Money must preserve the entered cents exactly.');
         }
       }
 

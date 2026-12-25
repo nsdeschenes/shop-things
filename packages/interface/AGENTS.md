@@ -1,6 +1,6 @@
 # Frontend Development Guide
 
-> For critical commands and testing rules, see the "Command Execution Guide" section in `/AGENTS.md` in the repository root.
+> See [Verification on shared machines](../../AGENTS.md#verification-on-shared-machines) for commands and testing rules.
 
 ## Frontend Tech Stack
 
@@ -17,10 +17,8 @@
 - `package.json`: Node.js dependencies and scripts
 - `vite.config.ts`: Frontend build configuration
 - `tsconfig.json`: TypeScript configuration
-- `oxlint.config.ts`: Oxlint configuration
+- [Workspace Oxlint configuration](../../.oxlintrc.json)
 - **Components**: `packages/interface/src/components/{component}/`
-- **Utils**: `packages/interface/src/utils/{utility}.tsx`
-- **Types**: `packages/interface/src/types/{area}.tsx`
 
 ### Routing
 

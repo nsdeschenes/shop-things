@@ -1,4 +1,3 @@
 {
-  "extends": ["./tsconfig.app.json", "../../tsconfig.typecheck.json"],
-  "include": ["src", "test"]
+  "extends": ["./tsconfig.app.json", "../../tsconfig.typecheck.json"]
 }

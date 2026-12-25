@@ -49,6 +49,20 @@ async function withDestination(work: (path: string) => Promise<void>) {
   }
 }
 
+function mockCandidateClose(onClose: (closed: Promise<void>) => Promise<void> | void) {
+  vi.mocked(openDatabase).mockImplementationOnce((path, openOptions) => {
+    const handle = originalDatabase.openDatabase(path, openOptions);
+    return {...handle, close: () => onClose(Promise.resolve(handle.close()))};
+  });
+}
+
+function recordUnlink(events: string[]) {
+  vi.mocked(filesystem.unlink).mockImplementationOnce(async path => {
+    events.push('unlink');
+    await originalFilesystem.unlink(path);
+  });
+}
+
 const adapters = [
   {
     name: 'Effect',
@@ -119,21 +133,13 @@ test.each(adapters)(
       const migrationError = new Error('migration failed');
       const closeError = new Error('candidate close failed');
       const events: string[] = [];
-      vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
-        const handle = originalDatabase.openDatabase(filePath, openOptions);
-        const close = handle.close.bind(handle);
-        vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
-          await close();
-          events.push('close');
-          throw closeError;
-        });
-        return handle;
+      mockCandidateClose(async closed => {
+        await closed;
+        events.push('close');
+        throw closeError;
       });
       vi.mocked(migrate).mockRejectedValueOnce(migrationError);
-      vi.mocked(filesystem.unlink).mockImplementationOnce(async filePath => {
-        events.push('unlink');
-        await originalFilesystem.unlink(filePath);
-      });
+      recordUnlink(events);
 
       expect(await adapter.failure(path)).toBe(closeError);
       expect(events).toEqual(['close', 'unlink']);
@@ -150,14 +156,9 @@ test.each(adapters)(
       const closeError = new Error('candidate close failed');
       const unlinkError = new Error('unlink failed');
       let closed = Promise.resolve();
-      vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
-        const handle = originalDatabase.openDatabase(filePath, openOptions);
-        const close = handle.close.bind(handle);
-        vi.spyOn(handle, 'close').mockImplementationOnce(() => {
-          closed = Promise.resolve(close());
-          throw closeError;
-        });
-        return handle;
+      mockCandidateClose(pending => {
+        closed = pending;
+        throw closeError;
       });
       vi.mocked(migrate).mockRejectedValueOnce(migrationError);
       vi.mocked(filesystem.unlink).mockRejectedValueOnce(unlinkError);
@@ -188,14 +189,9 @@ test('an asynchronous close failure takes precedence over failed recognition', a
   await withDestination(async path => {
     await filesystem.writeFile(path, '');
     const closeError = new Error('candidate close failed');
-    vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
-      const handle = originalDatabase.openDatabase(filePath, openOptions);
-      const close = handle.close.bind(handle);
-      vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
-        await close();
-        throw closeError;
-      });
-      return handle;
+    mockCandidateClose(async closed => {
+      await closed;
+      throw closeError;
     });
     await expect(openExistingDatabase(path, options)).rejects.toBe(closeError);
     expect(filesystem.unlink).not.toHaveBeenCalled();
@@ -238,14 +234,9 @@ test('interrupted creation waits for native migration settlement before close an
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const events: string[] = [];
-    vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
-      const candidate = originalDatabase.openDatabase(filePath, openOptions);
-      const close = candidate.close.bind(candidate);
-      vi.spyOn(candidate, 'close').mockImplementationOnce(() => {
-        events.push('close');
-        return close();
-      });
-      return candidate;
+    mockCandidateClose(closed => {
+      events.push('close');
+      return closed;
     });
     vi.mocked(migrate).mockImplementationOnce(async (db, config) => {
       events.push('migration started');
@@ -254,10 +245,7 @@ test('interrupted creation waits for native migration settlement before close an
       await originalMigrator.migrate(db, config);
       events.push('migration settled');
     });
-    vi.mocked(filesystem.unlink).mockImplementationOnce(async filePath => {
-      events.push('unlink');
-      await originalFilesystem.unlink(filePath);
-    });
+    recordUnlink(events);
     const pending = Effect.runPromiseExit(database.createDatabase(path, options), {
       signal: controller.signal,
     });

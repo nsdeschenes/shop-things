@@ -19,33 +19,37 @@ test('actual IPC protects invalid controlled drafts, reversion, native close/qui
     await expect(
       page.getByRole('heading', {name: 'Set Up Your Database', exact: true})
     ).toBeVisible();
-    await page.addScriptTag({
-      path: join(root, 'acceptance-reports/harness/controlled-editor.mjs'),
-      type: 'module',
-    });
-    await page.waitForFunction(
-      () => Reflect.get(window, 'acceptanceEditorReady') === true
-    );
+    async function installEditor() {
+      await page.addScriptTag({
+        path: join(root, 'acceptance-reports/harness/controlled-editor.mjs'),
+        type: 'module',
+      });
+      await page.waitForFunction(
+        () => Reflect.get(window, 'acceptanceEditorReady') === true
+      );
+    }
+
+    async function waitForDialogCount(count: number) {
+      await expect
+        .poll(() =>
+          application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
+        )
+        .toBe(count);
+    }
+
+    await installEditor();
     const input = page.getByRole('textbox', {name: 'Controlled balance'});
     await input.fill('-');
     await application.evaluate(({BrowserWindow}) => {
       BrowserWindow.getAllWindows()[0]!.close();
     });
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
-      )
-      .toBe(1);
+    await waitForDialogCount(1);
     await expect(input).toHaveValue('-');
     await expect(input).toBeEnabled();
     await application.evaluate(({app}) => {
       app.quit();
     });
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
-      )
-      .toBe(2);
+    await waitForDialogCount(2);
     expect(application.windows()).toHaveLength(1);
     await expect(input).toHaveValue('-');
     function reload() {
@@ -58,11 +62,7 @@ test('actual IPC protects invalid controlled drafts, reversion, native close/qui
     }
 
     await reload();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
-      )
-      .toBe(3);
+    await waitForDialogCount(3);
     await expect(input).toHaveValue('-');
     await expect(input).toBeEnabled();
     // Explicit clean reversion lets reload proceed without another discard prompt.
@@ -80,40 +80,25 @@ test('actual IPC protects invalid controlled drafts, reversion, native close/qui
       )
     ).toBe(3);
     // An unresponsive pending renderer Save must abort without treating timeout as consent.
-    await page.addScriptTag({
-      path: join(root, 'acceptance-reports/harness/controlled-editor.mjs'),
-      type: 'module',
-    });
-    await page.waitForFunction(
-      () => Reflect.get(window, 'acceptanceEditorReady') === true
-    );
+    await installEditor();
     await input.fill('-');
     await page.evaluate(() => Reflect.get(window, 'acceptanceEditor').beginSave());
     await reload();
     await expect(input).toBeDisabled();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
-      )
-      .toBe(4);
+    await waitForDialogCount(4);
     await expect(input).toBeEnabled();
     await expect(input).toHaveValue('-');
     await page.evaluate(() => Reflect.get(window, 'acceptanceEditor').finishSave());
     // A missing participant aborts before replacement and supplies retry guidance.
     await page.evaluate(() => Reflect.get(window, 'acceptanceEditor').stop());
     await reload();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs').length)
-      )
-      .toBe(5);
+    await waitForDialogCount(5);
     await expect(input).toHaveCount(1);
     expect(
       await application.evaluate(
         () => Reflect.get(globalThis, 'acceptanceDialogs').at(-1).detail
       )
     ).toContain('try again');
-    await page.evaluate(() => Reflect.get(window, 'acceptanceEditor').restore());
   } finally {
     const page = application.windows()[0];
     if (page) {

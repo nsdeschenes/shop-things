@@ -1,54 +1,15 @@
-import type {DraftRequest, DraftResolution} from '@shop-things/contract';
 import {getCustomer, openExistingDatabase, createDatabase} from '@shop-things/db';
 import {expect, test, vi} from 'vitest';
 
 import {ActionService, databaseOperations} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
-import {fixture, migrationsFolder, success, values} from './backendFixture.js';
-
-function simulatedEditor(coordinator: DraftCoordinator) {
-  const editor = {
-    frozen: false,
-    draft: '',
-    selection: 1 as number | null,
-    requests: [] as DraftRequest[],
-    resolutions: [] as DraftResolution[],
-    respond: true,
-  };
-  const participant = {
-    documentId: 'document-1',
-    prepare(request: DraftRequest) {
-      editor.frozen = true;
-      editor.requests.push(request);
-      if (editor.respond) {
-        coordinator.reply(participant, {
-          ...request,
-          hasUnsavedDraft: editor.draft !== '',
-        });
-      }
-    },
-    resolve(resolution: DraftResolution) {
-      editor.resolutions.push(resolution);
-      editor.frozen = false;
-      if (resolution.outcome === 'committed') {
-        editor.draft = '';
-        editor.selection = null;
-      }
-    },
-  };
-  const unregister = coordinator.register(participant);
-  return {
-    editor,
-    participant,
-    unregister,
-    edit() {
-      editor.draft = 'unsaved';
-      editor.selection = 1;
-      editor.requests = [];
-      editor.resolutions = [];
-    },
-  };
-}
+import {
+  fixture,
+  migrationsFolder,
+  simulatedEditor,
+  success,
+  values,
+} from './backendFixture.js';
 
 test('protected switch/reopen rotates sessions while failure after discard preserves selection and draft', async () => {
   const drafts = new DraftCoordinator();
@@ -87,7 +48,6 @@ test('protected switch/reopen rotates sessions while failure after discard prese
       draft: 'unsaved',
       selection: 1,
     });
-    f.choices.open = f.choices.create;
     const reopened = success(await f.service.handlers['database.retry']());
     expect(reopened.session).not.toBe(original.session);
     expect(participant.editor).toMatchObject({frozen: false, draft: '', selection: null});
@@ -193,14 +153,8 @@ test('pending close blocks admissions, waits active work, then aborts or closes 
   const drafts = new DraftCoordinator();
   const participant = simulatedEditor(drafts);
   const f = await fixture({drafts});
-  let release!: () => void;
-  let reached!: () => void;
-  const wait = new Promise<void>(done => {
-    release = done;
-  });
-  const started = new Promise<void>(done => {
-    reached = done;
-  });
+  const {promise: wait, resolve: release} = Promise.withResolvers<void>();
+  const {promise: started, resolve: reached} = Promise.withResolvers<void>();
   const service = new ActionService({
     ...f.options,
     database: {

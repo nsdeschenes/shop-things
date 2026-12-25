@@ -104,10 +104,15 @@ function takeFault(channel, before = false) {
 }
 
 async function holdRead(channel, result) {
-  globalThis.acceptanceHeldRead = {channel, result};
+  const held = {channel, result};
+  globalThis.acceptanceHeldRead = held;
   await new Promise(resolve => {
     globalThis.acceptanceReleaseRead = resolve;
   });
+  if (globalThis.acceptanceHeldRead === held) {
+    globalThis.acceptanceHeldRead = null;
+    delete globalThis.acceptanceReleaseRead;
+  }
 }
 
 async function injectReadFailure(channel, fault) {
@@ -181,37 +186,15 @@ if (process.env.SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS) {
       new URL('../packages/db/migrations', import.meta.url)
     ),
   });
-  const values = {
-    firstName: '',
-    lastName: '',
-    address: '',
-    city: '',
-    province: '',
-    postalCode: '',
-    phone: '',
-    email: '',
-    stock: 0,
-    balance: '0.00',
-    previousBalance: '0.00',
-    donate: false,
-    hasPickup: false,
-    comments: '',
-  };
-  await createCustomer(handle.db, {...values, firstName: 'Zed', lastName: 'Two'});
+  await createCustomer(handle.db, {firstName: 'Zed', lastName: 'Two'});
   await createCustomer(handle.db, {
-    ...values,
     firstName: 'Alpha',
     lastName: 'One',
     phone: '+1 (902) 555-1234',
     balance: '-1.23',
     previousBalance: '10.00',
   });
-  await createCustomer(handle.db, {
-    ...values,
-    firstName: 'Numbered',
-    lastName: 'Three',
-    donate: false,
-  });
+  await createCustomer(handle.db, {firstName: 'Numbered', lastName: 'Three'});
   await handle.close();
   await writeFile(
     join(app.getPath('userData'), 'database.json'),
@@ -219,32 +202,30 @@ if (process.env.SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS) {
   );
 }
 
-if (
-  process.env.SHOP_THINGS_ACCEPTANCE_RECOVERY ||
-  process.env.SHOP_THINGS_ACCEPTANCE_DELAY_STARTUP ||
-  process.env.SHOP_THINGS_ACCEPTANCE_MONITORING
-) {
+const recovery = process.env.SHOP_THINGS_ACCEPTANCE_RECOVERY;
+if (recovery) {
   globalThis.acceptanceDatabase = await import('../packages/db/dist/index.js');
   globalThis.acceptanceNative = (
     await import('../packages/electron/dist/effectBoundary.js')
   ).native;
-  const {ActionService} = await import('../packages/electron/dist/actionService.js');
-  // Snapshot the original implementation before installing the startup wrapper.
-  const start = Object.getOwnPropertyDescriptor(ActionService.prototype, 'start')?.value;
-  if (typeof start !== 'function') {
-    throw new TypeError('Expected ActionService.prototype.start to be a method');
-  }
+}
 
+if (recovery || process.env.SHOP_THINGS_ACCEPTANCE_DELAY_STARTUP) {
+  const {ActionService} = await import('../packages/electron/dist/actionService.js');
+  const start = ActionService.prototype.start;
   ActionService.prototype.start = async function (...args) {
-    globalThis.acceptanceService = this;
-    globalThis.acceptanceBackend = Reflect.get(this, 'backend');
+    if (recovery) {
+      globalThis.acceptanceService = this;
+      globalThis.acceptanceBackend = Reflect.get(this, 'backend');
+    }
+
     if (process.env.SHOP_THINGS_ACCEPTANCE_DELAY_STARTUP) {
       await new Promise(resolve => {
         globalThis.acceptanceReleaseStartup = resolve;
       });
     }
 
-    return Reflect.apply(start, this, args);
+    return start.apply(this, args);
   };
 }
 

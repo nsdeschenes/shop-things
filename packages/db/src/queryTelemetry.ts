@@ -421,16 +421,20 @@ class QueryShape {
 
     this.require(')');
   }
-  private atom() {
+  private nested(work: () => void) {
     if (++this.depth > 32) {
       throw new Error();
     }
 
     try {
-      this.atomBody();
+      work();
     } finally {
       this.depth -= 1;
     }
+  }
+
+  private atom() {
+    this.nested(() => this.atomBody());
   }
 
   private atomBody() {
@@ -520,15 +524,7 @@ class QueryShape {
     }
   }
   private select() {
-    if (++this.depth > 32) {
-      throw new Error();
-    }
-
-    try {
-      this.selectBody();
-    } finally {
-      this.depth -= 1;
-    }
+    this.nested(() => this.selectBody());
   }
   private selectBody() {
     this.require('SELECT');

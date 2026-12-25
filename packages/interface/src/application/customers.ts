@@ -29,14 +29,6 @@ export const customerKeys = {
   detail: (session: string, id: number) => ['customers', session, 'detail', id] as const,
 };
 
-const readOptions = {
-  staleTime: Infinity,
-  retry: false,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
-  refetchOnMount: true,
-} as const;
-
 type CustomerResult<T> =
   | {status: 'success'; value: T}
   | {status: 'error'; error: ContractError}
@@ -72,7 +64,7 @@ function defineCustomerRead<Input, Result, const Key extends readonly unknown[]>
     scope: RequestScope = {}
   ) =>
     queryOptions({
-      ...readOptions,
+      staleTime: Infinity,
       queryKey: read.key(session, input),
       // Scope controls request lifetime, not saved customer cache identity.
       meta: {requestScope: scope},
@@ -115,7 +107,6 @@ export const customerDetailOptions = defineCustomerRead({
 
 export function nextCustomerNumberOptions(application: Application, session: string) {
   return queryOptions({
-    ...readOptions,
     queryKey: customerKeys.nextNumber(session),
     // A preview doesn't reserve the number. Fetch a fresh one for each new form.
     staleTime: 0,
@@ -174,7 +165,6 @@ async function adoptSavedCustomer(
 // immediately before draft resets or success navigation.
 export function createCustomerOptions(application: Application, session: string) {
   return mutationOptions({
-    retry: false,
     onMutate: () => application.captureSession(session),
     onSuccess: (record, _values, captured) =>
       adoptSavedCustomer(application, record, captured),
@@ -189,7 +179,6 @@ export function createCustomerOptions(application: Application, session: string)
 
 export function updateCustomerOptions(application: Application) {
   return mutationOptions({
-    retry: false,
     onMutate: ({reference}) => application.captureSession(reference.session),
     onSuccess: (record, _values, captured) =>
       adoptSavedCustomer(application, record, captured),
@@ -210,7 +199,6 @@ export function updateCustomerOptions(application: Application) {
 
 export function deleteCustomerOptions(application: Application) {
   return mutationOptions({
-    retry: false,
     onMutate: reference => application.captureSession(reference.session),
     onSuccess: async (_result, reference, captured) => {
       if (!captured.isCurrent()) {

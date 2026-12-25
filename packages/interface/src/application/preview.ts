@@ -101,8 +101,7 @@ export default function createPreviewClient(
           )
           .toSorted(
             (first, second) =>
-              first.customer.customerNumber - second.customer.customerNumber ||
-              first.customer.id - second.customer.id
+              first.customer.customerNumber - second.customer.customerNumber
           );
         return {status: 'success', value: structuredClone(value)};
       },
@@ -111,23 +110,14 @@ export default function createPreviewClient(
           ? {status: 'success', value: nextCustomerNumber()}
           : error('STALE_SESSION', 'The preview database changed.'),
       get: async ({session, id}) => {
-        if (session !== state.session) {
-          return {
-            status: 'error',
-            error: {code: 'STALE_SESSION', message: 'The preview database changed.'},
-          };
+        if (!current(session)) {
+          return error('STALE_SESSION', 'The preview database changed.');
         }
 
         const record = customers.find(customer => customer.customer.id === id);
         return record
           ? {status: 'success', value: structuredClone(record)}
-          : {
-              status: 'error',
-              error: {
-                code: 'CUSTOMER_DELETED',
-                message: 'This customer no longer exists.',
-              },
-            };
+          : error('CUSTOMER_DELETED', 'This customer no longer exists.');
       },
       create: async ({session, values}) => {
         if (!current(session)) {

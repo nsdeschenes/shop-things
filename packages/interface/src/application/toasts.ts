@@ -1,7 +1,7 @@
 import {Toast} from '@base-ui/react/toast';
 import type {ToastManager, ToastManagerAddOptions} from '@base-ui/react/toast';
 
-export type ToastOptions = Omit<ToastManagerAddOptions<object>, 'type'>;
+type ToastOptions = Omit<ToastManagerAddOptions<object>, 'type'>;
 
 const toastManager = Toast.createToastManager();
 
@@ -17,7 +17,5 @@ export function createToasts(manager: ToastManager = toastManager) {
       manager.add({priority: 'low', timeout: 5000, ...options, type: 'notice'}),
   };
 }
-
-export const toasts = createToasts();
 
 export default toastManager;

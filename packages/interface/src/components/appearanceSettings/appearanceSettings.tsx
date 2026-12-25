@@ -87,37 +87,34 @@ function Preview({preference}: {preference: AppearancePreference}) {
   const modes = preference === 'system' ? (['light', 'dark'] as const) : [preference];
   return (
     <div aria-hidden="true" {...stylex.props(styles.preview)}>
-      {modes.map(mode => (
-        <div
-          key={mode}
-          {...stylex.props(
-            styles.previewPage,
-            mode === 'light' ? styles.previewLight : styles.previewDark
-          )}
-        >
-          <div {...stylex.props(styles.previewHeader)} />
-          <div {...stylex.props(styles.previewBody)}>
-            <div
-              {...stylex.props(
-                styles.previewLine,
-                mode === 'light' ? styles.previewLightLine : styles.previewDarkLine
-              )}
-            />
-            <div
-              {...stylex.props(
-                styles.previewRow,
-                mode === 'light' ? styles.previewLightRow : styles.previewDarkRow
-              )}
-            />
-            <div
-              {...stylex.props(
-                styles.previewRow,
-                mode === 'light' ? styles.previewLightRow : styles.previewDarkRow
-              )}
-            />
+      {modes.map(mode => {
+        const light = mode === 'light';
+        const rowProps = stylex.props(
+          styles.previewRow,
+          light ? styles.previewLightRow : styles.previewDarkRow
+        );
+        return (
+          <div
+            key={mode}
+            {...stylex.props(
+              styles.previewPage,
+              light ? styles.previewLight : styles.previewDark
+            )}
+          >
+            <div {...stylex.props(styles.previewHeader)} />
+            <div {...stylex.props(styles.previewBody)}>
+              <div
+                {...stylex.props(
+                  styles.previewLine,
+                  light ? styles.previewLightLine : styles.previewDarkLine
+                )}
+              />
+              <div {...rowProps} />
+              <div {...rowProps} />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
