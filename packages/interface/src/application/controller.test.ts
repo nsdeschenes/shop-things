@@ -3,17 +3,10 @@ import type {DatabaseState, DraftProtection} from '@shop-things/contract';
 import {isCancelledError} from '@tanstack/react-query';
 import {expect, test, vi} from 'vitest';
 
+import {deferred} from '../../test/deferred';
 import {createApplication} from './controller';
 import {customerKeys, customerListOptions, deleteCustomerOptions} from './customers';
 import createPreviewClient from './preview';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => {
-    resolve = done;
-  });
-  return {promise, resolve};
-}
 
 function fixture() {
   const client = createPreviewClient();
@@ -237,7 +230,7 @@ test('coalesces queued searches, serializes dispatch and drops prior-session suc
   for (const outcome of [
     {status: 'success', value: 2},
     {status: 'error', error: {code: 'BUSY', message: 'Busy'}},
-  ]) {
+  ] as const) {
     const late = deferred<typeof outcome>();
     const started = deferred<void>();
     const result = f.application.request(
@@ -450,82 +443,6 @@ test('failed status reconciliation keeps customer requests gated until explicit 
   expect(
     (await f.application.request('one', async () => ({status: 'success'}))).status
   ).toBe('success');
-});
-
-test('protected customer replacement permits only its coordinated get and suppresses old-session adoption', async () => {
-  const f = fixture();
-  await f.application.start();
-  const preview = createPreviewClient();
-  const previewState = await preview.database.status();
-  if (previewState.status !== 'success') {
-    throw new Error('Fixture state failed');
-  }
-
-  const created = await preview.customers.create({
-    session: previewState.value.session!,
-    values: {
-      firstName: 'Saved',
-      lastName: '',
-      address: '',
-      city: '',
-      province: '',
-      postalCode: '',
-      phone: '',
-      email: '',
-      stock: 0,
-      balance: '0.00',
-      previousBalance: '0.00',
-      donate: false,
-      hasPickup: false,
-      comments: '',
-    },
-  });
-  if (created.status !== 'success') {
-    throw new Error('Fixture create failed');
-  }
-
-  const read = deferred<Awaited<ReturnType<typeof f.client.customers.get>>>();
-  const started = deferred<void>();
-  f.client.customers.get = () => {
-    started.resolve();
-    return read.promise;
-  };
-
-  const remove = vi.spyOn(f.client.customers, 'delete');
-  let draft = 'Draft';
-  f.application.protection.registerEditor({
-    values: () => ({name: draft}),
-    baseline: () => ({name: 'Saved'}),
-    reset: () => {
-      draft = 'Reset';
-    },
-  });
-  f.client.drafts.confirmDiscard = async () => ({
-    status: 'success',
-    value: {approved: true},
-  });
-  let adopted = false;
-  const replacement = f.application.reloadCustomer(
-    {session: 'one', id: created.value.customer.id},
-    () => {
-      adopted = true;
-    }
-  );
-  await started.promise;
-  expect(f.application.protection.getState().frozen).toBe(true);
-  expect(
-    await f.application.request('one', client =>
-      client.customers.delete({reference: created.value.reference})
-    )
-  ).toMatchObject({status: 'error', error: {code: 'BUSY'}});
-  expect(remove).not.toHaveBeenCalled();
-  f.emit({...f.first, version: 2, session: 'two'});
-  read.resolve({status: 'success', value: created.value});
-  await expect(replacement).rejects.toSatisfy(isCancelledError);
-  expect(adopted).toBe(false);
-  expect(draft).toBe('Draft');
-  expect(f.application.protection.getState().frozen).toBe(false);
-  f.application.dispose();
 });
 
 test('saved file operations gate customer dispatch and retain session while their held result settles', async () => {

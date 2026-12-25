@@ -142,22 +142,27 @@ async function prepareRendererChecks(scenario: string) {
   }
 }
 
-async function preparePackageProof(scenario: string) {
-  const packaged = spawnSync(
+function runAcceptance(flags: string[], failCommand = '') {
+  return spawnSync(
     process.execPath,
-    ['scripts/acceptance.ts', '--package-only'],
+    ['--experimental-strip-types', 'scripts/acceptance.ts', ...flags],
     {
       cwd: directory,
       encoding: 'utf8',
+      timeout: 30000,
       env: {
         ...process.env,
         ACCEPTANCE_REPORT_DIR: reports,
         BUILD_COMMIT_FILE: join(reports, 'shared-build.commit'),
-        FIXTURE_FAIL_COMMAND: '',
         PATH: join(directory, 'bin') + ':' + process.env.PATH,
+        FIXTURE_FAIL_COMMAND: failCommand,
       },
     }
   );
+}
+
+async function preparePackageProof(scenario: string) {
+  const packaged = runAcceptance(['--package-only']);
   expect(packaged.status).toBe(0);
   const filename = join(reports, 'package-acceptance.json');
   const proof = JSON.parse(await readFile(filename, 'utf8'));
@@ -276,34 +281,13 @@ async function runScenario(scenario: string) {
   })
     .filter(([, enabled]) => enabled)
     .map(([flag]) => flag);
-  const result = spawnSync(
-    process.execPath,
-    ['--experimental-strip-types', 'scripts/acceptance.ts', ...flags],
-    {
-      cwd: directory,
-      encoding: 'utf8',
-      timeout: 30000,
-      env: {
-        ...process.env,
-        ACCEPTANCE_REPORT_DIR: reports,
-        BUILD_COMMIT_FILE: join(reports, 'shared-build.commit'),
-        PATH: join(directory, 'bin') + ':' + process.env.PATH,
-        FIXTURE_FAIL_COMMAND: scenario === 'child failure' ? 'build' : '',
-      },
-    }
-  );
+  const result = runAcceptance(flags, scenario === 'child failure' ? 'build' : '');
   const report = JSON.parse(
     await readFile(
       join(reports, packageOnly ? 'package-acceptance.json' : 'acceptance.json'),
       'utf8'
     )
   );
-  return {result, report};
-}
-
-test('acceptance command reports passed with current-run diagnostics', async () => {
-  const {result, report} = await runScenario('passed');
-  const expectedCommands = commands;
   expect(report.schemaVersion).toBe(3);
   expect(report.environment).toMatchObject({
     platform: process.platform,
@@ -314,6 +298,11 @@ test('acceptance command reports passed with current-run diagnostics', async () 
   expect(report.finishedAt).toBeTruthy();
   expect(report).not.toHaveProperty('deferred');
   expect(report).not.toHaveProperty('acceptance');
+  return {result, report};
+}
+
+async function expectSuccess(scenario: string, expectedCommands: string[]) {
+  const {result, report} = await runScenario(scenario);
   expect(result.status).toBe(0);
   expect(report.status).toBe('passed');
   expect(report.commit).toBe(git(['rev-parse', 'HEAD']));
@@ -328,9 +317,40 @@ test('acceptance command reports passed with current-run diagnostics', async () 
     );
   }
 
-  expect(
-    await readFile(join(reports, 'renderer-artifacts/results.json'), 'utf8')
-  ).toContain('expected');
+  if (expectedCommands.includes('renderer')) {
+    expect(
+      await readFile(join(reports, 'renderer-artifacts/results.json'), 'utf8')
+    ).toContain('expected');
+  }
+
+  if (!expectedCommands.includes('source-tests')) {
+    expect(report.sourceChecks).toEqual({
+      origin: 'prior-workflow-job',
+      commands: ['pnpm test --packages-only'],
+      commit: git(['rev-parse', 'HEAD']),
+    });
+    expect(report.sourceTests.contract).toEqual({passed: 1, total: 1, skipped: 0});
+  }
+
+  if (process.platform === 'darwin') {
+    expect(report.shippedBackend.applicable).toBe(false);
+    expect(report.shippedBackend.reason).toContain('Linux release artifact');
+  }
+
+  return report;
+}
+
+async function expectFailure(scenario: string, message: string) {
+  const {result, report} = await runScenario(scenario);
+  expect(result.status).toBe(1);
+  expect(report.status).toBe('failed');
+  expect(report.error.stack).toBeTruthy();
+  expect(report.error.message).toContain(message);
+  return report;
+}
+
+test('acceptance command reports passed with current-run diagnostics', async () => {
+  const report = await expectSuccess('passed', commands);
   expect(
     report.steps.find((step: {name: string}) => step.name === 'source-tests').command
   ).toEqual(['pnpm', 'test', '--packages-only']);
@@ -340,46 +360,15 @@ test('acceptance command reports passed with current-run diagnostics', async () 
 });
 
 test('acceptance command reports reused checks with current-run diagnostics', async () => {
-  const {result, report} = await runScenario('reused checks');
   const expectedCommands = commands.filter(
     name => !['install', 'electron-runtime', 'source-tests'].includes(name)
   );
-  expect(report.schemaVersion).toBe(3);
-  expect(report.environment).toMatchObject({
-    platform: process.platform,
-    architecture: process.arch,
-  });
-  expect(report.environment.target).toBe(expectedTarget);
-  expect(report.finishedAt).toBeTruthy();
-  expect(report).not.toHaveProperty('deferred');
-  expect(report).not.toHaveProperty('acceptance');
-  expect(result.status).toBe(0);
-  expect(report.status).toBe('passed');
-  expect(report.commit).toBe(git(['rev-parse', 'HEAD']));
-  expect(report.cleanBefore && report.cleanAfter).toBe(true);
-  expect(report.steps.map((step: {name: string}) => step.name)).toEqual(expectedCommands);
-  expect(report.sourceTests).not.toHaveProperty('scripts');
-  for (const step of report.steps) {
-    expect(step.status).toBe('passed');
-    expect(step.exitCode).toBe(0);
-    expect(await readFile(join(reports, step.name + '.log'), 'utf8')).toContain(
-      'fixture command:'
-    );
-  }
-
-  expect(
-    await readFile(join(reports, 'renderer-artifacts/results.json'), 'utf8')
-  ).toContain('expected');
-  expect(report.sourceChecks).toEqual({
-    origin: 'prior-workflow-job',
-    commands: ['pnpm test --packages-only'],
-    commit: git(['rev-parse', 'HEAD']),
-  });
-  expect(report.sourceTests.contract).toEqual({passed: 1, total: 1, skipped: 0});
+  const report = await expectSuccess('reused checks', expectedCommands);
+  expect(report).not.toHaveProperty('rendererChecks');
+  expect(report.developmentWatcher.status).toBe('passed');
 });
 
 test('acceptance command reports reused renderer checks with current-run diagnostics', async () => {
-  const {result, report} = await runScenario('reused renderer checks');
   const expectedCommands = commands.filter(
     name =>
       ![
@@ -391,41 +380,13 @@ test('acceptance command reports reused renderer checks with current-run diagnos
         'development-watcher',
       ].includes(name)
   );
-  expect(report.schemaVersion).toBe(3);
-  expect(report.environment).toMatchObject({
-    platform: process.platform,
-    architecture: process.arch,
-  });
-  expect(report.environment.target).toBe(expectedTarget);
-  expect(report.finishedAt).toBeTruthy();
-  expect(report).not.toHaveProperty('deferred');
-  expect(report).not.toHaveProperty('acceptance');
-  expect(result.status).toBe(0);
-  expect(report.status).toBe('passed');
-  expect(report.commit).toBe(git(['rev-parse', 'HEAD']));
-  expect(report.cleanBefore && report.cleanAfter).toBe(true);
-  expect(report.steps.map((step: {name: string}) => step.name)).toEqual(expectedCommands);
-  expect(report.sourceTests).not.toHaveProperty('scripts');
-  for (const step of report.steps) {
-    expect(step.status).toBe('passed');
-    expect(step.exitCode).toBe(0);
-    expect(await readFile(join(reports, step.name + '.log'), 'utf8')).toContain(
-      'fixture command:'
-    );
-  }
-
+  const report = await expectSuccess('reused renderer checks', expectedCommands);
   expect(report.renderer.stats).toEqual({
     expected: 1,
     unexpected: 0,
     skipped: 0,
     flaky: 0,
   });
-  expect(report.sourceChecks).toEqual({
-    origin: 'prior-workflow-job',
-    commands: ['pnpm test --packages-only'],
-    commit: git(['rev-parse', 'HEAD']),
-  });
-  expect(report.sourceTests.contract).toEqual({passed: 1, total: 1, skipped: 0});
   expect(report.rendererChecks).toEqual({
     origin: 'prior-workflow-job',
     commit: git(['rev-parse', 'HEAD']),
@@ -434,20 +395,7 @@ test('acceptance command reports reused renderer checks with current-run diagnos
 });
 
 test('acceptance command reports child failure with current-run diagnostics', async () => {
-  const {result, report} = await runScenario('child failure');
-  expect(report.schemaVersion).toBe(3);
-  expect(report.environment).toMatchObject({
-    platform: process.platform,
-    architecture: process.arch,
-  });
-  expect(report.environment.target).toBe(expectedTarget);
-  expect(report.finishedAt).toBeTruthy();
-  expect(report).not.toHaveProperty('deferred');
-  expect(report).not.toHaveProperty('acceptance');
-  expect(result.status).toBe(1);
-  expect(report.status).toBe('failed');
-  expect(report.error.stack).toBeTruthy();
-  expect(report.error.message).toContain('build failed: 23');
+  const report = await expectFailure('child failure', 'build failed: 23');
   expect(report.steps.at(-1)).toMatchObject({
     name: 'build',
     status: 'failed',
@@ -466,21 +414,8 @@ test.each([
 ])(
   'acceptance command reports $scenario before running any commands',
   async ({scenario, message}) => {
-    const {result, report} = await runScenario(scenario);
-    expect(report.schemaVersion).toBe(3);
-    expect(report.environment).toMatchObject({
-      platform: process.platform,
-      architecture: process.arch,
-    });
-    expect(report.environment.target).toBe(expectedTarget);
-    expect(report.finishedAt).toBeTruthy();
-    expect(report).not.toHaveProperty('deferred');
-    expect(report).not.toHaveProperty('acceptance');
-    expect(result.status).toBe(1);
-    expect(report.status).toBe('failed');
-    expect(report.error.stack).toBeTruthy();
+    const report = await expectFailure(scenario, message);
     expect(report.steps).toEqual([]);
-    expect(report.error.message).toContain(message);
   }
 );
 
@@ -505,33 +440,8 @@ test.each([
 ])(
   'acceptance command reports $scenario with current-run diagnostics',
   async ({scenario, message, steps}) => {
-    const {result, report} = await runScenario(scenario);
-    expect(report.schemaVersion).toBe(3);
-    expect(report.environment).toMatchObject({
-      platform: process.platform,
-      architecture: process.arch,
-    });
-    expect(report.environment.target).toBe(expectedTarget);
-    expect(report.finishedAt).toBeTruthy();
-    expect(report).not.toHaveProperty('deferred');
-    expect(report).not.toHaveProperty('acceptance');
-    expect(result.status).toBe(1);
-    expect(report.status).toBe('failed');
-    expect(report.error.stack).toBeTruthy();
+    const report = await expectFailure(scenario, message);
     expect(report.steps.map((step: {name: string}) => step.name)).toEqual(steps);
-    expect(report.error.message).toContain(message);
-  }
-);
-
-test
-  .runIf(process.platform === 'darwin')
-  .each(['passed', 'reused checks', 'reused renderer checks'])(
-  'acceptance command excludes the Linux shipped backend for %s on macOS',
-  async scenario => {
-    const {result, report} = await runScenario(scenario);
-    expect(result.status).toBe(0);
-    expect(report.shippedBackend.applicable).toBe(false);
-    expect(report.shippedBackend.reason).toContain('Linux release artifact');
   }
 );
 

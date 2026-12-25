@@ -169,16 +169,20 @@ test('strict schemas reject malformed arguments, writes and envelopes', () => {
       .success
   ).toBe(false);
 });
+
+const invalidCustomerNumbers = [
+  null,
+  undefined,
+  0,
+  -1,
+  1.5,
+  Number.MAX_SAFE_INTEGER + 1,
+  '1',
+  '99',
+];
+
 test('saved customer responses require a positive safe integer number', () => {
-  for (const customerNumber of [
-    null,
-    undefined,
-    0,
-    -1,
-    1.5,
-    Number.MAX_SAFE_INTEGER + 1,
-    '1',
-  ]) {
+  for (const customerNumber of invalidCustomerNumbers) {
     expect(
       actions['customers.nextNumber'].result.safeParse({
         status: 'success',
@@ -333,15 +337,7 @@ test('import matches require saved numbers while source and unresolved numbers r
   };
   const group = {id: 'email', reason: 'email', targets: [target]};
   expect(importMatchGroupSchema.safeParse(group).success).toBe(true);
-  for (const customerNumber of [
-    null,
-    undefined,
-    0,
-    -1,
-    1.5,
-    Number.MAX_SAFE_INTEGER + 1,
-    '99',
-  ]) {
+  for (const customerNumber of invalidCustomerNumbers) {
     expect(
       importMatchGroupSchema.safeParse({...group, targets: [{...target, customerNumber}]})
         .success
@@ -622,14 +618,15 @@ test('passive client observers see safe outcomes and actual caught faults once a
   ).toBe(true);
 });
 
+const permitted = {
+  customerNumber: 73021,
+  stock: 9,
+  previousBalance: '-100.00',
+  balance: '134.25',
+  donate: false,
+};
+
 test('customer telemetry retains only the five permitted business fields and rejects malformed values', () => {
-  const permitted = {
-    customerNumber: 73021,
-    stock: 9,
-    previousBalance: '-100.00',
-    balance: '134.25',
-    donate: false,
-  };
   const personal = {
     id: 99,
     hasPickup: true,
@@ -700,13 +697,6 @@ test('customer telemetry retains only the five permitted business fields and rej
 test('client observations project validated customer arguments without exposing personal fields or results', async () => {
   const {bridge} = makeBridge();
   const observations: import('@shop-things/contract/client').ClientObservation[] = [];
-  const permitted = {
-    customerNumber: 73021,
-    stock: 9,
-    previousBalance: '-100.00',
-    balance: '134.25',
-    donate: false,
-  };
   const privateValues = {
     ...values,
     ...permitted,
@@ -838,26 +828,11 @@ test('final log and metric filtering removes private scope values and preserves 
     ],
   };
   sanitizeLogMetricPayload(malformed, 'development', 'renderer');
-  expect(malformed).toEqual({
-    items: [
-      {
-        attributes: {
-          'sentry.environment': {type: 'string', value: 'development'},
-          process: {type: 'string', value: 'renderer'},
-        },
-      },
-      {
-        attributes: {
-          'sentry.environment': {type: 'string', value: 'development'},
-          process: {type: 'string', value: 'renderer'},
-        },
-      },
-      {
-        attributes: {
-          'sentry.environment': {type: 'string', value: 'development'},
-          process: {type: 'string', value: 'renderer'},
-        },
-      },
-    ],
-  });
+  const sanitized = {
+    attributes: {
+      'sentry.environment': {type: 'string', value: 'development'},
+      process: {type: 'string', value: 'renderer'},
+    },
+  };
+  expect(malformed).toEqual({items: [sanitized, sanitized, sanitized]});
 });

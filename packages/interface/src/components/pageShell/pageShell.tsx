@@ -10,7 +10,6 @@ export type PageShellProps = {
   title: string;
   actions?: ReactNode;
   back?: ReactNode;
-  notice?: ReactNode;
   stickyHeader?: boolean;
   children: ReactNode;
 };
@@ -42,13 +41,11 @@ export default function PageShell({
   title,
   actions,
   back,
-  notice,
   stickyHeader = false,
   children,
 }: PageShellProps) {
   return (
     <main {...stylex.props(styles.page)}>
-      {notice}
       {back && <div {...stylex.props(styles.back)}>{back}</div>}
       <header {...stylex.props(styles.header, stickyHeader && styles.sticky)}>
         <h1 {...stylex.props(styles.title)}>{title}</h1>

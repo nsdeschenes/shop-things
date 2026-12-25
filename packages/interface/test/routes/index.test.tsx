@@ -3,6 +3,7 @@ import {expect, test} from 'vitest';
 
 import {createApplication} from '../../src/application/controller';
 import createPreviewClient from '../../src/application/preview';
+import {installDatabaseEmitter} from '../fixtures';
 import renderRoute from '../renderRoute';
 
 test('redirects a ready index to the customer list', async () => {
@@ -25,11 +26,7 @@ test.each(['/customers', '/customers/1', '/customers/new'])(
       status: 'success',
       value: {...ready, available: false, session: null},
     });
-    let emit!: Parameters<typeof client.database.onStateChanged>[0];
-    client.database.onStateChanged = listener => {
-      emit = listener;
-      return () => {};
-    };
+    const emit = installDatabaseEmitter(client);
 
     const application = createApplication('http://localhost/?preview=true', false, {
       client,

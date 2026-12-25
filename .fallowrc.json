@@ -10,7 +10,6 @@
     "acceptance/packagedRenderer.mjs",
     "acceptance/telemetry-client.ts",
     "acceptance/watcherEntry.mjs",
-    "acceptance/watcherIsolation.cjs",
     "acceptance/watcherLauncher.mjs",
     "packages/contract/test/conformance.ts",
     "packages/electron/scripts/buildPreload.mjs",

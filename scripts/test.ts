@@ -4,32 +4,12 @@ import {pnpm, runIfMain} from './workspace.ts';
 
 export async function testAll({includeScripts = true} = {}) {
   await buildAll({interfaceBuild: false});
-  await pnpm([
-    '--filter',
-    '@shop-things/contract',
-    'exec',
-    'tsc',
-    '-p',
-    'tsconfig.test.json',
-  ]);
-  await pnpm([
-    '--filter',
-    '@shop-things/contract',
-    'exec',
-    'vitest',
-    'run',
-    ...testReportArguments('contract-tests'),
-  ]);
   // buildAll and testElectron already check the interface and Electron contracts.
-  await pnpm(['--filter', '@shop-things/db', 'exec', 'tsc', '-p', 'tsconfig.test.json']);
-  await pnpm([
-    '--filter',
-    '@shop-things/db',
-    'exec',
-    'vitest',
-    'run',
-    ...testReportArguments('db-tests'),
-  ]);
+  for (const name of ['contract', 'db']) {
+    const prefix = ['--filter', `@shop-things/${name}`, 'exec'];
+    await pnpm([...prefix, 'tsc', '-p', 'tsconfig.test.json']);
+    await pnpm([...prefix, 'vitest', 'run', ...testReportArguments(`${name}-tests`)]);
+  }
 
   await pnpm(['--filter', '@shop-things/db', 'migrations:check']);
   await testElectron();

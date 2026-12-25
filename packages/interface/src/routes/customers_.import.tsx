@@ -196,10 +196,6 @@ function ImportReview({loaded}: {loaded: Review}) {
     setRefreshError(true);
     const captured = application.captureSession(session);
     try {
-      if (!captured.isCurrent()) {
-        return;
-      }
-
       if (!(await refreshSavedCustomers(application, session)) || !captured.isCurrent()) {
         return;
       }
@@ -211,15 +207,13 @@ function ImportReview({loaded}: {loaded: Review}) {
 
       await navigate({to: '/customers', replace: true});
       if (captured.isCurrent()) {
-        setRefreshError(false);
         application.toasts.success({
           title: `${addedCount} customers added. ${skippedCount} skipped.`,
         });
+        setRefreshError(false);
       }
     } catch {
-      if (captured.isCurrent()) {
-        setRefreshError(true);
-      }
+      // The import is already committed. Leave refresh available for retry.
     } finally {
       refreshingRequest.current = false;
       setRefreshing(false);
@@ -243,10 +237,7 @@ function ImportReview({loaded}: {loaded: Review}) {
 
       if (result.status === 'success') {
         if (result.value.kind === 'changed') {
-          queryClient.setQueryData(
-            ['imports', review.session, review.importId],
-            result.value.review
-          );
+          queryClient.setQueryData(options.queryKey, result.value.review);
           setFeedback(
             'Saved customers changed. Review the updated plan before adding customers.'
           );
@@ -297,10 +288,7 @@ function ImportReview({loaded}: {loaded: Review}) {
       }
 
       if (result.status === 'success') {
-        queryClient.setQueryData(
-          ['imports', review.session, review.importId],
-          result.value
-        );
+        queryClient.setQueryData(options.queryKey, result.value);
       } else if (result.status === 'error') {
         application.toasts.error({title: result.error.message});
       }

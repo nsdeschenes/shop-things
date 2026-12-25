@@ -93,7 +93,7 @@ async function recordBalances() {
           values: {...values, balance: amount},
         })
       );
-      rows.push({amount, expected, stored: saved.customer.balance});
+      rows.push({expected, stored: saved.customer.balance});
     }
 
     return rows;

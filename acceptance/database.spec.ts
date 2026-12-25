@@ -171,6 +171,7 @@ test('database failed candidates preserve settings, active file and existing des
   try {
     const page = await application.firstWindow();
     await page.getByRole('link', {name: 'Database settings'}).click();
+    await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
     const before = await page.evaluate(
       async () => (await Reflect.get(window, 'shopThings').database.status()).value
     );
@@ -182,7 +183,6 @@ test('database failed candidates preserve settings, active file and existing des
         (_electron, path) => Reflect.get(globalThis, 'acceptanceFiles').push({path}),
         path
       );
-      await page.getByRole('link', {name: 'Database settings', exact: true}).click();
       await page.getByRole('button', {name: action, exact: true}).click();
       await expect(page.getByRole('status', {name: 'Loading database'})).toHaveCount(0);
       await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();

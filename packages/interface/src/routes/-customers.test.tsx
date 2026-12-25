@@ -2,6 +2,7 @@ import {screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
 
+import {customerValues} from '../../test/fixtures';
 import renderRoute from '../../test/renderRoute';
 import {createApplication} from '../application/controller';
 import createPreviewClient from '../application/preview';
@@ -19,22 +20,10 @@ test('typing a search skips unchanged directory rows until new results arrive', 
       customer: {
         id: 1,
         customerNumber: 1,
+        ...customerValues({province: 'NS'}),
         get firstName() {
           return readName();
         },
-        lastName: '',
-        address: '',
-        city: '',
-        province: 'NS',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
-        balance: '0.00',
-        previousBalance: '0.00',
-        comments: '',
-        hasPickup: false,
-        donate: false,
       },
     };
     return {status: 'success', value: query ? [] : [record]};

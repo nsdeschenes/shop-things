@@ -1,4 +1,9 @@
-import type {ActionName, DraftRequest} from '@shop-things/contract';
+import type {
+  ActionArguments,
+  ActionName,
+  ActionResults,
+  DraftRequest,
+} from '@shop-things/contract';
 import {customerArgumentAttributes} from '@shop-things/contract/monitoring';
 import {
   actions,
@@ -210,8 +215,47 @@ export function registerIpc(options: IpcOptions): () => void {
     );
   }
 
-  const handlers = service.handlers;
-  const effectHandlers = service.effectHandlers;
+  type BackendName = keyof typeof service.handlers;
+  type NoArgs = {
+    [K in BackendName]: ActionArguments[K] extends undefined ? K : never;
+  }[BackendName];
+  type WithArgs = Exclude<BackendName, NoArgs>;
+  const definitions: {
+    [K in BackendName]: {
+      arguments: Validator<ActionArguments[K]>;
+      result: Validator<ActionResults[K]>;
+    };
+  } = actions;
+  const handlers: {
+    [K in WithArgs]: (args: ActionArguments[K]) => Promise<ActionResults[K]>;
+  } = service.handlers;
+  const effects:
+    | {
+        [K in WithArgs]: (args: ActionArguments[K]) => Effect.Effect<ActionResults[K]>;
+      }
+    | undefined = service.effectHandlers;
+
+  function backend<K extends WithArgs>(name: K) {
+    return () =>
+      registerAction<ActionArguments[K], ActionResults[K]>(
+        name,
+        definitions[name],
+        args => handlers[name](args),
+        effects && (args => effects[name](args))
+      );
+  }
+
+  function noArgs(name: NoArgs) {
+    const {effectHandlers} = service;
+    return () =>
+      registerAction<undefined, ActionResults[NoArgs]>(
+        name,
+        definitions[name],
+        () => service.handlers[name](),
+        effectHandlers && (() => effectHandlers[name]())
+      );
+  }
+
   const registrations: {[K in ActionName]: () => void} = {
     'square.status': () =>
       registerAction('square.status', actions['square.status'], () =>
@@ -240,132 +284,24 @@ export function registerIpc(options: IpcOptions): () => void {
           ? {status: 'success', value: await options.telemetrySettings.save(args)}
           : failed
       ),
-    'imports.commit': () =>
-      registerAction(
-        'imports.commit',
-        actions['imports.commit'],
-        args => handlers['imports.commit'](args),
-        effectHandlers?.['imports.commit']
-      ),
-    'imports.prepare': () =>
-      registerAction(
-        'imports.prepare',
-        actions['imports.prepare'],
-        args => handlers['imports.prepare'](args),
-        effectHandlers?.['imports.prepare']
-      ),
-    'imports.resolve': () =>
-      registerAction(
-        'imports.resolve',
-        actions['imports.resolve'],
-        args => handlers['imports.resolve'](args),
-        effectHandlers?.['imports.resolve']
-      ),
-    'imports.review': () =>
-      registerAction(
-        'imports.review',
-        actions['imports.review'],
-        args => handlers['imports.review'](args),
-        effectHandlers?.['imports.review']
-      ),
-    'customers.list': () =>
-      registerAction(
-        'customers.list',
-        actions['customers.list'],
-        args => handlers['customers.list'](args),
-        effectHandlers?.['customers.list']
-      ),
-    'customers.nextNumber': () =>
-      registerAction(
-        'customers.nextNumber',
-        actions['customers.nextNumber'],
-        args => handlers['customers.nextNumber'](args),
-        effectHandlers?.['customers.nextNumber']
-      ),
-    'customers.get': () =>
-      registerAction(
-        'customers.get',
-        actions['customers.get'],
-        args => handlers['customers.get'](args),
-        effectHandlers?.['customers.get']
-      ),
-    'customers.create': () =>
-      registerAction(
-        'customers.create',
-        actions['customers.create'],
-        args => handlers['customers.create'](args),
-        effectHandlers?.['customers.create']
-      ),
-    'customers.update': () =>
-      registerAction(
-        'customers.update',
-        actions['customers.update'],
-        args => handlers['customers.update'](args),
-        effectHandlers?.['customers.update']
-      ),
-    'customers.delete': () =>
-      registerAction(
-        'customers.delete',
-        actions['customers.delete'],
-        args => handlers['customers.delete'](args),
-        effectHandlers?.['customers.delete']
-      ),
-    'database.status': () =>
-      registerAction(
-        'database.status',
-        actions['database.status'],
-        () => handlers['database.status'](),
-        effectHandlers?.['database.status']
-      ),
-    'database.retry': () =>
-      registerAction(
-        'database.retry',
-        actions['database.retry'],
-        () => handlers['database.retry'](),
-        effectHandlers?.['database.retry']
-      ),
-    'database.create': () =>
-      registerAction(
-        'database.create',
-        actions['database.create'],
-        () => handlers['database.create'](),
-        effectHandlers?.['database.create']
-      ),
-    'database.open': () =>
-      registerAction(
-        'database.open',
-        actions['database.open'],
-        () => handlers['database.open'](),
-        effectHandlers?.['database.open']
-      ),
-    'database.backup': () =>
-      registerAction(
-        'database.backup',
-        actions['database.backup'],
-        args => handlers['database.backup'](args),
-        effectHandlers?.['database.backup']
-      ),
-    'database.restore': () =>
-      registerAction(
-        'database.restore',
-        actions['database.restore'],
-        () => handlers['database.restore'](),
-        effectHandlers?.['database.restore']
-      ),
-    'exports.csv': () =>
-      registerAction(
-        'exports.csv',
-        actions['exports.csv'],
-        args => handlers['exports.csv'](args),
-        effectHandlers?.['exports.csv']
-      ),
-    'drafts.confirmDiscard': () =>
-      registerAction(
-        'drafts.confirmDiscard',
-        actions['drafts.confirmDiscard'],
-        () => handlers['drafts.confirmDiscard'](),
-        effectHandlers?.['drafts.confirmDiscard']
-      ),
+    'imports.commit': backend('imports.commit'),
+    'imports.prepare': backend('imports.prepare'),
+    'imports.resolve': backend('imports.resolve'),
+    'imports.review': backend('imports.review'),
+    'customers.list': backend('customers.list'),
+    'customers.nextNumber': backend('customers.nextNumber'),
+    'customers.get': backend('customers.get'),
+    'customers.create': backend('customers.create'),
+    'customers.update': backend('customers.update'),
+    'customers.delete': backend('customers.delete'),
+    'database.status': noArgs('database.status'),
+    'database.retry': noArgs('database.retry'),
+    'database.create': noArgs('database.create'),
+    'database.open': noArgs('database.open'),
+    'database.backup': backend('database.backup'),
+    'database.restore': noArgs('database.restore'),
+    'exports.csv': backend('exports.csv'),
+    'drafts.confirmDiscard': noArgs('drafts.confirmDiscard'),
   };
   for (const register of Object.values(registrations)) {
     register();
@@ -400,7 +336,6 @@ export function registerIpc(options: IpcOptions): () => void {
     return false;
   }
 
-  listen(controls.stateSubscribe, subscribe);
   handle(controls.stateSubscribe, subscribe);
 
   listen(controls.stateUnsubscribe, (event, ...payloads) => {
@@ -494,7 +429,6 @@ export function registerIpc(options: IpcOptions): () => void {
     return true;
   }
 
-  listen(controls.draftRegister, registerProtection);
   handle(controls.draftRegister, registerProtection);
 
   listen(controls.draftUnregister, (event, ...payloads) => {

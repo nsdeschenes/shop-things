@@ -4,8 +4,8 @@
     "target": "es2023",
     "lib": ["ES2023"],
     "types": ["node"],
-    // StyleX 0.19.1/unplugin 2.3.11 lack Babel/optional bundler types; router needs DOM.
-    // Recheck compatible plugin releases; unplugin 3 exceeds StyleX's peer range. (#143)
+    // StyleX 0.19.1 and unplugin 2.3.11 lacked Babel and optional bundler types.
+    // Recheck those declarations and the router's DOM requirements separately (#143).
     "skipLibCheck": true,
 
     /* Bundler mode */

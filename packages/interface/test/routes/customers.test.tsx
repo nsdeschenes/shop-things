@@ -5,6 +5,8 @@ import {expect, test, vi} from 'vitest';
 import {createApplication} from '../../src/application/controller';
 import {customerKeys} from '../../src/application/customers';
 import createPreviewClient from '../../src/application/preview';
+import {deferred} from '../deferred';
+import {customerValues, installDatabaseEmitter} from '../fixtures';
 import renderRoute from '../renderRoute';
 
 function fixture() {
@@ -13,14 +15,6 @@ function fixture() {
     client,
     application: createApplication('http://localhost/?preview=true', false, {client}),
   };
-}
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => {
-    resolve = done;
-  });
-  return {promise, resolve};
 }
 
 const hasPickupDescription = /Has pickup/;
@@ -315,11 +309,7 @@ test('failed loading after discard approval retains the draft until a successful
 test('an outage retains an admitted draft and its route', async () => {
   const user = userEvent.setup();
   const {client, application} = fixture();
-  let emit!: Parameters<typeof client.database.onStateChanged>[0];
-  client.database.onStateChanged = listener => {
-    emit = listener;
-    return () => {};
-  };
+  const emit = installDatabaseEmitter(client);
 
   const {router} = renderRoute('/customers/new', application);
   const name = await screen.findByRole('textbox', {name: 'First name'});
@@ -342,11 +332,7 @@ test('discarding an unavailable draft completes the redirect to the index', asyn
     status: 'success',
     value: {approved: true},
   });
-  let emit!: Parameters<typeof client.database.onStateChanged>[0];
-  client.database.onStateChanged = listener => {
-    emit = listener;
-    return () => {};
-  };
+  const emit = installDatabaseEmitter(client);
 
   const {router} = renderRoute('/customers/new', application);
   await user.type(await screen.findByRole('textbox', {name: 'First name'}), 'Draft');
@@ -380,22 +366,7 @@ test('pickup filter combines with pending text search and Clear resets all contr
   ] as const) {
     await client.customers.create({
       session,
-      values: {
-        firstName,
-        hasPickup,
-        donate,
-        lastName: '',
-        address: '',
-        city: '',
-        province: 'NS',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
-        balance: '0.00',
-        previousBalance: '0.00',
-        comments: '',
-      },
+      values: customerValues({firstName, hasPickup, donate, province: 'NS'}),
     });
   }
 

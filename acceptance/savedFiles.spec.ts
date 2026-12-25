@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 
 import {listCustomers, openExistingDatabase} from '../packages/db/dist/index.js';
 import launchElectron from './launchElectron.js';
@@ -25,11 +25,7 @@ async function inspect(path: string) {
   }
 }
 
-async function menu(
-  page: Awaited<ReturnType<Awaited<ReturnType<typeof launch>>['firstWindow']>>,
-  name: string
-) {
-  await page.getByRole('link', {name: 'Database settings', exact: true}).click();
+async function clickFileAction(page: Page, name: string) {
   await page.getByRole('button', {name, exact: true}).click();
 }
 
@@ -75,7 +71,7 @@ test('Backup and CSV include every saved row from settings while route and sessi
           Reflect.get(globalThis, 'acceptanceFiles').push({path, hold: true}),
         path
       );
-      await menu(page, name);
+      await clickFileAction(page, name);
       await expect(page.getByRole('status', {name: 'Loading database'})).toBeVisible();
       await expect(page.locator('[aria-busy="true"]')).toHaveAttribute('inert', '');
       await expect
@@ -151,9 +147,10 @@ test('saved-file cancellation, existing destinations, unwritable folders, and BU
   try {
     const page = await application.firstWindow();
     await page.getByRole('link', {name: 'Database settings'}).click();
+    await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
     const route = page.url();
     for (const name of ['Back up database', 'Export all customers']) {
-      await menu(page, name);
+      await clickFileAction(page, name);
       await expect(page.getByRole('status', {name: 'Loading database'})).toHaveCount(0);
       await expect(page.getByRole('alertdialog', {includeHidden: true})).toHaveCount(0);
       const existing = join(
@@ -165,7 +162,7 @@ test('saved-file cancellation, existing destinations, unwritable folders, and BU
         (_electron, path) => Reflect.get(globalThis, 'acceptanceFiles').push({path}),
         existing
       );
-      await menu(page, name);
+      await clickFileAction(page, name);
       await expect(
         page
           .getByRole('alertdialog', {includeHidden: true})
@@ -182,7 +179,7 @@ test('saved-file cancellation, existing destinations, unwritable folders, and BU
         (_electron, path) => Reflect.get(globalThis, 'acceptanceFiles').push({path}),
         join(directory, 'missing', 'output')
       );
-      await menu(page, name);
+      await clickFileAction(page, name);
       await expect(
         page
           .getByRole('alertdialog', {includeHidden: true})
@@ -208,7 +205,7 @@ test('saved-file cancellation, existing destinations, unwritable folders, and BU
           ? 'shop-things:database.backup'
           : 'shop-things:exports.csv'
       );
-      await menu(page, name);
+      await clickFileAction(page, name);
       await expect(
         page
           .getByRole('alertdialog', {includeHidden: true})
@@ -228,13 +225,7 @@ test('saved-file cancellation, existing destinations, unwritable folders, and BU
       await application.evaluate(() => Reflect.get(globalThis, 'acceptanceDialogs'))
     ).toHaveLength(0);
   } finally {
-    await application.evaluate(() => {
-      if (Reflect.get(globalThis, 'acceptancePickerHeld')) {
-        Reflect.get(globalThis, 'acceptanceReleasePicker')();
-      }
-
-      Reflect.set(globalThis, 'acceptanceDiscard', true);
-    });
+    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
     await application.close();
     await rm(directory, {recursive: true, force: true});
   }

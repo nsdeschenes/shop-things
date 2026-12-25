@@ -3,7 +3,7 @@ import {createMemoryHistory, createRouter, RouterProvider} from '@tanstack/react
 import {render} from '@testing-library/react';
 
 import {AppearanceProvider} from '../src/application/appearance';
-import {createApplication} from '../src/application/controller';
+import {type Application, createApplication} from '../src/application/controller';
 import {routeTree} from '../src/routeTree.gen';
 
 export default function renderRoute(
@@ -11,16 +11,27 @@ export default function renderRoute(
   application = createApplication('http://localhost/?preview=true', false)
 ) {
   void application.start();
+  return renderStartedRoute(path, application);
+}
+
+export function renderStartedRoute(
+  path: string,
+  application: Application,
+  routerOptions: {
+    defaultPreload?: 'intent';
+    defaultPreloadStaleTime?: number;
+    defaultPendingMinMs?: number;
+  } = {defaultPreload: 'intent', defaultPreloadStaleTime: 0}
+) {
   const queryClient = application.queryClient;
   const router = createRouter({
     routeTree,
-    defaultPreload: 'intent',
-    defaultPreloadStaleTime: 0,
+    ...routerOptions,
     history: createMemoryHistory({initialEntries: [path]}),
     context: {queryClient, application},
   });
 
-  render(
+  const {unmount} = render(
     <AppearanceProvider initialPreference="system">
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
@@ -28,5 +39,5 @@ export default function renderRoute(
     </AppearanceProvider>
   );
 
-  return {router, application};
+  return {router, application, unmount};
 }

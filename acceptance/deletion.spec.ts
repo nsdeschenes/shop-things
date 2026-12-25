@@ -3,19 +3,23 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test} from '@playwright/test';
 
 import {getCustomer, openExistingDatabase} from '../packages/db/dist/index.js';
+import {
+  confirmDeletion,
+  devEnv,
+  devTest,
+  holdRead,
+  ipcCount,
+  queueCustomerDatabase,
+  releaseRead,
+  seededTest,
+  waitForHeldRead,
+} from './customerTest.js';
 import launchElectron from './launchElectron';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-
-async function confirm(page: Page) {
-  const dialog = page.getByRole('dialog', {name: 'Delete Customer?', exact: true});
-  await expect(dialog).toBeHidden();
-  await page.getByRole('main').getByRole('button', {name: 'Delete customer'}).click();
-  await dialog.getByRole('button', {name: 'Delete customer'}).click();
-}
 
 test('identifying deletion persists and returns to the unfiltered list through actual bundled renderer IPC', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-delete-'));
@@ -38,15 +42,8 @@ test('identifying deletion persists and returns to the unfiltered list through a
     await expect(
       page.getByRole('heading', {name: 'Alpha One', exact: true})
     ).toBeVisible();
-    expect(
-      await application.evaluate(
-        () =>
-          Reflect.get(globalThis, 'acceptanceIpc').filter(
-            (channel: string) => channel === 'shop-things:customers.delete'
-          ).length
-      )
-    ).toBe(0);
-    await confirm(page);
+    expect(await ipcCount(application, 'shop-things:customers.delete')).toBe(0);
+    await confirmDeletion(page);
     await expect(page.getByText('Customer deleted.', {exact: true})).toBeVisible();
     await expect(search).toHaveValue('');
     await expect(page.getByText('2 results', {exact: true})).toBeVisible();
@@ -70,56 +67,35 @@ test('identifying deletion persists and returns to the unfiltered list through a
   }
 });
 
-test('same-session deletion refreshes an active cached list after returning during a held response', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-delete-back-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
-  });
-  try {
-    const page = await application.firstWindow();
+devTest(
+  'same-session deletion refreshes an active cached list after returning during a held response',
+  async ({application, page}) => {
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     const search = page.getByRole('textbox', {name: 'Search customers'});
     await search.fill('Alpha');
     await search.press('Enter');
     await page.getByRole('link', {name: 'Alpha One'}).click();
-    await application.evaluate(() => {
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.delete',
-        hold: true,
-      });
-    });
-    await confirm(page);
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.delete');
+    await holdRead(application, 'shop-things:customers.delete');
+    await confirmDeletion(page);
+    await waitForHeldRead(application, 'shop-things:customers.delete');
     await page.getByRole('link', {name: 'Back to customers'}).click();
     await expect(search).toHaveValue('');
     await expect(page.getByRole('link', {name: 'Alpha One'})).toBeVisible();
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-    });
+    await releaseRead(application);
     await expect(page.getByText('2 results', {exact: true})).toBeVisible();
     await expect(page.getByRole('link', {name: 'Alpha One'})).toHaveCount(0);
     await expect(page.getByText('Customer deleted.', {exact: true})).toHaveCount(0);
     await expect(search).toHaveValue('');
-  } finally {
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
+);
+
+const boundaryTest = seededTest.extend({
+  customerEnv: {...devEnv, SHOP_THINGS_ACCEPTANCE_BOUNDARY: 'true'},
 });
 
-test('real stale revision fails safely and late prior-session deletion cannot navigate the replacement view', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-delete-races-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    SHOP_THINGS_ACCEPTANCE_BOUNDARY: 'true',
-    VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
-  });
-  try {
-    const page = await application.firstWindow();
+boundaryTest(
+  'real stale revision fails safely and late prior-session deletion cannot navigate the replacement view',
+  async ({application, page, profile}) => {
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     await page.getByRole('link', {name: 'Numbered Three'}).click();
     await page.getByRole('button', {name: 'Delete customer'}).click();
@@ -140,7 +116,7 @@ test('real stale revision fails safely and late prior-session deletion cannot na
       });
     });
     expect(changed.status).toBe('success');
-    await confirm(page);
+    await confirmDeletion(page);
     await expect(page.getByRole('alert')).toContainText('Reload before editing');
     await expect(
       page.getByRole('heading', {name: 'Numbered Three', exact: true})
@@ -148,35 +124,14 @@ test('real stale revision fails safely and late prior-session deletion cannot na
     await expect(
       page.getByRole('main').getByRole('button', {name: 'Delete customer'})
     ).toBeDisabled();
-    expect(
-      await application.evaluate(
-        () =>
-          Reflect.get(globalThis, 'acceptanceIpc').filter(
-            (channel: string) => channel === 'shop-things:customers.delete'
-          ).length
-      )
-    ).toBe(1);
+    expect(await ipcCount(application, 'shop-things:customers.delete')).toBe(1);
     await page.getByRole('link', {name: 'Back to customers'}).click();
     await page.getByRole('link', {name: 'Alpha One'}).click();
-    await application.evaluate(() => {
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.delete',
-        hold: true,
-      });
-    });
-    await confirm(page);
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.delete');
+    await holdRead(application, 'shop-things:customers.delete');
+    await confirmDeletion(page);
+    await waitForHeldRead(application, 'shop-things:customers.delete');
     await expect(page.getByRole('button', {name: 'Deleting customer…'})).toBeDisabled();
-    await application.evaluate(
-      ({dialog}, path) => {
-        dialog.showOpenDialog = async () => ({canceled: false, filePaths: [path]});
-      },
-      join(directory, 'customers.sqlite')
-    );
+    await queueCustomerDatabase(application, profile.directory);
     expect(
       (await page.evaluate(() => Reflect.get(window, 'shopThings').database.open()))
         .status
@@ -189,9 +144,7 @@ test('real stale revision fails safely and late prior-session deletion cannot na
     const settings = page.getByRole('heading', {name: 'Database Settings', exact: true});
     await expect(settings).toBeVisible();
     expect(new URL(page.url()).hash).toBe('#/settings/database');
-    await application.evaluate(() => {
-      Reflect.get(globalThis, 'acceptanceReleaseRead')();
-    });
+    await releaseRead(application);
     await expect
       .poll(() =>
         application.evaluate(
@@ -215,14 +168,8 @@ test('real stale revision fails safely and late prior-session deletion cannot na
       page.getByRole('link', {name: 'Numbered Three', exact: true})
     ).toBeVisible();
     await expect(page.getByRole('link', {name: 'Alpha One', exact: true})).toHaveCount(0);
-  } finally {
-    await application.evaluate(() =>
-      Reflect.get(globalThis, 'acceptanceReleaseRead')?.()
-    );
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
 test('Chromium preview cancels identifying deletion then removes the temporary saved customer', async ({
   page,
@@ -251,7 +198,7 @@ test('Chromium preview cancels identifying deletion then removes the temporary s
     page.getByRole('link', {name: 'Temporary Delete', exact: true})
   ).toBeVisible();
   await page.getByRole('link', {name: 'Temporary Delete', exact: true}).click();
-  await confirm(page);
+  await confirmDeletion(page);
   await expect(page.getByText('Customer deleted.', {exact: true})).toBeVisible();
   await expect(search).toHaveValue('');
   await expect(page.getByRole('heading', {name: 'No Customers Yet'})).toBeVisible();

@@ -77,7 +77,7 @@ export function requestOrderlyExit(
   });
 }
 
-export type SupervisorOptions = {
+type SupervisorOptions = {
   version: () => string | Promise<string>;
   stop: () => ExitOutcome | Promise<ExitOutcome>;
   build: () => void | Promise<unknown>;

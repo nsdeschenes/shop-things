@@ -9,6 +9,7 @@ const databaseFilters = [
   {name: 'Shop Things database', extensions: ['sqlite', 'sqlite3', 'db']},
   {name: 'All files', extensions: ['*']},
 ];
+const csvFilters = [{name: 'CSV', extensions: ['csv']}];
 
 export function createNativeDialogs(
   getWindow: () => BrowserWindow | null
@@ -22,11 +23,14 @@ export function createNativeDialogs(
     return window;
   }
 
-  async function chooseExisting(title: string): Promise<string | null> {
+  async function chooseExisting(
+    title: string,
+    filters = databaseFilters
+  ): Promise<string | null> {
     const result = await dialog.showOpenDialog(currentWindow(), {
       title,
       properties: ['openFile'],
-      filters: databaseFilters,
+      filters,
     });
     return result.canceled ? null : result.filePaths[0] || null;
   }
@@ -34,12 +38,12 @@ export function createNativeDialogs(
   async function chooseDestination(
     title: string,
     defaultPath: string,
-    csv = false
+    filters = databaseFilters
   ): Promise<string | null> {
     const result = await dialog.showSaveDialog(currentWindow(), {
       title,
       defaultPath,
-      filters: csv ? [{name: 'CSV', extensions: ['csv']}] : databaseFilters,
+      filters,
     });
     return result.canceled ? null : result.filePath || null;
   }
@@ -48,16 +52,9 @@ export function createNativeDialogs(
     createDatabase: () =>
       chooseDestination('Create customer database', 'customers.sqlite'),
     openDatabase: () => chooseExisting('Open customer database'),
-    importCsv: async () => {
-      const result = await dialog.showOpenDialog(currentWindow(), {
-        title: 'Import customers',
-        properties: ['openFile'],
-        filters: [{name: 'CSV', extensions: ['csv']}],
-      });
-      return result.canceled ? null : result.filePaths[0] || null;
-    },
+    importCsv: () => chooseExisting('Import customers', csvFilters),
     exportCsv: () =>
-      chooseDestination('Export all saved customers', 'customers.csv', true),
+      chooseDestination('Export all saved customers', 'customers.csv', csvFilters),
     backupDatabase: databasePath => {
       const {name, ext} = parse(databasePath);
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');

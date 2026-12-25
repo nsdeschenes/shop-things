@@ -4,6 +4,7 @@ import {expect, test, vi} from 'vitest';
 
 import {createApplication} from '../../src/application/controller';
 import createPreviewClient from '../../src/application/preview';
+import {customerValues} from '../fixtures';
 import renderRoute from '../renderRoute';
 
 const sampleBookingName = /11:00 AM.*Jon Bell/;
@@ -101,22 +102,11 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
 
   const created = await client.customers.create({
     session: database.value.session,
-    values: {
+    values: customerValues({
       firstName: 'Local',
       lastName: 'Customer',
-      address: '',
-      city: '',
-      province: '',
-      postalCode: '',
-      phone: '',
       email: 'customer@example.com',
-      stock: 0,
-      balance: '0.00',
-      previousBalance: '0.00',
-      donate: false,
-      hasPickup: false,
-      comments: '',
-    },
+    }),
   });
   if (created.status !== 'success') {
     throw new Error('Expected a test customer.');

@@ -4,6 +4,7 @@ import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test} from 'vitest';
 
+import {customerValues} from '../../../test/fixtures';
 import renderRoute from '../../../test/renderRoute';
 import {createApplication} from '../../application/controller';
 import {customerKeys} from '../../application/customers';
@@ -34,20 +35,7 @@ async function fixture(remove: Client['customers']['delete'], number = 5) {
     customer: {
       id: 7,
       customerNumber: number,
-      firstName: 'Alex',
-      lastName: 'Smith',
-      address: '',
-      city: '',
-      province: '',
-      postalCode: '',
-      phone: '',
-      email: '',
-      stock: 0,
-      balance: '0.00',
-      previousBalance: '0.00',
-      donate: false,
-      hasPickup: false,
-      comments: '',
+      ...customerValues({firstName: 'Alex', lastName: 'Smith'}),
     },
     reference: {session: status.value.session!, id: 7, revision: 'loaded-revision'},
   };

@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 
+import {accessibilityStyles} from '../../styles/accessibilityStyles';
 import {colors} from '../../styles/colors.stylex';
 
 const spin = stylex.keyframes({
@@ -22,21 +23,13 @@ const styles = stylex.create({
     height: 48,
     width: 48,
   },
-  label: {
-    overflow: 'hidden',
-    clipPath: 'inset(50%)',
-    position: 'absolute',
-    whiteSpace: 'nowrap',
-    height: 1,
-    width: 1,
-  },
 });
 
 export default function LoadingSpinner({label = 'Loading…'}: {label?: string}) {
   return (
     <div role="status" aria-label={label}>
       <span aria-hidden="true" {...stylex.props(styles.spinner)} />
-      <span {...stylex.props(styles.label)}>{label}</span>
+      <span {...stylex.props(accessibilityStyles.visuallyHidden)}>{label}</span>
     </div>
   );
 }

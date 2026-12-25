@@ -5,24 +5,13 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import type {DatabaseState, ShopThingsBridge} from '@shop-things/contract';
 import {createClient, applyNewerDatabaseState} from '@shop-things/contract/client';
-import {defaultTelemetrySampling} from '@shop-things/contract/schemas';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
+
+import {success} from './success.js';
 
 type BackendModule = typeof import('../src/actionService.js');
 type DraftModule = typeof import('../src/draftCoordinator.js');
 type SettingsModule = typeof import('../src/settings.js');
-function success<T>(
-  result:
-    | {status: 'success'; value: T}
-    | {status: 'cancelled'}
-    | {status: 'error'; error: unknown}
-): T {
-  if (result.status !== 'success') {
-    throw new Error(`Expected success: ${JSON.stringify(result)}`);
-  }
-
-  return result.value;
-}
 
 // This journey imports only emitted runtime code. Run prerequisite/main builds before this test.
 test('compiled client and real compiled backend complete the saved-data lifecycle', async () => {
@@ -87,40 +76,24 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     },
   };
   const service = new backend.ActionService(options);
-  let releaseInitial!: () => void;
-  let initialReached!: () => void;
-  const initialGate = new Promise<void>(done => {
-    releaseInitial = done;
-  });
-  const initialStarted = new Promise<void>(done => {
-    initialReached = done;
-  });
+  const {promise: initialGate, resolve: releaseInitial} = Promise.withResolvers<void>();
+  const {promise: initialStarted, resolve: initialReached} =
+    Promise.withResolvers<void>();
   let holdInitial = true;
   let bridgeDeliveries = 0;
+  const unexpectedCall = vi.fn(async (): Promise<never> => {
+    throw new Error('Unexpected Square or telemetry call');
+  });
   function bridgeFor(
     target: InstanceType<BackendModule['ActionService']>
   ): ShopThingsBridge {
     return {
       square: {
-        status: async () => ({status: 'success', value: {configured: false}}),
-        save: async () => ({status: 'cancelled'}),
-        listAppointments: async () => ({status: 'cancelled'}),
+        status: unexpectedCall,
+        save: unexpectedCall,
+        listAppointments: unexpectedCall,
       },
-      telemetry: {
-        status: async () => ({
-          status: 'success',
-          value: {
-            environment: 'development',
-            savedDsn: null,
-            activeDsn: null,
-            savedSampling: {...defaultTelemetrySampling},
-            activeSampling: {...defaultTelemetrySampling},
-            activeEnabled: false,
-            restartRequired: false,
-          },
-        }),
-        save: async () => ({status: 'cancelled'}),
-      },
+      telemetry: {status: unexpectedCall, save: unexpectedCall},
       customers: {
         list: target.handlers['customers.list'],
         nextNumber: target.handlers['customers.nextNumber'],
@@ -385,6 +358,7 @@ test('compiled client and real compiled backend complete the saved-data lifecycl
     expect(service.status().version).toBeGreaterThan(version);
     expect(bridgeDeliveries).toBe(eventCount);
     expect(events).toHaveLength(eventCount);
+    expect(unexpectedCall).not.toHaveBeenCalled();
   } finally {
     releaseInitial();
     unsubscribe();

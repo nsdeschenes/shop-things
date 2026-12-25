@@ -14,7 +14,7 @@ import {darkTheme, lightTheme} from '../styles/themes';
 
 export type AppearancePreference = 'light' | 'dark' | 'system';
 
-export interface AppearanceContext {
+interface AppearanceContext {
   preference: AppearancePreference;
   setPreference: (preference: AppearancePreference) => void;
 }
@@ -69,7 +69,6 @@ export function AppearanceProvider({
 
   const selectPreference = useCallback((next: AppearancePreference) => {
     setPreference(next);
-    applyAppearance(next);
     try {
       window.localStorage.setItem(storageKey, next);
     } catch {}

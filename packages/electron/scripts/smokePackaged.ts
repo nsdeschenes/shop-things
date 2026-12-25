@@ -264,7 +264,6 @@ try {
     pendingRestored: join(directory, 'pending-restored.db'),
   };
 
-  const createPath: string | null = paths.working;
   let openPath: string | null = null;
   let restoreSource: string | null = paths.backup;
   let restoreDestination: string | null = paths.restored;
@@ -297,7 +296,7 @@ try {
       settings,
       drafts,
       dialogs: {
-        createDatabase: async () => createPath,
+        createDatabase: async () => paths.working,
         openDatabase: async () => openPath,
         importCsv: async () => null,
         exportCsv: async () => paths.csv,
@@ -481,7 +480,6 @@ try {
   );
   // Cancelled and invalid candidates preserve the current session and its references.
   const before = service.status();
-  openPath = null;
   assert.equal((await service.handlers['database.open']()).status, 'cancelled');
   assert.deepEqual(service.status(), before);
   openPath = join(directory, 'unrelated.db');
@@ -611,7 +609,6 @@ try {
   assert.equal(await digest(paths.pending), pendingHash);
   assert.equal(handles.size, 0);
   phases.push('shipped-pending-migration/source-preserving-migrating-restore');
-  // Inspect bundled preload and its esbuild manifest without attaching or executing it.
   const preloadPath = join(archive, 'dist/preload.cjs');
   const preload = await readFile(preloadPath, 'utf8');
   assert.ok(preload.length > 1000);

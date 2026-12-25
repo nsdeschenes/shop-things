@@ -457,7 +457,7 @@ const appMetricAttributes = new Set<string>([
   'process',
 ]);
 
-function readMetricAttributeValues(attributes: object): Record<string, unknown> {
+export function readEnvelopeAttributeValues(attributes: object): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const [key, attribute] of Object.entries(attributes)) {
     if (isMetadataRecord(attribute) && 'value' in attribute) {
@@ -468,7 +468,7 @@ function readMetricAttributeValues(attributes: object): Record<string, unknown> 
   return values;
 }
 
-function metricAttributeType(value: unknown): string {
+export function envelopeAttributeType(value: unknown): string {
   if (typeof value !== 'number') {
     return typeof value;
   }
@@ -497,7 +497,7 @@ export function sanitizeLogMetricPayload(
 
     const original = item.attributes;
     const attributes: object = isMetadataRecord(original) ? original : {};
-    const values = readMetricAttributeValues(attributes);
+    const values = readEnvelopeAttributeValues(attributes);
     scrubPrivateAttributes(values);
 
     item.attributes = Object.fromEntries(
@@ -505,7 +505,7 @@ export function sanitizeLogMetricPayload(
         ([key, value]) => [
           key,
           appMetricAttributes.has(key)
-            ? {type: metricAttributeType(value), value}
+            ? {type: envelopeAttributeType(value), value}
             : {...Reflect.get(attributes, key), value},
         ]
       )

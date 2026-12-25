@@ -32,6 +32,7 @@ import {
 import useDraftProtection from '../../application/useDraftProtection';
 import customerFormOptions from '../../forms/customerFormOptions';
 import useAppForm from '../../forms/useAppForm';
+import {accessibilityStyles} from '../../styles/accessibilityStyles';
 import {breakpoints} from '../../styles/breakpoints.stylex';
 import {colors} from '../../styles/colors.stylex';
 import {controls} from '../../styles/controls.stylex';
@@ -105,14 +106,6 @@ const styles = stylex.create({
   fieldHelp: {marginTop: 0},
   actions: {gap: spacing.space10, display: 'flex', flexWrap: 'wrap'},
   backIcon: {height: 16, width: 16},
-  saveStatus: {
-    overflow: 'hidden',
-    clipPath: 'inset(50%)',
-    position: 'absolute',
-    whiteSpace: 'nowrap',
-    height: 1,
-    width: 1,
-  },
 });
 
 function focusInvalidField() {
@@ -131,15 +124,9 @@ export type CustomerFormProps = {
   application: Application;
   session: string;
   initialRecord?: CustomerRecord;
-  onSaved?: () => void;
 };
 
-function useCustomerDraft({
-  application,
-  session,
-  initialRecord,
-  onSaved,
-}: CustomerFormProps) {
+function useCustomerDraft({application, session, initialRecord}: CustomerFormProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const create = useMutation(createCustomerOptions(application, session));
@@ -154,9 +141,7 @@ function useCustomerDraft({
   );
   const draftRef = useRef({
     baseline: defaults,
-    saved: initialRecord
-      ? structuredClone(initialRecord)
-      : (null as CustomerRecord | null),
+    saved: initialRecord ?? null,
     submitting: false,
   });
   function reportSaveFailure(failure: unknown, submitted: typeof defaults) {
@@ -264,7 +249,6 @@ function useCustomerDraft({
           captured.isCurrent()
         ) {
           application.protection.navigateAfterSave(() => {
-            onSaved?.();
             application.toasts.success({title: 'Customer saved'});
             void navigate({to: '/customers'});
           });
@@ -612,7 +596,7 @@ function CustomerDraftFeedback({
   return (
     <>
       {pending && (
-        <p role="status" {...stylex.props(styles.saveStatus)}>
+        <p role="status" {...stylex.props(accessibilityStyles.visuallyHidden)}>
           Saving customer…
         </p>
       )}
@@ -777,7 +761,6 @@ function CustomerFormActions({
           busy={pending}
           onStale={() => setBlocked('stale')}
           onMissing={() => setBlocked('deleted')}
-          showReload={false}
           onDeleted={onDeleted}
         />
       )}

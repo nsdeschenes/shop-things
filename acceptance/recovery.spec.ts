@@ -1,35 +1,23 @@
-import {mkdtemp, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-
 import {expect, test} from '@playwright/test';
 
-import launchElectron from './launchElectron';
+import {
+  confirmDeletion,
+  deleteCustomerExternally,
+  holdRead,
+  releaseRead,
+  seededTest,
+  updateCustomerExternally,
+  waitForHeldRead,
+} from './customerTest.js';
 
-test('real IPC header refresh rejects dirty drafts, fails, freezes, then adopts a fresh reference; deleted drafts remain copyable', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-recovery-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'real IPC header refresh rejects dirty drafts, fails, freezes, then adopts a fresh reference; deleted drafts remain copyable',
+  async ({application, page}) => {
     await page.getByRole('link', {name: 'Alpha One'}).click();
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
     const name = page.getByRole('textbox', {name: 'First name'});
     await name.fill('Retained draft');
-    expect(
-      await page.evaluate(async () => {
-        const client = Reflect.get(window, 'shopThings');
-        const state = await client.database.status();
-        const record = await client.customers.get({session: state.value.session, id: 2});
-        return (
-          await client.customers.update({
-            reference: record.value.reference,
-            changes: {firstName: 'External'},
-          })
-        ).status;
-      })
-    ).toBe('success');
+    await updateCustomerExternally(page);
     await page.getByRole('textbox', {name: 'Phone'}).fill('9025551234');
     await page.getByRole('textbox', {name: 'Phone'}).press('Tab');
     await page.getByRole('button', {name: 'Save'}).click();
@@ -62,20 +50,11 @@ test('real IPC header refresh rejects dirty drafts, fails, freezes, then adopts 
     ).toContainText('Reload read failed');
     await expect(name).toHaveValue('Alpha');
     await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
-    await application.evaluate(() =>
-      Reflect.set(globalThis, 'acceptanceFault', {
-        channel: 'shop-things:customers.get',
-        hold: true,
-      })
-    );
+    await holdRead(application, 'shop-things:customers.get');
     await reload.click();
-    await expect
-      .poll(() =>
-        application.evaluate(() => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel)
-      )
-      .toBe('shop-things:customers.get');
+    await waitForHeldRead(application, 'shop-things:customers.get');
     await expect(name).toBeDisabled();
-    await application.evaluate(() => Reflect.get(globalThis, 'acceptanceReleaseRead')());
+    await releaseRead(application);
     await expect(name).toHaveValue('External');
     await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
     await name.fill('Fresh reference');
@@ -91,15 +70,7 @@ test('real IPC header refresh rejects dirty drafts, fails, freezes, then adopts 
     ).toBeVisible();
     await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
     await name.fill('Copy this draft');
-    expect(
-      await page.evaluate(async () => {
-        const client = Reflect.get(window, 'shopThings');
-        const state = await client.database.status();
-        const record = await client.customers.get({session: state.value.session, id: 2});
-        return (await client.customers.delete({reference: record.value.reference}))
-          .status;
-      })
-    ).toBe('success');
+    await deleteCustomerExternally(page);
     await page.getByRole('button', {name: 'Save'}).click();
     await expect(page.getByRole('heading', {name: 'Customer Not Found'})).toBeVisible();
     await expect(name).toHaveValue('Copy this draft');
@@ -116,22 +87,19 @@ test('real IPC header refresh rejects dirty drafts, fails, freezes, then adopts 
     await expect(
       page.getByRole('link', {name: 'Fresh reference One', exact: true})
     ).toHaveCount(0);
-  } finally {
-    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
-test('unavailable real database retains mounted draft across cancelled and failed Retry, clears only committed new session', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-unavailable-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
+const recoveryTest = seededTest.extend({
+  customerEnv: {
     SHOP_THINGS_ACCEPTANCE_RECOVERY: 'true',
     SHOP_THINGS_ACCEPTANCE_BOUNDARY: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+  },
+});
+
+recoveryTest(
+  'unavailable real database retains mounted draft across cancelled and failed Retry, clears only committed new session',
+  async ({application, page}) => {
     const search = page.getByRole('textbox', {name: 'Search customers'});
     await search.fill('Alpha');
     await search.press('Enter');
@@ -223,12 +191,8 @@ test('unavailable real database retains mounted draft across cancelled and faile
     await expect(page.getByRole('link', {name: 'Alpha One'})).toBeVisible();
     await expect(name).toHaveCount(0);
     expect(new URL(page.url()).hash).toBe('#/customers');
-  } finally {
-    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);
 
 test('Chromium preview header refresh disables dirty drafts and preserves canonical saved text', async ({
   page,
@@ -251,35 +215,15 @@ test('Chromium preview header refresh disables dirty drafts and preserves canoni
   await expect(page.getByRole('heading', {name: 'Customers', exact: true})).toBeVisible();
 });
 
-test('real IPC stale Delete stays blocked until fresh reload and deleted selection becomes not found', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-delete-recovery-'));
-  const application = await launchElectron(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  try {
-    const page = await application.firstWindow();
+seededTest(
+  'real IPC stale Delete stays blocked until fresh reload and deleted selection becomes not found',
+  async ({page}) => {
     await page.getByRole('link', {name: 'Alpha One'}).click();
     await expect(
       page.getByRole('heading', {name: 'Alpha One', exact: true})
     ).toBeVisible();
-    expect(
-      await page.evaluate(async () => {
-        const client = Reflect.get(window, 'shopThings');
-        const state = await client.database.status();
-        const record = await client.customers.get({session: state.value.session, id: 2});
-        return (
-          await client.customers.update({
-            reference: record.value.reference,
-            changes: {firstName: 'External'},
-          })
-        ).status;
-      })
-    ).toBe('success');
-    await page.getByRole('button', {name: 'Delete customer', exact: true}).click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', {name: 'Delete customer', exact: true})
-      .click();
+    await updateCustomerExternally(page);
+    await confirmDeletion(page);
     await expect(
       page.getByText(
         'The saved customer changed. Discard your edits, then refresh before saving again.'
@@ -298,26 +242,11 @@ test('real IPC stale Delete stays blocked until fresh reload and deleted selecti
     await expect(
       page.getByRole('button', {name: 'Delete customer', exact: true})
     ).toBeEnabled();
-    expect(
-      await page.evaluate(async () => {
-        const client = Reflect.get(window, 'shopThings');
-        const state = await client.database.status();
-        const record = await client.customers.get({session: state.value.session, id: 2});
-        return (await client.customers.delete({reference: record.value.reference}))
-          .status;
-      })
-    ).toBe('success');
-    await page.getByRole('button', {name: 'Delete customer', exact: true}).click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', {name: 'Delete customer', exact: true})
-      .click();
+    await deleteCustomerExternally(page);
+    await confirmDeletion(page);
     await expect(page.getByRole('heading', {name: 'Customer Not Found'})).toBeVisible();
     await expect(
       page.getByRole('button', {name: 'Delete customer', exact: true})
     ).toHaveCount(0);
-  } finally {
-    await application.close();
-    await rm(directory, {recursive: true, force: true});
   }
-});
+);

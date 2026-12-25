@@ -1,5 +1,6 @@
 import {expect, test} from 'vitest';
 
+import {customerValues} from '../../test/fixtures';
 import createPreviewClient from './preview';
 
 test('temporary canonical records normalize decimal strings and retain opaque revision checks', async () => {
@@ -10,22 +11,11 @@ test('temporary canonical records normalize decimal strings and retain opaque re
   }
 
   const session = status.value.session;
-  const values = {
+  const values = customerValues({
     firstName: 'Temporary',
-    lastName: '',
-    address: '',
-    city: '',
-    province: '',
-    postalCode: '',
-    phone: '',
-    email: '',
-    stock: 0,
     balance: '-0001.2',
     previousBalance: '000.0',
-    donate: false,
-    hasPickup: false,
-    comments: '',
-  };
+  });
   const created = await client.customers.create({session, values});
   expect(created).toMatchObject({
     status: 'success',
@@ -99,22 +89,7 @@ async function previewNames(names: string[]) {
   for (const firstName of names) {
     await client.customers.create({
       session,
-      values: {
-        firstName,
-        lastName: '',
-        address: '',
-        city: '',
-        province: '',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
-        balance: '0.00',
-        previousBalance: '0.00',
-        donate: false,
-        hasPickup: false,
-        comments: '',
-      },
+      values: customerValues({firstName}),
     });
   }
 
@@ -185,22 +160,7 @@ test('preview rejects invalid and duplicate number edits without changing saved 
   }
 
   const session = state.value.session;
-  const values = {
-    firstName: 'Numbered',
-    lastName: '',
-    address: '',
-    city: '',
-    province: '',
-    postalCode: '',
-    phone: '',
-    email: '',
-    stock: 0,
-    balance: '0.00',
-    previousBalance: '0.00',
-    donate: false,
-    hasPickup: false,
-    comments: '',
-  };
+  const values = customerValues({firstName: 'Numbered'});
   const first = await client.customers.create({session, values});
   const second = await client.customers.create({session, values});
   if (first.status !== 'success' || second.status !== 'success') {

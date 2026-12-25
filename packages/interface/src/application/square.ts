@@ -20,6 +20,5 @@ export function squareStatusOptions(application: Application) {
       );
     },
     staleTime: 30_000,
-    retry: false,
   });
 }

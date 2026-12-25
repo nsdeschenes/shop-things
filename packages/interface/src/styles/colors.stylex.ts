@@ -35,10 +35,6 @@ export const colors = stylex.defineVars({
     default: lightPalette.warningText,
     '@media (prefers-color-scheme: dark)': darkPalette.warningText,
   },
-  noticeText: {
-    default: lightPalette.noticeText,
-    '@media (prefers-color-scheme: dark)': darkPalette.noticeText,
-  },
   placeholder: {
     default: lightPalette.placeholder,
     '@media (prefers-color-scheme: dark)': darkPalette.placeholder,

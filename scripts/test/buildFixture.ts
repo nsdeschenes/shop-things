@@ -35,18 +35,18 @@ type Entry = {path: string; stamp: string; mode: number} & (
   | {kind: 'file'; bytes: Buffer}
   | {kind: 'link'; target: string}
 );
-export type CommandResult = {stdout: string; stderr: string};
-export type CommandOptions = {cwd?: string};
+type CommandResult = {stdout: string; stderr: string};
+type CommandOptions = {cwd?: string};
 export type BuildFixture = {
   path: (path: string) => string;
-  pnpm: (args: readonly string[], options?: CommandOptions) => Promise<CommandResult>;
+  pnpm: (args: readonly string[]) => Promise<CommandResult>;
   nodeFile: (
     file: string,
     args?: readonly string[],
     options?: CommandOptions
   ) => Promise<CommandResult>;
 };
-export type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
+type FixtureOptions = {sourceRoot?: string; signal?: AbortSignal};
 type FixtureCommand = (
   executable: string,
   args: readonly string[],
@@ -633,7 +633,8 @@ export async function withBuildFixture<T>(
     return completion;
   }
 
-  function pnpm(args: readonly string[], cwd = root) {
+  function pnpm(args: readonly string[]) {
+    const cwd = privatePath(root, '.');
     const entry = process.env.npm_execpath;
     return entry && javascriptExtension.test(entry)
       ? command(runtime, [entry, ...args], cwd)
@@ -675,9 +676,7 @@ export async function withBuildFixture<T>(
           checkAdmission();
           return privatePath(root, name);
         },
-        pnpm(args, settings) {
-          return pnpm(args, privatePath(root, settings?.cwd ?? '.'));
-        },
+        pnpm,
         nodeFile(file, args = [], settings) {
           return command(
             runtime,
@@ -729,7 +728,6 @@ export async function withBuildFixture<T>(
       }
     );
   } finally {
-    admission = false;
     options.signal?.removeEventListener('abort', cancel);
     process.removeListener('SIGTERM', terminate);
   }

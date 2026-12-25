@@ -1,7 +1,6 @@
 import {prepare} from './prepare.ts';
 import {runCommand} from './processes.ts';
-import {electronRoot} from './workspace.ts';
-import {runIfMain} from './workspace.ts';
+import {electronRoot, runIfMain} from './workspace.ts';
 
 await runIfMain(import.meta.url, async () => {
   await prepare();

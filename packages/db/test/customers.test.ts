@@ -319,32 +319,59 @@ test('a backup preserves apostrophes in the directory and filename and never ove
 
 test.each([
   {
+    name: 'a newer migration',
+    statements: [
+      "insert into __drizzle_migrations (name, hash, created_at) values ('20990101000000_future', 'future', 9999999999999)",
+    ],
+  },
+  {
+    name: 'a missing uniqueness index',
+    statements: ['drop index customers_customer_number_unique'],
+  },
+  {
+    name: 'a duplicate migration',
+    statements: [
+      'insert into __drizzle_migrations (name,hash,created_at) select name,hash,created_at from __drizzle_migrations where id = 1',
+    ],
+  },
+  {
     name: 'a partial uniqueness index',
-    drop: 'DROP INDEX customers_customer_number_unique',
-    replace:
+    statements: [
+      'DROP INDEX customers_customer_number_unique',
       'CREATE UNIQUE INDEX customers_customer_number_unique ON customers(customerNumber) WHERE stock > 0',
+    ],
   },
   {
     name: 'a revision trigger limited to email changes',
-    drop: 'DROP TRIGGER customers_revision',
-    replace: `CREATE TRIGGER customers_revision AFTER UPDATE OF email ON customers
+    statements: [
+      'DROP TRIGGER customers_revision',
+      `CREATE TRIGGER customers_revision AFTER UPDATE OF email ON customers
       WHEN NEW.revision = OLD.revision
       BEGIN UPDATE customers SET revision = OLD.revision + 1 WHERE id = NEW.id; END`,
+    ],
   },
-])('recognition rejects $name', async ({drop, replace}) => {
+])('recognition rejects $name', async ({statements}) => {
   await fixture(async ({db}, _path, directory) => {
-    await db.run(drop);
-    await db.run(replace);
     const copy = join(directory, 'altered.db');
     await backupDatabase(db, copy);
+    const altered = openDatabase(copy);
+    try {
+      for (const statement of statements) {
+        await altered.db.run(statement);
+      }
+    } finally {
+      await altered.close();
+    }
+
     await expect(openExistingDatabase(copy, {migrationsFolder})).rejects.toMatchObject({
       code: 'UNSUPPORTED_DATABASE',
+      message: expect.stringMatching(unsupportedError),
     });
   });
 });
 
-test('recognition rejects missing, unrelated, newer and read-only files and migrates recognized pending schema', async () => {
-  await fixture(async (_handle, path, directory) => {
+test('recognition rejects missing, unrelated and read-only files and migrates recognized pending schema', async () => {
+  await fixture(async ({db}, path, directory) => {
     await expect(
       openExistingDatabase(join(directory, 'missing.db'), {migrationsFolder})
     ).rejects.toThrow(missingFileError);
@@ -360,38 +387,8 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
       unsupportedError
     );
 
-    const newerPath = join(directory, 'newer.db');
-    await backupDatabase(_handle.db, newerPath);
-    const newer = openDatabase(newerPath);
-    await newer.db.run(
-      "insert into __drizzle_migrations (name, hash, created_at) values ('20990101000000_future', 'future', 9999999999999)"
-    );
-    await newer.close();
-    await expect(openExistingDatabase(newerPath, {migrationsFolder})).rejects.toThrow(
-      unsupportedError
-    );
-    const invalidIndexPath = join(directory, 'invalid-index.db');
-    await backupDatabase(_handle.db, invalidIndexPath);
-    const invalidIndex = openDatabase(invalidIndexPath);
-    await invalidIndex.db.run('drop index customers_customer_number_unique');
-    await invalidIndex.close();
-    await expect(
-      openExistingDatabase(invalidIndexPath, {migrationsFolder})
-    ).rejects.toThrow(unsupportedError);
-
-    const duplicatePath = join(directory, 'duplicate-history.db');
-    await backupDatabase(_handle.db, duplicatePath);
-    const duplicate = openDatabase(duplicatePath);
-    await duplicate.db.run(
-      'insert into __drizzle_migrations (name,hash,created_at) select name,hash,created_at from __drizzle_migrations where id = 1'
-    );
-    await duplicate.close();
-    await expect(openExistingDatabase(duplicatePath, {migrationsFolder})).rejects.toThrow(
-      unsupportedError
-    );
-
     const readonlyPath = join(directory, 'readonly.db');
-    await backupDatabase(_handle.db, readonlyPath);
+    await backupDatabase(db, readonlyPath);
     await chmod(readonlyPath, 0o444);
     await expect(openExistingDatabase(readonlyPath, {migrationsFolder})).rejects.toThrow(
       readonlyError

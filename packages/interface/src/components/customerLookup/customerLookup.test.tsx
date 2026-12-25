@@ -1,9 +1,10 @@
 import {Toast} from '@base-ui/react/toast';
-import type {DatabaseState} from '@shop-things/contract';
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
 
+import {deferred} from '../../../test/deferred';
+import {customerValues, installDatabaseEmitter} from '../../../test/fixtures';
 import renderRoute from '../../../test/renderRoute';
 import {createApplication} from '../../application/controller';
 import {customerListOptions} from '../../application/customers';
@@ -13,11 +14,7 @@ import Toasts from '../toasts/toasts';
 async function fixture() {
   const user = userEvent.setup();
   const client = createPreviewClient();
-  let emit!: (state: DatabaseState) => void;
-  client.database.onStateChanged = listener => {
-    emit = listener;
-    return () => {};
-  };
+  const emit = installDatabaseEmitter(client);
 
   const toastManager = Toast.createToastManager();
   const application = createApplication('http://localhost/?preview=true', false, {
@@ -36,22 +33,7 @@ async function fixture() {
   async function create(firstName: string) {
     const result = await client.customers.create({
       session,
-      values: {
-        firstName,
-        lastName: '',
-        address: '',
-        city: '',
-        province: '',
-        postalCode: '',
-        phone: '',
-        email: '',
-        stock: 0,
-        balance: '0.00',
-        previousBalance: '0.00',
-        donate: false,
-        hasPickup: false,
-        comments: '',
-      },
+      values: customerValues({firstName}),
     });
     if (result.status !== 'success') {
       throw new Error('Could not create fixture customer');
@@ -94,7 +76,7 @@ async function fixture() {
     client,
     application,
     router,
-    emit: (state: DatabaseState) => emit(state),
+    emit,
     record: updated.value,
     input,
     notifications,
@@ -182,10 +164,7 @@ test.each(['missing', 'error'])(
     const {user, input, router, client, notifications, expectNotification} =
       await fixture();
     const list = client.customers.list;
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const {promise: held, resolve: release} = deferred<void>();
     client.customers.list = async args => {
       await held;
       return outcome === 'missing'
@@ -271,14 +250,8 @@ test('changing an identical in-flight list search does not cancel header lookup'
   const {user, input, router, client, application} = await fixture();
   const session = application.getState().database!.session!;
   const list = client.customers.list;
-  let release!: () => void;
-  let started!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const reading = new Promise<void>(resolve => {
-    started = resolve;
-  });
+  const {promise: held, resolve: release} = deferred<void>();
+  const {promise: reading, resolve: started} = deferred<void>();
   let firstRead = true;
   client.customers.list = async args => {
     if (args.query === '42' && firstRead) {
@@ -318,10 +291,7 @@ test('a pending lookup disables repeat submission and cannot navigate after data
     expectNotification,
   } = await fixture();
   const list = client.customers.list;
-  let release!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const {promise: held, resolve: release} = deferred<void>();
   client.customers.list = async args => {
     const result = await list(args);
     await held;

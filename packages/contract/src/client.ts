@@ -34,78 +34,8 @@ export type ClientObservation = Readonly<{
 }>;
 export type ClientObserver = (observation: ClientObservation) => void;
 
-function validatedCall<
-  A,
-  R extends z.ZodType<{
-    status: 'success' | 'cancelled' | 'error';
-    error?: {code: ErrorCode};
-  }>,
->(
-  definition: {arguments: z.ZodType<A>; result: R},
-  call: (args: A) => Promise<unknown>,
-  action: ActionName,
-  observer?: ClientObserver
-) {
-  return (args: A): Promise<z.output<R>> =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const started = performance.now();
-        const parsed = definition.arguments.safeParse(args);
-        let attributes: ClientObservation['attributes'] = {};
-        let fault: ClientObservation['fault'];
-        let result: z.output<R>;
-        if (!parsed.success) {
-          result = definition.result.parse({
-            status: 'error',
-            error: {code: 'VALIDATION', message: 'Invalid request arguments.'},
-          });
-        } else {
-          attributes = Object.freeze(customerArgumentAttributes(action, parsed.data));
-          const response = yield* Effect.result(
-            Effect.tryPromise({
-              try: () => call(parsed.data),
-              catch: (error): NonNullable<ClientObservation['fault']> => ({
-                kind: 'transport',
-                error,
-              }),
-            }).pipe(
-              Effect.flatMap(payload =>
-                Effect.try({
-                  try: () => definition.result.safeParse(payload),
-                  catch: (error): NonNullable<ClientObservation['fault']> => ({
-                    kind: 'transport',
-                    error,
-                  }),
-                })
-              ),
-              Effect.flatMap(decoded =>
-                decoded.success
-                  ? Effect.succeed(decoded.data)
-                  : Effect.fail({kind: 'invalid-result'} as const)
-              )
-            )
-          );
-          if (Result.isFailure(response)) {
-            fault = response.failure;
-            result = definition.result.parse(internalError);
-          } else {
-            result = response.success;
-          }
-        }
-
-        yield* Effect.try(() =>
-          observer?.({
-            action,
-            durationMs: performance.now() - started,
-            outcome: result.status,
-            attributes,
-            ...(result.error ? {errorCode: result.error.code} : {}),
-            ...(fault ? {fault} : {}),
-          })
-        ).pipe(Effect.ignore);
-        return result;
-      })
-    );
+function transportFault(error: unknown): NonNullable<ClientObservation['fault']> {
+  return {kind: 'transport', error};
 }
 
 export function createClient(
@@ -119,11 +49,64 @@ export function createClient(
       error?: {code: ErrorCode};
     }>,
   >(
-    name: ActionName,
+    action: ActionName,
     definition: {arguments: z.ZodType<A>; result: R},
     call: (args: A) => Promise<unknown>
   ) {
-    return validatedCall(definition, call, name, observer);
+    return (args: A): Promise<z.output<R>> =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const started = performance.now();
+          const parsed = definition.arguments.safeParse(args);
+          let attributes: ClientObservation['attributes'] = {};
+          let fault: ClientObservation['fault'];
+          let result: z.output<R>;
+          if (!parsed.success) {
+            result = definition.result.parse({
+              status: 'error',
+              error: {code: 'VALIDATION', message: 'Invalid request arguments.'},
+            });
+          } else {
+            attributes = Object.freeze(customerArgumentAttributes(action, parsed.data));
+            const response = yield* Effect.result(
+              Effect.tryPromise({
+                try: () => call(parsed.data),
+                catch: transportFault,
+              }).pipe(
+                Effect.flatMap(payload =>
+                  Effect.try({
+                    try: () => definition.result.safeParse(payload),
+                    catch: transportFault,
+                  })
+                ),
+                Effect.flatMap(decoded =>
+                  decoded.success
+                    ? Effect.succeed(decoded.data)
+                    : Effect.fail({kind: 'invalid-result'} as const)
+                )
+              )
+            );
+            if (Result.isFailure(response)) {
+              fault = response.failure;
+              result = definition.result.parse(internalError);
+            } else {
+              result = response.success;
+            }
+          }
+
+          yield* Effect.try(() =>
+            observer?.({
+              action,
+              durationMs: performance.now() - started,
+              outcome: result.status,
+              attributes,
+              ...(result.error ? {errorCode: result.error.code} : {}),
+              ...(fault ? {fault} : {}),
+            })
+          ).pipe(Effect.ignore);
+          return result;
+        })
+      );
   }
 
   return {
@@ -297,30 +280,25 @@ export function getClient(observer?: ClientObserver): Client {
   return createClient(bridge, observer);
 }
 
+const bridgeGroups = new Map<string, string[]>();
+for (const key of [
+  ...Object.keys(actions),
+  'database.onStateChanged',
+  'drafts.registerProtection',
+]) {
+  const separator = key.indexOf('.');
+  const name = key.slice(0, separator);
+  const methods = bridgeGroups.get(name) ?? [];
+  methods.push(key.slice(separator + 1));
+  bridgeGroups.set(name, methods);
+}
+
 function isBridge(value: unknown): value is ShopThingsBridge {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
 
-  const groups = {
-    telemetry: ['status', 'save'],
-    square: ['status', 'save', 'listAppointments'],
-    customers: ['list', 'nextNumber', 'get', 'create', 'update', 'delete'],
-    database: [
-      'status',
-      'retry',
-      'create',
-      'open',
-      'backup',
-      'restore',
-      'onStateChanged',
-    ],
-    imports: ['prepare', 'review', 'resolve', 'commit'],
-    exports: ['csv'],
-    drafts: ['confirmDiscard', 'registerProtection'],
-  };
-
-  return Object.entries(groups).every(([name, methods]) => {
+  return [...bridgeGroups].every(([name, methods]) => {
     const group: unknown = Reflect.get(value, name);
     return (
       typeof group === 'object' &&

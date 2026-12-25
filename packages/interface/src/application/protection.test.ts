@@ -1,5 +1,6 @@
 import {expect, test} from 'vitest';
 
+import {deferred} from '../../test/deferred';
 import createPreviewClient from './preview';
 import {createDraftProtection, sameDraftValues} from './protection';
 
@@ -69,10 +70,7 @@ test('matching-only lifecycle resolution preserves aborted drafts and ignores st
 test('lifecycle freezes before awaiting already pending complete save and inspects resulting draft', async () => {
   const f = fixture();
   f.edit({name: 'Submitted'});
-  let finish!: () => void;
-  const wait = new Promise<void>(done => {
-    finish = done;
-  });
+  const {promise: wait, resolve: finish} = deferred();
   const saving = f.owner.save(async () => {
     await wait;
     Object.assign(f.baseline, {name: 'Submitted'});
@@ -155,13 +153,8 @@ test('Stay, failed confirmation and failed approved navigation preserve exact dr
 
 test('aborting preparation while Save waits cannot publish a late reply or reset newer editor', async () => {
   const f = fixture();
-  let finish!: () => void;
-  const saving = f.owner.save(
-    () =>
-      new Promise<void>(done => {
-        finish = done;
-      })
-  );
+  const {promise: wait, resolve: finish} = deferred();
+  const saving = f.owner.save(() => wait);
   await Promise.resolve();
   const preparing = f.owner.prepare(request);
   f.owner.resolve({...request, outcome: 'aborted'});
@@ -169,65 +162,6 @@ test('aborting preparation while Save waits cannot publish a late reply or reset
   await saving;
   await expect(preparing).rejects.toThrow('aborted');
   expect(f.resets()).toBe(0);
-});
-
-test('replacement grants permission without resetting and commits only a successful current read', async () => {
-  const f = fixture();
-  f.edit({balance: '-'});
-  let reads = 0;
-  let commits = 0;
-  f.client.drafts.confirmDiscard = async () => ({status: 'cancelled'});
-  expect(
-    await f.owner.replaceDraft(
-      async () => {
-        reads++;
-        return 'fresh';
-      },
-      () => {
-        commits++;
-      }
-    )
-  ).toBe(false);
-  expect(reads).toBe(0);
-  f.client.drafts.confirmDiscard = async () => ({
-    status: 'success',
-    value: {approved: true},
-  });
-  await expect(
-    f.owner.replaceDraft(
-      async () => {
-        throw new Error('Read failed');
-      },
-      () => {
-        commits++;
-      }
-    )
-  ).rejects.toThrow('Read failed');
-  expect(f.values().balance).toBe('-');
-  expect(f.resets()).toBe(0);
-  expect(f.owner.getState().frozen).toBe(false);
-  let finish!: () => void;
-  const replacing = f.owner.replaceDraft(
-    async () => {
-      await new Promise<void>(done => {
-        finish = done;
-      });
-      return 'fresh';
-    },
-    value => {
-      expect(value).toBe('fresh');
-      commits++;
-    }
-  );
-  await Promise.resolve();
-  expect(f.owner.getState().frozen).toBe(true);
-  expect(await f.owner.blockNavigation('/customers')).toBe(true);
-  await expect(f.owner.prepare(request)).rejects.toThrow('Another');
-  finish();
-  expect(await replacing).toBe(true);
-  expect(commits).toBe(1);
-  expect(f.resets()).toBe(0);
-  expect(f.values().balance).toBe('-');
 });
 
 test('approved route handoff accepts the next editor after cleanup while freezing until matching resolution', async () => {

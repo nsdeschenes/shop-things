@@ -7,7 +7,13 @@ import {expect, test} from 'vitest';
 
 import {ActionService, databaseOperations} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
-import {fixture, migrationsFolder, success, values} from './backendFixture.js';
+import {
+  createDatabaseWithCloseObserver,
+  fixture,
+  migrationsFolder,
+  success,
+  values,
+} from './backendFixture.js';
 
 test('remembered missing file recovery never creates a replacement and Retry recovers', async () => {
   const f = await fixture();
@@ -95,14 +101,8 @@ test('cancelled selection, unsupported/read-only candidates and failed persisten
 
 test('one operation is admitted while status bypasses the gate and internal errors stay safe', async () => {
   const f = await fixture();
-  let release!: () => void;
-  let reached!: () => void;
-  const pending = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const started = new Promise<void>(resolve => {
-    reached = resolve;
-  });
+  const {promise: pending, resolve: release} = Promise.withResolvers<void>();
+  const {promise: started, resolve: reached} = Promise.withResolvers<void>();
   const service = new ActionService({
     ...f.options,
     database: {
@@ -144,31 +144,18 @@ test('one operation is admitted while status bypasses the gate and internal erro
   }
 });
 
-test('placeholder shutdown waits admitted work and closes once without renderer coordination', async () => {
+test('closeUnprotectedWhenIdle waits for admitted work and closes once without renderer coordination', async () => {
   const f = await fixture();
-  let release!: () => void;
-  let reached!: () => void;
   let closed = 0;
-  const pending = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const entered = new Promise<void>(resolve => {
-    reached = resolve;
-  });
+  const {promise: pending, resolve: release} = Promise.withResolvers<void>();
+  const {promise: entered, resolve: reached} = Promise.withResolvers<void>();
   const service = new ActionService({
     ...f.options,
     database: {
       ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            closed++;
-            return handle.close();
-          },
-        };
-      },
+      createDatabase: createDatabaseWithCloseObserver(() => {
+        closed++;
+      }),
       listCustomers: async (...args) => {
         reached();
         await pending;
@@ -252,16 +239,9 @@ test.each([
       },
       database: {
         ...databaseOperations,
-        createDatabase: async (...args) => {
-          const handle = await databaseOperations.createDatabase(...args);
-          return {
-            ...handle,
-            close() {
-              closed++;
-              return handle.close();
-            },
-          };
-        },
+        createDatabase: createDatabaseWithCloseObserver(() => {
+          closed++;
+        }),
       },
     });
     let protectedRequest: Promise<unknown> | undefined;

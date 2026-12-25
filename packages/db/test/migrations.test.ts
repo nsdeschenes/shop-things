@@ -28,38 +28,18 @@ const databaseArgumentError = /--database <absolute database file path>/;
 test.each([1, 2])(
   'opening a database with %i migrations preserves phone values through the rename',
   async migrationCount => {
-    const directory = await mkdtemp(join(tmpdir(), 'shop-things-phone-migration-'));
-    const databaseFilePath = join(directory, 'app.db');
-    const legacyFolder = join(directory, 'legacy');
-    const legacyMigrations = [
-      '20260929093112_wealthy_hemingway',
-      '20260929120000_customer_integrity',
-    ];
-    try {
-      await mkdir(legacyFolder);
-      for (const name of legacyMigrations.slice(0, migrationCount)) {
-        await cp(join(checkedInFolder, name), join(legacyFolder, name), {
-          recursive: true,
-        });
-      }
+    async function seed(db: AppDatabase) {
+      await db.run(
+        "insert into customers (customerNumber,firstName,homePhone) values (1,'Number',' +1 (902) 555-1234 ext. 5 '),(2,'Empty',''),(3,'Null',NULL)"
+      );
+    }
 
-      const legacy = openDatabase(databaseFilePath);
-      try {
-        await runMigrations(legacy.db, {migrationsFolder: legacyFolder});
-        await legacy.db.run(
-          "insert into customers (customerNumber,firstName,homePhone) values (1,'Number',' +1 (902) 555-1234 ext. 5 '),(2,'Empty',''),(3,'Null',NULL)"
-        );
-      } finally {
-        await legacy.close();
-      }
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const migrated = await openExistingDatabase(databaseFilePath, {
-          migrationsFolder: checkedInFolder,
-        });
-        try {
+    await withLegacyDatabase(
+      migrationCount,
+      path =>
+        openTwice(path, async db => {
           expect(
-            await migrated.db.all(
+            await db.all(
               'select id,customerNumber,firstName,phone,revision from customers order by id'
             )
           ).toStrictEqual([
@@ -73,61 +53,36 @@ test.each([1, 2])(
             {id: 2, customerNumber: 2, firstName: 'Empty', phone: '', revision: 1},
             {id: 3, customerNumber: 3, firstName: 'Null', phone: null, revision: 1},
           ]);
-          const columns = await migrated.db.all<{name: string}>(
-            'pragma table_info(customers)'
-          );
+          const columns = await db.all<{name: string}>('pragma table_info(customers)');
           expect(columns.map(column => column.name)).toContain('phone');
           expect(columns.map(column => column.name)).not.toContain('homePhone');
           expect(
-            await migrated.db.all('select name from __drizzle_migrations order by id')
+            await db.all('select name from __drizzle_migrations order by id')
           ).toStrictEqual([
-            ...legacyMigrations.map(name => ({name})),
+            {name: '20260929093112_wealthy_hemingway'},
+            {name: '20260929120000_customer_integrity'},
             {name: '20261001005150_rename_home_phone'},
             {name: '20261006232551_required_customer_numbers'},
             {name: '20261119095557_customer_pickup'},
           ]);
-        } finally {
-          await migrated.close();
-        }
-      }
-    } finally {
-      await rm(directory, {recursive: true, force: true});
-    }
+        }),
+      seed
+    );
   }
 );
 
 test('opening the previous schema defaults pickup to false and preserves customer values and revisions', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shop-things-pickup-migration-'));
-  const path = join(directory, 'app.db');
-  const legacyFolder = join(directory, 'legacy');
-  const migrations = [
-    '20260929093112_wealthy_hemingway',
-    '20260929120000_customer_integrity',
-    '20261001005150_rename_home_phone',
-    '20261006232551_required_customer_numbers',
-  ];
-  try {
-    await mkdir(legacyFolder);
-    for (const name of migrations) {
-      await cp(join(checkedInFolder, name), join(legacyFolder, name), {recursive: true});
-    }
+  async function seed(db: AppDatabase) {
+    await db.run(
+      "insert into customers (id,customerNumber,revision,firstName,balance,donate,comments) values (7,42,9,'Ada',12.34,1,'Keep me')"
+    );
+  }
 
-    const legacy = openDatabase(path);
-    try {
-      await runMigrations(legacy.db, {migrationsFolder: legacyFolder});
-      await legacy.db.run(
-        "insert into customers (id,customerNumber,revision,firstName,balance,donate,comments) values (7,42,9,'Ada',12.34,1,'Keep me')"
-      );
-    } finally {
-      await legacy.close();
-    }
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const migrated = await openExistingDatabase(path, {
-        migrationsFolder: checkedInFolder,
-      });
-      try {
-        expect(await listCustomers(migrated.db)).toMatchObject([
+  await withLegacyDatabase(
+    4,
+    path =>
+      openTwice(path, async db => {
+        expect(await listCustomers(db)).toMatchObject([
           {
             id: 7,
             customerNumber: 42,
@@ -139,10 +94,8 @@ test('opening the previous schema defaults pickup to false and preserves custome
             hasPickup: false,
           },
         ]);
-        expect(await migrated.db.all('select hasPickup from customers')).toEqual([
-          {hasPickup: 0},
-        ]);
-        expect(await migrated.db.all('pragma table_info(customers)')).toContainEqual(
+        expect(await db.all('select hasPickup from customers')).toEqual([{hasPickup: 0}]);
+        expect(await db.all('pragma table_info(customers)')).toContainEqual(
           expect.objectContaining({
             name: 'hasPickup',
             type: 'integer',
@@ -150,13 +103,9 @@ test('opening the previous schema defaults pickup to false and preserves custome
             dflt_value: '0',
           })
         );
-      } finally {
-        await migrated.close();
-      }
-    }
-  } finally {
-    await rm(directory, {recursive: true, force: true});
-  }
+      }),
+    seed
+  );
 });
 
 async function withDatabase(
@@ -277,13 +226,15 @@ const legacyNames = [
   '20260929093112_wealthy_hemingway',
   '20260929120000_customer_integrity',
   '20261001005150_rename_home_phone',
+  '20261006232551_required_customer_numbers',
 ];
 
 async function withLegacyDatabase(
   migrationCount: number,
-  callback: (path: string) => Promise<void>
+  callback: (path: string) => Promise<void>,
+  seed?: (db: AppDatabase) => Promise<void>
 ) {
-  const directory = await mkdtemp(join(tmpdir(), 'customer-numbers-'));
+  const directory = await mkdtemp(join(tmpdir(), 'shop-things-migrations-'));
   const path = join(directory, 'app.db');
   const legacyFolder = join(directory, 'legacy');
   try {
@@ -295,6 +246,7 @@ async function withLegacyDatabase(
     const legacy = openDatabase(path);
     try {
       await runMigrations(legacy.db, {migrationsFolder: legacyFolder});
+      await seed?.(legacy.db);
     } finally {
       await legacy.close();
     }
@@ -302,6 +254,20 @@ async function withLegacyDatabase(
     await callback(path);
   } finally {
     await rm(directory, {recursive: true, force: true});
+  }
+}
+
+async function openTwice(
+  path: string,
+  check: (db: AppDatabase, attempt: number) => Promise<void>
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const handle = await openExistingDatabase(path, {migrationsFolder: checkedInFolder});
+    try {
+      await check(handle.db, attempt);
+    } finally {
+      await handle.close();
+    }
   }
 }
 
@@ -322,34 +288,27 @@ test.each([1, 2, 3])(
         await legacy.close();
       }
 
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const upgraded = await openExistingDatabase(path, {
-          migrationsFolder: checkedInFolder,
-        });
-        try {
-          const after = await upgraded.db.all<Record<string, unknown>>(
-            'select * from customers order by id'
-          );
-          expect(after).toEqual(
-            before.map(row => {
-              const {homePhone, ...fields} = row;
-              return {
-                ...fields,
-                hasPickup: 0,
-                ...(count < 3 ? {phone: homePhone} : {}),
-                customerNumber: row.id === 3 ? 2 : row.id === 9 ? 4 : row.customerNumber,
-                revision: row.customerNumber === null ? 2 : 1,
-              };
-            })
-          );
-          expect(
-            (await listCustomers(upgraded.db)).map(row => row.customerNumber)
-          ).toEqual([1, 2, 3, 4, 1000000]);
-          expect((await listCustomers(upgraded.db, '4')).map(row => row.id)).toEqual([9]);
-        } finally {
-          await upgraded.close();
-        }
-      }
+      await openTwice(path, async db => {
+        const after = await db.all<Record<string, unknown>>(
+          'select * from customers order by id'
+        );
+        expect(after).toEqual(
+          before.map(row => {
+            const {homePhone, ...fields} = row;
+            return {
+              ...fields,
+              hasPickup: 0,
+              ...(count < 3 ? {phone: homePhone} : {}),
+              customerNumber: row.id === 3 ? 2 : row.id === 9 ? 4 : row.customerNumber,
+              revision: row.customerNumber === null ? 2 : 1,
+            };
+          })
+        );
+        expect((await listCustomers(db)).map(row => row.customerNumber)).toEqual([
+          1, 2, 3, 4, 1000000,
+        ]);
+        expect((await listCustomers(db, '4')).map(row => row.id)).toEqual([9]);
+      });
 
       const upgraded = await openExistingDatabase(path, {
         migrationsFolder: checkedInFolder,
@@ -473,20 +432,13 @@ test.each(['wal', 'mvcc'])(
         await seeded.close();
       }
 
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const upgraded = await openExistingDatabase(path, {
-          migrationsFolder: checkedInFolder,
-        });
-        try {
-          const created = await createCustomer(upgraded.db, {firstName: 'New'});
-          expect([created.id, created.customerNumber]).toEqual([
-            100 + attempt,
-            1 + attempt,
-          ]);
-        } finally {
-          await upgraded.close();
-        }
-      }
+      await openTwice(path, async (db, attempt) => {
+        const created = await createCustomer(db, {firstName: 'New'});
+        expect([created.id, created.customerNumber]).toEqual([
+          100 + attempt,
+          1 + attempt,
+        ]);
+      });
     });
   }
 );

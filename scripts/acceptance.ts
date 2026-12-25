@@ -29,6 +29,16 @@ const glibc = Reflect.get(
   Reflect.get(process.report.getReport(), 'header'),
   'glibcVersionRuntime'
 );
+const steps: {
+  name: string;
+  status: string;
+  command: string[];
+  startedAt: string;
+  finishedAt?: string;
+  exitCode?: number | null;
+  signal?: string | null;
+  error?: string;
+}[] = [];
 const report: Record<string, unknown> = {
   schemaVersion: 3,
   kind: mode === 'package' ? 'package' : 'acceptance',
@@ -43,19 +53,8 @@ const report: Record<string, unknown> = {
     noSandboxRequested: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
     target,
   },
-  steps: [],
+  steps,
 };
-const steps: {
-  name: string;
-  status: string;
-  command: string[];
-  startedAt: string;
-  finishedAt?: string;
-  exitCode?: number | null;
-  signal?: string | null;
-  error?: string;
-}[] = [];
-report.steps = steps;
 function persist() {
   return writeFile(
     join(directory, mode === 'package' ? 'package-acceptance.json' : 'acceptance.json'),
@@ -234,6 +233,7 @@ try {
     mode !== 'finalize' || (!supporting && reuseSourceChecks && reuseRendererChecks),
     'Finalization requires Linux source and renderer evidence'
   );
+  report.cleanBefore = true;
   if (mode === 'package') {
     assert.ok(!supporting, 'Independent package proof requires Linux');
     const marker = process.env.BUILD_COMMIT_FILE;
@@ -245,16 +245,7 @@ try {
     );
     report.build = {origin: 'prior-workflow-job', commit: report.commit};
     await packageApplication();
-    assert.equal(
-      git(['status', '--porcelain', '--untracked-files=all']),
-      '',
-      'Package proof must preserve committed sources'
-    );
-    report.cleanBefore = true;
-    report.cleanAfter = true;
-    report.status = 'passed';
   } else {
-    report.cleanBefore = true;
     if (reuseSourceChecks) {
       const sourceCommit = (
         await readFile(join(directory, 'source-checks.commit'), 'utf8')
@@ -401,16 +392,18 @@ try {
       await command('development-watcher', process.execPath, ['acceptance/watcher.mjs']);
       report.developmentWatcher = await successfulReport('watcher.json');
     }
-
-    assert.equal(
-      git(['status', '--porcelain', '--untracked-files=all']),
-      '',
-      'Acceptance must restore all source bytes'
-    );
-    assert.equal(git(['rev-parse', 'HEAD']), report.commit);
-    report.cleanAfter = true;
-    report.status = 'passed';
   }
+
+  assert.equal(
+    git(['status', '--porcelain', '--untracked-files=all']),
+    '',
+    mode === 'package'
+      ? 'Package proof must preserve committed sources'
+      : 'Acceptance must restore all source bytes'
+  );
+  assert.equal(git(['rev-parse', 'HEAD']), report.commit);
+  report.cleanAfter = true;
+  report.status = 'passed';
 } catch (error) {
   report.status = 'failed';
   report.error =

@@ -23,12 +23,12 @@ import SquareSettings from '../squareSettings/squareSettings';
 import TelemetrySettings from '../telemetrySettings/telemetrySettings';
 
 const pathSeparator = /[\\/]/;
-const settingsTabs: Record<string, string> = {
-  '/settings/database': 'database',
-  '/settings/monitoring': 'monitoring',
-  '/settings/appearance': 'appearance',
-  '/settings/appointments': 'appointments',
-};
+const settingsTabs = [
+  {value: 'database', to: '/settings/database', label: 'Database'},
+  {value: 'monitoring', to: '/settings/monitoring', label: 'Monitoring'},
+  {value: 'appearance', to: '/settings/appearance', label: 'Appearance'},
+  {value: 'appointments', to: '/settings/appointments', label: 'Appointments'},
+] as const;
 const styles = stylex.create({
   page: {
     marginInline: 'auto',
@@ -205,7 +205,7 @@ export default function DatabaseSettings({application}: {application: Applicatio
   );
   const navigate = useNavigate();
   const pathname = useRouterState({select: state => state.location.pathname});
-  const tab = settingsTabs[pathname] ?? 'database';
+  const tab = settingsTabs.find(({to}) => to === pathname)?.value ?? 'database';
   const restoreButton = useRef<HTMLButtonElement>(null);
   const database = state.database?.available ? state.database : null;
   const back = database
@@ -249,38 +249,17 @@ export default function DatabaseSettings({application}: {application: Applicatio
       </div>
       <Tabs.Root value={tab}>
         <Tabs.List aria-label="Settings" {...stylex.props(styles.tabs)}>
-          <Tabs.Tab
-            value="database"
-            nativeButton={false}
-            render={<Link to="/settings/database" />}
-            {...stylex.props(styles.tab)}
-          >
-            Database
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="monitoring"
-            nativeButton={false}
-            render={<Link to="/settings/monitoring" />}
-            {...stylex.props(styles.tab)}
-          >
-            Monitoring
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="appearance"
-            nativeButton={false}
-            render={<Link to="/settings/appearance" />}
-            {...stylex.props(styles.tab)}
-          >
-            Appearance
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="appointments"
-            nativeButton={false}
-            render={<Link to="/settings/appointments" />}
-            {...stylex.props(styles.tab)}
-          >
-            Appointments
-          </Tabs.Tab>
+          {settingsTabs.map(({value, to, label}) => (
+            <Tabs.Tab
+              key={value}
+              value={value}
+              nativeButton={false}
+              render={<Link to={to} />}
+              {...stylex.props(styles.tab)}
+            >
+              {label}
+            </Tabs.Tab>
+          ))}
         </Tabs.List>
         <Tabs.Panel value="database" keepMounted>
           <h2 {...stylex.props(styles.title)}>Database Settings</h2>

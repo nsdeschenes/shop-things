@@ -3,7 +3,7 @@ import {act, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
 
-import toastManager, {createToasts, toasts} from '../../application/toasts';
+import toastManager, {createToasts} from '../../application/toasts';
 import Toasts from './toasts';
 
 test('shared manager publishes notifications outside React and retains them when page content changes', async () => {
@@ -14,7 +14,7 @@ test('shared manager publishes notifications outside React and retains them when
     </Toast.Provider>
   );
   act(() => {
-    toasts.notice({
+    createToasts().notice({
       title: 'Export ready',
       description: 'Your customer export is ready to download.',
       timeout: 0,

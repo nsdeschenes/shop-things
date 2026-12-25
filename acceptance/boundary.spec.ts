@@ -178,15 +178,16 @@ test('one application subscription and participant span route/editor mounts and 
       await page.getByRole('link', {name: 'Cancel', exact: true}).click();
     }
 
+    function accepted(channel: string) {
+      return (message: {channel: string; result?: unknown}) =>
+        message.channel === channel && message.result === true;
+    }
+
+    const acceptedSubscription = accepted('shop-things:state-subscribe');
+    const acceptedRegistration = accepted('shop-things:draft-register');
     const before = await messages(application);
-    const subscribed = before.incoming.filter(
-      (message: {channel: string; result?: unknown}) =>
-        message.channel === 'shop-things:state-subscribe' && message.result === true
-    );
-    const registered = before.incoming.filter(
-      (message: {channel: string; result?: unknown}) =>
-        message.channel === 'shop-things:draft-register' && message.result === true
-    );
+    const subscribed = before.incoming.filter(acceptedSubscription);
+    const registered = before.incoming.filter(acceptedRegistration);
     expect(subscribed).toHaveLength(1);
     expect(registered).toHaveLength(1);
     expect(subscribed[0].payload.documentId).toBe(first);
@@ -203,14 +204,8 @@ test('one application subscription and participant span route/editor mounts and 
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     const second = await currentDocument(application);
     const replaced = await messages(application);
-    const subscriptions = replaced.incoming.filter(
-      (message: {channel: string; result?: unknown}) =>
-        message.channel === 'shop-things:state-subscribe' && message.result === true
-    );
-    const participants = replaced.incoming.filter(
-      (message: {channel: string; result?: unknown}) =>
-        message.channel === 'shop-things:draft-register' && message.result === true
-    );
+    const subscriptions = replaced.incoming.filter(acceptedSubscription);
+    const participants = replaced.incoming.filter(acceptedRegistration);
     expect(subscriptions).toHaveLength(2);
     expect(participants).toHaveLength(2);
     expect(subscriptions[1].payload.documentId).toBe(second);

@@ -16,7 +16,8 @@ test('packaged mode labels every signal from both processes as production', asyn
   browserName: _browserName,
 }, testInfo) => {
   test.setTimeout(60000);
-  const {server, listen, envelopes, pendingEnvelopes} = createTelemetryCollector();
+  const {server, listen, envelopes, signals, pendingEnvelopes} =
+    createTelemetryCollector();
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-environment-'));
   let application: ElectronApplication | undefined;
   try {
@@ -131,33 +132,6 @@ test('packaged mode labels every signal from both processes as production', asyn
     await page.getByRole('spinbutton', {name: 'Error sampling (%)'}).fill('99');
     await page.getByRole('button', {name: 'Save monitoring'}).click();
     await expect(page.getByRole('status')).toContainText('Restart Shop Things');
-    function signals(type: string, process?: string) {
-      return envelopes.flatMap(envelope => {
-        const lines = envelope.trim().split('\n');
-        const found = [];
-        for (let index = 1; index + 1 < lines.length; index += 2) {
-          if (JSON.parse(lines[index]!).type !== type) {
-            continue;
-          }
-
-          const payload = JSON.parse(lines[index + 1]!);
-          found.push(
-            ...(payload.items ?? [payload]).filter(
-              (item: {
-                tags?: {process?: string};
-                attributes?: {process?: {value: string}};
-              }) =>
-                process === undefined ||
-                item.tags?.process === process ||
-                item.attributes?.process?.value === process
-            )
-          );
-        }
-
-        return found;
-      });
-    }
-
     const signalTypes = ['event', 'span', 'log', 'trace_metric'];
     for (const process of ['main', 'renderer']) {
       for (const type of signalTypes) {

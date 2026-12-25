@@ -56,12 +56,16 @@ await writeFile(control, JSON.stringify({discard: false}));
 const isolation = spawnSync(
   electron,
   [
-    join(root, 'acceptance/watcherIsolation.cjs'),
+    join(root, 'acceptance/packagedIsolation.cjs'),
     '--user-data-dir=' + directory,
     ...(process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : []),
   ],
   {
-    env: {...process.env, ELECTRON_RUN_AS_NODE: '', SHOP_THINGS_EXPECTED_DATA: directory},
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '',
+      SHOP_THINGS_ISOLATION_EXPECTED: directory,
+    },
     encoding: 'utf8',
     timeout: 10000,
   }
@@ -77,22 +81,7 @@ const path = join(directory, 'customers.sqlite');
 const db = await createDatabase(path, {
   migrationsFolder: root + '/packages/db/migrations',
 });
-await createCustomer(db.db, {
-  firstName: 'Watcher',
-  lastName: 'Proof',
-  address: '',
-  city: '',
-  province: '',
-  postalCode: '',
-  phone: '',
-  email: '',
-  stock: 0,
-  balance: '0.00',
-  previousBalance: '0.00',
-  donate: false,
-  hasPickup: false,
-  comments: '',
-});
+await createCustomer(db.db, {firstName: 'Watcher', lastName: 'Proof'});
 await db.close();
 await writeFile(join(directory, 'database.json'), JSON.stringify({path}));
 const server = createServer();

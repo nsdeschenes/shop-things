@@ -18,9 +18,6 @@ test('packaged smoke validates existing outputs without rebuilding them', async 
       'testHelpers.ts',
       'processes.ts',
       'workspace.ts',
-      'build.ts',
-      'prepare.ts',
-      'inspectBrowserDependencies.ts',
     ]) {
       await cp(join(root, 'scripts', name), join(directory, 'scripts', name));
     }

@@ -2,6 +2,8 @@ import {act, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test, vi} from 'vitest';
 
+import {deferred} from '../../../test/deferred';
+import {customerValues} from '../../../test/fixtures';
 import renderRoute from '../../../test/renderRoute';
 import {createApplication} from '../../application/controller';
 import {customerKeys, customerListOptions} from '../../application/customers';
@@ -18,22 +20,7 @@ async function fixture() {
   const session = application.getState().database!.session!;
   const created = await client.customers.create({
     session,
-    values: {
-      firstName: 'Original',
-      lastName: '',
-      address: '',
-      city: '',
-      province: '',
-      postalCode: '',
-      phone: '',
-      email: '',
-      stock: 0,
-      balance: '0.00',
-      previousBalance: '0.00',
-      donate: false,
-      hasPickup: false,
-      comments: '',
-    },
+    values: customerValues({firstName: 'Original'}),
   });
   if (created.status !== 'success') {
     throw new Error('Could not create fixture customer');
@@ -108,10 +95,7 @@ test('refresh disables dirty edits, shows the global spinner, adopts clean value
     changes: {firstName: 'External'},
   });
   const get = client.customers.get;
-  let release!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const {promise: held, resolve: release} = deferred<void>();
   client.customers.get = async args => {
     await held;
     return get(args);

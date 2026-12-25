@@ -1,9 +1,9 @@
 import type {Client, DraftRequest, DraftResolution} from '@shop-things/contract';
 import {Cause, Deferred, Effect, Exit} from 'effect';
 
-import {nativePromise, nextMicrotask, runRenderer} from './effects';
+import {nativePromise, nextMicrotask} from './effects';
 
-export type DraftValues = Readonly<Record<string, string | boolean | number>>;
+type DraftValues = Readonly<Record<string, string | boolean | number>>;
 export interface DraftEditor {
   values(): DraftValues;
   baseline(): DraftValues;
@@ -38,7 +38,6 @@ type PendingAction = {editor: DraftEditor | null} & (
       approved: boolean;
       readToken: string;
     }
-  | {kind: 'replacement'}
 );
 
 export function createDraftProtection(getClient: () => Client | null) {
@@ -110,7 +109,7 @@ export function createDraftProtection(getClient: () => Client | null) {
   }
 
   function save<T>(work: () => Promise<T>): Promise<T> {
-    return runRenderer(
+    return Effect.runPromise(
       Effect.gen(function* () {
         if (state.frozen || saving) {
           return yield* Effect.fail(
@@ -301,7 +300,7 @@ export function createDraftProtection(getClient: () => Client | null) {
   }
 
   function confirmPreviewDiscard(): Promise<boolean> {
-    return runRenderer(
+    return Effect.runPromise(
       Effect.suspend(() => {
         if (previewPrompt) {
           return Effect.succeed(false);
@@ -314,37 +313,6 @@ export function createDraftProtection(getClient: () => Client | null) {
     );
   }
 
-  function replaceDraft<T>(
-    load: (isCurrent: () => boolean) => Effect.Effect<T, unknown>,
-    commit: (value: T) => void
-  ) {
-    return Effect.gen(function* () {
-      if (state.frozen || saving) {
-        return yield* Effect.fail(new Error('Wait for the current operation to finish.'));
-      }
-
-      const pending: PendingAction = {kind: 'replacement', editor};
-      beginAction(pending);
-      function isCurrent() {
-        return isCurrentAction(pending) && editor === pending.editor;
-      }
-
-      return yield* Effect.gen(function* () {
-        if (!(yield* confirmDiscard()) || !isCurrent()) {
-          return false;
-        }
-
-        const value = yield* load(isCurrent);
-        if (!isCurrent()) {
-          return false;
-        }
-
-        commit(value);
-        return true;
-      }).pipe(Effect.ensuring(Effect.sync(() => finishAction(pending))));
-    });
-  }
-
   function dispose() {
     answerDiscard(false);
     pendingAction = null;
@@ -353,15 +321,7 @@ export function createDraftProtection(getClient: () => Client | null) {
 
   return {
     registerEditor,
-    effects: {prepare, replaceDraft},
-    replaceDraft<T>(
-      load: (isCurrent: () => boolean) => Promise<T>,
-      commit: (value: T) => void
-    ) {
-      return runRenderer(
-        replaceDraft(current => nativePromise(() => load(current)), commit)
-      );
-    },
+    effects: {prepare},
     save,
     answerDiscard,
     confirmPreviewDiscard,
@@ -373,9 +333,9 @@ export function createDraftProtection(getClient: () => Client | null) {
       navigate();
       return true;
     },
-    prepare: (request: DraftRequest) => runRenderer(prepare(request)),
+    prepare: (request: DraftRequest) => Effect.runPromise(prepare(request)),
     resolve,
-    blockNavigation: (target: string) => runRenderer(blockNavigation(target)),
+    blockNavigation: (target: string) => Effect.runPromise(blockNavigation(target)),
     navigationResolved,
     navigationLoaded(target: string, destination: string) {
       if (

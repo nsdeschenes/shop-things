@@ -1,7 +1,6 @@
 import {buildAll} from './build.ts';
 import {runCommand} from './processes.ts';
-import {electronRoot, requireElectron} from './workspace.ts';
-import {runIfMain} from './workspace.ts';
+import {electronRoot, requireElectron, runIfMain} from './workspace.ts';
 
 await runIfMain(import.meta.url, async () => {
   await buildAll();

@@ -202,11 +202,6 @@ async function picker(path) {
   );
 }
 
-async function menu(name) {
-  await page.getByRole('link', {name: 'Database settings', exact: true}).click();
-  await page.getByRole('button', {name, exact: true}).click();
-}
-
 async function status() {
   return page.evaluate(() => Reflect.get(window, 'shopThings').database.status());
 }
@@ -225,11 +220,8 @@ async function expectCustomerCity(name, city) {
   await expect(page.getByRole('textbox', {name: 'City', exact: true})).toHaveValue(city);
 }
 
-async function closeNormally(discard = false) {
-  await application.evaluate(
-    (_electron, discard) => Reflect.set(globalThis, 'packagedDiscard', discard),
-    discard
-  );
+async function closeNormally() {
+  await application.evaluate(() => Reflect.set(globalThis, 'packagedDiscard', false));
   await page.context().tracing.stop();
   const child = application.process();
   await application.close();
@@ -317,11 +309,9 @@ async function inventory() {
   );
   for (const path of sourceFiles) {
     const shipped = join(packagedMigrations, relative(sourceMigrations, path));
-    assert.equal(await digest(shipped), await digest(path));
-    report.migrations.push({
-      path: relative(resources, shipped),
-      sha256: await digest(shipped),
-    });
+    const sha256 = await digest(shipped);
+    assert.equal(sha256, await digest(path));
+    report.migrations.push({path: relative(resources, shipped), sha256});
   }
 
   const artifacts = [executablePath, archive, addon];
@@ -456,6 +446,7 @@ try {
   await passed(expectedCases[1]);
   await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
   await page.getByRole('link', {name: 'Database settings'}).click();
+  await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
   const settingsRoute = page.url();
   const before = await status();
   for (const [name, path, message] of [
@@ -463,7 +454,7 @@ try {
     ['Export all customers', csv, 'Customers exported.'],
   ]) {
     await picker(path);
-    await menu(name);
+    await page.getByRole('button', {name, exact: true}).click();
     await expect(page.getByText(`${message} ${path}`, {exact: true})).toBeVisible();
     await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
     assert.equal(page.url(), settingsRoute);
@@ -557,8 +548,9 @@ try {
     }
   }
 
-  assert.equal((await inspect(working)).length, 1);
-  assert.equal((await inspect(working))[0].firstName, 'Other');
+  const remaining = await inspect(working);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].firstName, 'Other');
   const saved = await inspect(backup);
   assert.equal(saved.length, 2);
   const savedCustomer = saved.find(row => row.firstName === 'Packaged');

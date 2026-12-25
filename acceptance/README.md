@@ -38,12 +38,11 @@ node --experimental-strip-types scripts/acceptance.ts --supporting-macos
 
 Set `ACCEPTANCE_REPORT_DIR` to an absolute report directory outside the checkout
 when retaining evidence independently. Run source tests, builds, renderer tests,
-packaging and watcher checks sequentially: they replace shared emitted outputs.
+packaging and watcher checks sequentially because they replace shared build outputs.
 On Linux hosts without a configured Electron sandbox helper or available user
 namespaces, set `SHOP_THINGS_ACCEPTANCE_NO_SANDBOX=true`. This explicit test option
-applies to renderer, packaged renderer, and watcher launches. The full acceptance,
-packaged renderer, and watcher reports record the override. These runs do not
-establish OS sandbox behavior.
+applies to renderer, packaged renderer, and watcher launches. Electron launch records include the requested override and the effective
+command-line switch. These record launch configuration only.
 The runner refuses dirty sources, binds all reports to one commit, rejects skipped
 source/renderer checks, and verifies source restoration after watcher probes.
 Package smoke checks consume the existing build without rebuilding after packaging.
@@ -54,13 +53,11 @@ harness, then shares a same-commit archive with four renderer shards, the watche
 package proof.
 Each shard keeps one worker and runs a distinct set of test files. Playwright merges
 all four blob reports after their commit markers and report files are validated.
-Unit tests retain an independent build. Package proof runs alongside renderer tests
-with `--package-only` and validates `BUILD_COMMIT_FILE` before packaging the shared
-build. Its separate report records the installer filename and SHA256 after the
-backend and packaged renderer smoke tests pass. This partial proof cannot stage a release.
-The final acceptance job requires every job to pass. It downloads the tested installer
-and uses `--finalize` to validate its exact bytes and combine all reports without
-repeating the build, packaging or smoke tests.
+Unit tests retain an independent build. Once all required jobs pass, the Linux
+arm64 job downloads the shared build and verifies its commit marker. It runs
+`--package-only` to package that build and record the installer name and SHA256
+after both smoke tests pass. The same job then runs `--finalize` to verify the
+installer against both smoke reports and combine the evidence before staging a release.
 It passes `--reuse-source-checks` with the current commit marker
 and unit-test JSON reports in `ACCEPTANCE_REPORT_DIR`, so acceptance validates their
 revision and no-skip counts without repeating those checks or dependency installation.
@@ -83,8 +80,9 @@ not certify manual GUI behavior, signing, installation, or other platforms.
 Normal packaged proof does not use the acceptance main entry or Electron-as-Node.
 The watcher uses a test-only native-dialog control entry importing production main,
 with the original parent IPC preserved and standard isolated `--user-data-dir`
-verified before startup. Only exact test-owned processes and temporary files are
-controlled; no operator settings or application processes are used.
+verified before startup. It creates an exclusive temporary TypeScript file under
+the interface source directory to exercise failed builds and recovery. It removes
+that file on exit and leaves tracked source files and operator settings untouched.
 
 ## Workflow coverage
 
@@ -95,19 +93,19 @@ controlled; no operator settings or application processes are used.
   canonical saved CRUD, defaults/validation/decimal/contact text, immutable IDs,
   required numbers, search, retained opaque revisions, persistence after reopen,
   delayed search/detail/write results, disabled pending-save inputs and lifecycle races.
-- `recovery.spec.ts`: explicit stale reload with Stay/error/held-read/success,
-  deleted copyable drafts, stale Delete, unavailable recovery and protected Retry.
+- `recovery.spec.ts`: dirty draft protection, clean reversion, failed and delayed
+  header refresh, copyable deleted drafts, stale Delete and protected Retry.
 - `database.spec.ts`: visible startup loading, setup/remembered reopen/failure,
   settings navigation and file location, Create/Open/Retry, silent picker Cancel,
   existing-file/schema/settings failures preserving the old session and settings page.
-- `savedFiles.spec.ts`: all saved rows from settings, CSV escaping/money/null
-  values, independent backup reopen, unchanged session,
+- `savedFiles.spec.ts`: all saved rows from settings, CSV escaping and money
+  formatting, independent backup reopen, unchanged session,
   pending/Cancel/EEXIST/folder/BUSY feedback.
 - `restore.spec.ts`: protected settings navigation, Stay/both picker Cancels,
   separate destination/source preservation, unsupported/migration/persistence
   failure cleanup, fresh-session reset and remembered reopen.
-- `history.spec.ts`, `unload.spec.ts`: actual Back/Forward safe Stay/Discard,
-  editor handoff after approved navigation, native Chromium beforeunload dismissal
+- `history.spec.ts`, `unload.spec.ts`: Stay retains the draft, Discard returns to the list,
+  Forward restores the saved editor, native Chromium beforeunload dismissal
   retaining invalid edits and acceptance resetting temporary data without a stacked
   custom prompt; empty local/session/IndexedDB and no native bridge.
 - Boundary/protocol cases: actual unauthorized sender/frame/stale-document IPC,
