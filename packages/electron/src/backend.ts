@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 
 import type {
   ImportReview,
+  ImportRow,
   ActionHandlers,
   ActionResults,
   ContractError,
@@ -121,6 +122,14 @@ function definedChanges(changes: UpdateCustomerInput): CustomerChanges {
 }
 
 const maxImportReviews = 8;
+
+function needsAssignedNumber(row: ImportRow) {
+  return row.choice === 'include' || row.choice === 'add';
+}
+
+function needsProposedNumber(row: ImportRow) {
+  return row.choice === 'unresolved' && !row.matches.length;
+}
 
 const databaseFailureMessages = new Map<string, ContractError>([
   [
@@ -322,7 +331,7 @@ export class Backend {
       'imports.resolve': args =>
         this.ordinary(() =>
           Effect.gen({self: this}, function* () {
-            const {review} = yield* this.importReviewForSession(
+            const {handle, review} = yield* this.importReviewForSession(
               args.session,
               args.importId
             );
@@ -343,38 +352,38 @@ export class Backend {
               );
             }
 
-            const saved = yield* this.database.listImportCustomers(
-              this.requireSession(args.session).db
-            );
-            const updated =
-              'choice' in args
-                ? this.finalizeImport(
-                    {
-                      ...review,
-                      rows: review.rows.map(item =>
-                        item === row ? {...item, choice: args.choice} : item
-                      ),
-                    },
-                    saved
-                  )
-                : this.recheckImport(
-                    {
-                      ...review,
-                      rows: review.rows.map(item =>
-                        item === row
-                          ? {
-                              ...item,
-                              values: {...item.values, [args.field]: args.value},
-                              editedFields: [
-                                ...new Set([...(item.editedFields ?? []), args.field]),
-                              ],
-                            }
-                          : item
-                      ),
-                    },
-                    saved,
-                    row.recordNumber
-                  );
+            let updated: ImportReview;
+            if ('choice' in args) {
+              const rows = review.rows.map(item =>
+                item === row ? {...item, choice: args.choice} : item
+              );
+              const saved = rows.some(
+                item => needsAssignedNumber(item) || needsProposedNumber(item)
+              )
+                ? yield* this.database.listImportCustomers(handle.db)
+                : [];
+              updated = this.finalizeImport({...review, rows}, saved);
+            } else {
+              updated = this.recheckImport(
+                {
+                  ...review,
+                  rows: review.rows.map(item =>
+                    item === row
+                      ? {
+                          ...item,
+                          values: {...item.values, [args.field]: args.value},
+                          editedFields: [
+                            ...new Set([...(item.editedFields ?? []), args.field]),
+                          ],
+                        }
+                      : item
+                  ),
+                },
+                yield* this.database.listImportCustomers(handle.db),
+                row.recordNumber
+              );
+            }
+
             this.owned.imports.set(review.importId, updated);
             return structuredClone(updated);
           })
@@ -518,15 +527,9 @@ export class Backend {
     const planned = numberCustomerImportRows(
       updated.rows,
       savedNumbers,
-      new Set(
-        updated.rows
-          .filter(row => row.choice === 'include' || row.choice === 'add')
-          .map(row => row.recordNumber)
-      )
+      new Set(updated.rows.filter(needsAssignedNumber).map(row => row.recordNumber))
     );
-    const proposed = updated.rows.some(
-      row => row.choice === 'unresolved' && !row.matches.length
-    )
+    const proposed = updated.rows.some(needsProposedNumber)
       ? numberCustomerImportRows(
           updated.rows,
           savedNumbers,
@@ -540,10 +543,9 @@ export class Backend {
       numberChangeCount: planned.numberChangeCount,
       rows: planned.rows.map((row, index) => ({
         ...row,
-        proposedCustomerNumber:
-          row.choice === 'unresolved' && !row.matches.length
-            ? (proposed?.rows[index]?.assignedCustomerNumber ?? undefined)
-            : undefined,
+        proposedCustomerNumber: needsProposedNumber(row)
+          ? (proposed?.rows[index]?.assignedCustomerNumber ?? undefined)
+          : undefined,
       })),
     };
   }
