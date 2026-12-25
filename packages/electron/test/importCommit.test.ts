@@ -448,6 +448,28 @@ it.each(['add', 'skip'] as const)(
   }
 );
 
+it('skips saved customer reads only when no import numbers need planning', async () => {
+  const listImportCustomers = vi.fn(databaseOperations.listImportCustomers);
+  const f = await setup({database: {...databaseOperations, listImportCustomers}});
+  const duplicate = {...values, customerNumber: 1, email: 'shared@example.test'};
+  const {importId} = await f.prepare([duplicate, duplicate]);
+  const args = {session: f.session, importId};
+  const resolve = f.service.handlers['imports.resolve'];
+  listImportCustomers.mockClear();
+  success(await resolve({...args, recordNumber: 1, choice: 'skip'}));
+  const skipped = success(await resolve({...args, recordNumber: 2, choice: 'skip'}));
+  expect(skipped).toMatchObject({skippedCount: 2, choicesResolved: true});
+  expect(listImportCustomers).not.toHaveBeenCalled();
+
+  success(await f.service.handlers['customers.create']({session: f.session, values}));
+  const added = success(await resolve({...args, recordNumber: 1, choice: 'add'}));
+  expect(added.rows[0]?.assignedCustomerNumber).toBe(2);
+  expect(listImportCustomers).toHaveBeenCalledTimes(1);
+  const removed = success(await resolve({...args, recordNumber: 1, choice: 'skip'}));
+  expect(removed.rows[0]?.assignedCustomerNumber).toBeNull();
+  expect(listImportCustomers).toHaveBeenCalledTimes(1);
+});
+
 it('previews a replacement number when the pending record number is already saved', async () => {
   const f = await setup();
   success(await f.service.handlers['customers.create']({session: f.session, values}));
@@ -471,6 +493,14 @@ it('previews a replacement number when the pending record number is already save
     proposedCustomerNumber: 2,
     choice: 'unresolved',
   });
+  const skipped = success(
+    await f.service.handlers['imports.resolve']({
+      ...args,
+      recordNumber: 1,
+      choice: 'skip',
+    })
+  );
+  expect(skipped.rows[1]?.proposedCustomerNumber).toBe(2);
   const confirmed = success(
     await f.service.handlers['imports.resolve']({...args, recordNumber: 2, choice: 'add'})
   );
