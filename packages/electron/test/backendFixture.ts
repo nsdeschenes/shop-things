@@ -9,8 +9,9 @@ import type {ActionServiceOptions, BackendDialogs} from '../src/actionService.js
 import {ActionService, databaseOperations} from '../src/actionService.js';
 import {DraftCoordinator} from '../src/draftCoordinator.js';
 import {FileDatabaseSettings} from '../src/settings.js';
+import {success} from './success.js';
 
-export {success} from './success.js';
+export {success};
 
 export const migrationsFolder = fileURLToPath(
   new URL('../../db/migrations', import.meta.url)
@@ -123,6 +124,10 @@ export async function fixture(overrides: Partial<ActionServiceOptions> = {}) {
     options,
     service,
     settings,
+    async prepareReview(session: string) {
+      const {importId} = success(await service.handlers['imports.prepare']({session}));
+      return success(await service.handlers['imports.review']({session, importId}));
+    },
     cleanup: async () => {
       await service.closeUnprotected();
       await rm(directory, {recursive: true, force: true});

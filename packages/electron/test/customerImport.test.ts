@@ -45,7 +45,7 @@ async function setup() {
     session,
     async prepare(text: string | Uint8Array) {
       await writeFile(f.choices.csv!, text);
-      const result = success(await f.service.handlers['imports.prepare']({session}));
+      const result = await f.prepareReview(session);
       expect(
         success(await f.service.handlers['customers.list']({session, query: ''}))
       ).toEqual([]);
@@ -101,9 +101,7 @@ it.each([true, false])('round trips pickup %s without database IDs', async hasPi
   success(await f.service.handlers['exports.csv']({session: f.session}));
   const exported = await readFile(f.choices.csv!, 'utf8');
   expect(exported.split('\r\n')[0]).toBe([...header, 'hasPickup'].map(cell).join(','));
-  const review = success(
-    await f.service.handlers['imports.prepare']({session: f.session})
-  );
+  const review = await f.prepareReview(f.session);
   expect(review.rows[0]?.values).toEqual(customer);
   expect(review.rows[0]?.sourceCustomerNumber).toBe(saved.customer.customerNumber);
   expect(
@@ -407,7 +405,7 @@ it.each([
   );
   expect(review.rows.map(row => row.assignedCustomerNumber)).toEqual(plan.assigned);
   expect(review.numberChangeCount).toBe(plan.changes);
-  expect(review).toEqual(prepared);
+  expect(prepared).toEqual({importId: review.importId});
   expect(
     success(await f.service.handlers['customers.list']({session: f.session, query: ''}))
   ).toEqual(before);
@@ -520,9 +518,7 @@ it('identifies saved matches without treating blank contacts or numbers as match
       },
     ])
   );
-  const review = success(
-    await f.service.handlers['imports.prepare']({session: f.session})
-  );
+  const review = await f.prepareReview(f.session);
   expect(review.matchGroups.map(group => group.reason)).toEqual(['email', 'phone']);
   const groupIds = review.matchGroups.map(group => group.id);
   expect(new Set(groupIds).size).toBe(2);
@@ -545,9 +541,7 @@ it('identifies saved matches without treating blank contacts or numbers as match
       choice: 'add',
     })
   );
-  const repeated = success(
-    await f.service.handlers['imports.prepare']({session: f.session})
-  );
+  const repeated = await f.prepareReview(f.session);
   expect(repeated.rows[0]?.choice).toBe('unresolved');
   expect(repeated.unresolvedCount).toBe(1);
   expect(

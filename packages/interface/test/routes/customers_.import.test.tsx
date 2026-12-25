@@ -57,9 +57,9 @@ function committedImport() {
 
 function fixture(selected = review, replacement?: ImportReview) {
   const client = createPreviewClient();
-  client.imports.prepare = vi.fn<typeof client.imports.prepare>(async args => ({
+  client.imports.prepare = vi.fn<typeof client.imports.prepare>(async () => ({
     status: 'success',
-    value: {...(replacement ?? selected), session: args.session},
+    value: {importId: (replacement ?? selected).importId},
   }));
   client.imports.review = vi.fn<typeof client.imports.review>(async args => {
     const file = replacement?.importId === args.importId ? replacement : selected;
