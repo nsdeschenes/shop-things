@@ -18,7 +18,12 @@ import {
   deleteCustomer,
   backupDatabase,
 } from '@shop-things/db';
-import type {DatabaseHandle, CustomerChanges, CustomerValues} from '@shop-things/db';
+import type {
+  DatabaseHandle,
+  CustomerChanges,
+  CustomerValues,
+  QueryObserver,
+} from '@shop-things/db';
 import {assert, expect, test} from 'vitest';
 const reloadError = /reload/;
 const changedError = /changed/;
@@ -32,11 +37,15 @@ const readonlyError = /writable/;
 const migrationsFolder = fileURLToPath(new URL('../migrations', import.meta.url));
 
 async function fixture(
-  run: (handle: DatabaseHandle, path: string, directory: string) => Promise<void>
+  run: (handle: DatabaseHandle, path: string, directory: string) => Promise<void>,
+  queryObserver?: QueryObserver
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'customers-'));
   const path = join(directory, 'app.db');
-  const handle = await createDatabase(path, {migrationsFolder});
+  const handle = await createDatabase(path, {
+    migrationsFolder,
+    ...(queryObserver ? {queryObserver} : {}),
+  });
   try {
     await run(handle, path, directory);
   } finally {
@@ -46,24 +55,45 @@ async function fixture(
 }
 
 test('import matching reads only ordered identities and normalized contact details', async () => {
-  await fixture(async ({db}) => {
-    await db.insert(schema.customers).values([
-      {id: 1, customerNumber: 9, firstName: 'Ada', phone: '555', comments: 'Notes'},
-      {id: 2, customerNumber: 3, lastName: 'Lee', email: 'lee@example.test'},
-    ]);
+  const queries: string[] = [];
+  await fixture(
+    async ({db}) => {
+      await db.insert(schema.customers).values([
+        {id: 1, customerNumber: 9, firstName: 'Ada', phone: '555', comments: 'Notes'},
+        {id: 2, customerNumber: 3, lastName: 'Lee', email: 'lee@example.test'},
+      ]);
 
-    expect(await listImportCustomers(db)).toEqual([
-      {
-        id: 2,
-        customerNumber: 3,
-        firstName: '',
-        lastName: 'Lee',
-        phone: '',
-        email: 'lee@example.test',
-      },
-      {id: 1, customerNumber: 9, firstName: 'Ada', lastName: '', phone: '555', email: ''},
-    ]);
-  });
+      queries.length = 0;
+      expect(await listImportCustomers(db)).toEqual([
+        {
+          id: 2,
+          customerNumber: 3,
+          firstName: '',
+          lastName: 'Lee',
+          phone: '',
+          email: 'lee@example.test',
+        },
+        {
+          id: 1,
+          customerNumber: 9,
+          firstName: 'Ada',
+          lastName: '',
+          phone: '555',
+          email: '',
+        },
+      ]);
+    },
+    query => {
+      if (query.operation === 'SELECT') {
+        queries.push(query.text ?? '');
+      }
+    }
+  );
+  expect(queries).toEqual([
+    expect.stringContaining(
+      'SELECT "id" , "customerNumber" , "firstName" , "lastName" , "email" , "phone" FROM'
+    ),
+  ]);
 });
 
 test('customer workflow preserves cents, partial fields, identities and never revives revisions', async () => {
