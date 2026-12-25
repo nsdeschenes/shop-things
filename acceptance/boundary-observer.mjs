@@ -53,7 +53,11 @@ ipcMain.removeListener = (channel, listener) => {
   return remove(channel, observe ?? listener);
 };
 
-const observed = new Set(['shop-things:state-changed', 'shop-things:draft-prepare']);
+const observed = new Set([
+  'shop-things:state-changed',
+  'shop-things:draft-prepare',
+  'shop-things:draft-resolve',
+]);
 app.on('web-contents-created', (_event, contents) => {
   const send = contents.send.bind(contents);
   contents.send = (channel, ...args) => {
