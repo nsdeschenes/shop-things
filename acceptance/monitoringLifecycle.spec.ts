@@ -5,13 +5,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {createGunzip} from 'node:zlib';
 
 import {type ElectronApplication, expect, test} from '@playwright/test';
 
 import electronManifest from '../packages/electron/package.json' with {type: 'json'};
 import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
+import {createTelemetryCollector} from './telemetryCollector.js';
 
 const mainSdkVersion = electronManifest.dependencies['@sentry/node'];
 const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
@@ -111,34 +111,8 @@ test('production monitoring activates only on cold restart and delivers private 
   browserName: _browserName,
 }, testInfo) => {
   test.setTimeout(180000);
-  const envelopes: string[] = [];
-  let pendingEnvelopes = 0;
-  const destinations: string[] = [];
-  const server = createServer((request, response) => {
-    response.setHeader('Access-Control-Allow-Origin', '*');
-    response.setHeader('Access-Control-Allow-Headers', '*');
-    if (request.method === 'OPTIONS') {
-      response.end();
-      return;
-    }
-
-    pendingEnvelopes += 1;
-    let body = '';
-    const bodyStream =
-      request.headers['content-encoding'] === 'gzip'
-        ? request.pipe(createGunzip())
-        : request;
-    bodyStream.setEncoding('utf8');
-    bodyStream.on('data', chunk => {
-      body += chunk;
-    });
-    bodyStream.on('end', () => {
-      pendingEnvelopes -= 1;
-      envelopes.push(body);
-      destinations.push(request.url ?? '');
-      response.end('{}');
-    });
-  });
+  const {server, listen, envelopes, destinations, pendingEnvelopes} =
+    createTelemetryCollector();
   let unselectedDeliveries = 0;
   const unselected = createServer((request, response) => {
     unselectedDeliveries += 1;
@@ -148,16 +122,10 @@ test('production monitoring activates only on cold restart and delivers private 
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-monitoring-'));
   let running: ElectronApplication | undefined;
   try {
-    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const address = await listen();
     await once(unselected.listen(0, '127.0.0.1'), 'listening');
-    const address = server.address();
     const unselectedAddress = unselected.address();
-    if (
-      !address ||
-      typeof address === 'string' ||
-      !unselectedAddress ||
-      typeof unselectedAddress === 'string'
-    ) {
+    if (!unselectedAddress || typeof unselectedAddress === 'string') {
       throw new Error('Collector did not bind.');
     }
 
@@ -190,7 +158,7 @@ test('production monitoring activates only on cold restart and delivers private 
         .poll(async () => [
           await connections(),
           await unselectedConnections(),
-          pendingEnvelopes,
+          pendingEnvelopes(),
         ])
         .toEqual([0, 0, 0]);
     }

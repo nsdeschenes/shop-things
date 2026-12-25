@@ -1,15 +1,13 @@
-import {once} from 'node:events';
 import {cp, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createGunzip} from 'node:zlib';
 
 import {type ElectronApplication, expect, test} from '@playwright/test';
 
 import electronManifest from '../packages/electron/package.json' with {type: 'json'};
 import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
+import {createTelemetryCollector} from './telemetryCollector.js';
 
 const mainSdkVersion = electronManifest.dependencies['@sentry/node'];
 const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
@@ -18,39 +16,11 @@ test('packaged mode labels every signal from both processes as production', asyn
   browserName: _browserName,
 }, testInfo) => {
   test.setTimeout(60000);
-  const envelopes: string[] = [];
-  let pendingEnvelopes = 0;
-  const server = createServer((request, response) => {
-    response.setHeader('Access-Control-Allow-Origin', '*');
-    response.setHeader('Access-Control-Allow-Headers', '*');
-    pendingEnvelopes += 1;
-    let body = '';
-    const bodyStream =
-      request.headers['content-encoding'] === 'gzip'
-        ? request.pipe(createGunzip())
-        : request;
-    bodyStream.setEncoding('utf8');
-    bodyStream.on('data', chunk => {
-      body += chunk;
-    });
-    bodyStream.on('end', () => {
-      pendingEnvelopes -= 1;
-      if (request.method !== 'OPTIONS') {
-        envelopes.push(body);
-      }
-
-      response.end('{}');
-    });
-  });
+  const {server, listen, envelopes, pendingEnvelopes} = createTelemetryCollector();
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-environment-'));
   let application: ElectronApplication | undefined;
   try {
-    await once(server.listen(0, '127.0.0.1'), 'listening');
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      throw new Error('Collector did not bind.');
-    }
-
+    const address = await listen();
     const settingsPath = join(directory, 'telemetry.json');
     const insecureDsn = 'http://public@ingest.example.invalid/1';
     const hostileSettings = JSON.stringify({dsn: insecureDsn});
@@ -224,7 +194,7 @@ test('packaged mode labels every signal from both processes as production', asyn
     await application.close();
     application = undefined;
     await new Promise<void>(resolve => server.close(() => resolve()));
-    await expect.poll(() => pendingEnvelopes).toBe(0);
+    await expect.poll(pendingEnvelopes).toBe(0);
     for (const type of signalTypes) {
       for (const item of signals(type)) {
         const environment =

@@ -366,6 +366,23 @@ function ImportReview({loaded}: {loaded: Review}) {
         </div>
       </section>
       {feedback && <p role="alert">{feedback}</p>}
+      {(state.recoveryRequired || availability === 'unavailable') && (
+        <section role="alert">
+          <p>
+            {state.reconciling
+              ? 'Checking database status…'
+              : (state.error ?? 'The database is unavailable. Your review is retained.')}
+          </p>
+          <Button
+            disabled={cancelDisabled || updating || databaseTransitionPending(state)}
+            onClick={() => {
+              void application.reconcile();
+            }}
+          >
+            Check database status
+          </Button>
+        </section>
+      )}
       <ImportCommitStatus
         saving={saving}
         refreshing={refreshing}
@@ -444,8 +461,6 @@ function ImportReviewContent({
   const notice =
     availability === 'expired' ? (
       <p role="alert">This import expired. Choose the file again.</p>
-    ) : availability === 'unavailable' ? (
-      <p role="alert">The database is unavailable. Your review is retained.</p>
     ) : null;
   if (!showReview) {
     return (

@@ -835,11 +835,14 @@ test('gates refresh retry until a failed status check recovers in the same sessi
     });
   await userEvent.click(add);
   expect(await screen.findByRole('button', {name: 'Retry refresh'})).toBeDisabled();
-  expect(f.application.getState().recoveryRequired).toBe(true);
-  await act(async () => {
-    await f.application.reconcile();
-  });
-  await userEvent.click(screen.getByRole('button', {name: 'Retry refresh'}));
+  expect(await screen.findByText('Status check failed.')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
+  expect(
+    screen.queryByRole('button', {name: 'Check database status'})
+  ).not.toBeInTheDocument();
+  const retry = screen.getByRole('button', {name: 'Retry refresh'});
+  expect(retry).toBeEnabled();
+  await userEvent.click(retry);
   expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
   expect(f.client.imports.commit).toHaveBeenCalledTimes(1);
   expect(f.client.customers.list).toHaveBeenCalledTimes(2);
@@ -1053,9 +1056,7 @@ test('an outage suppresses late plan feedback and reopening returns to Customers
       version: prior.version + 2,
     },
   });
-  await act(async () => {
-    await f.application.reconcile();
-  });
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
   expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
   expect(router.state.location.pathname).toBe('/customers');
   expect(f.client.customers.list).toHaveBeenCalledWith({
@@ -1115,13 +1116,11 @@ test('retains review choices through BUSY and a failed status check, then allows
   expect(choice).toHaveAttribute('aria-pressed', 'true');
   expect(choice).toBeDisabled();
   expect(screen.getByRole('button', {name: 'Add 1 customers'})).toBeDisabled();
-  await act(async () => {
-    f.client.database.status = async () => ({
-      status: 'success',
-      value: {...prior, selectedPath: '/customers.sqlite', version: prior.version + 1},
-    });
-    await f.application.reconcile();
+  f.client.database.status = async () => ({
+    status: 'success',
+    value: {...prior, selectedPath: '/customers.sqlite', version: prior.version + 1},
   });
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
   expect(choice).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', {name: 'Add 1 customers'}));
   expect(
