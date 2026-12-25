@@ -25,7 +25,7 @@ test('direct Electron builds prepare dependencies, enforce browser boundaries an
         'db/dist/index.d.ts',
       ]) {
         const contents = await readFile(fixture.path(`packages/${output}`), 'utf8');
-        expect(contents.trim(), output).not.toBe('');
+        expect(contents.trim()).not.toBe('');
       }
 
       await verifyPreloadBytes(fixture);
