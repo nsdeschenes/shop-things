@@ -886,9 +886,9 @@ it('retains choices through temporary destination unavailability and retries in 
   const f = await setup({
     database: {
       ...databaseOperations,
-      listCustomers: async db => {
+      listImportCustomers: async db => {
         destination = db;
-        return listCustomers(db);
+        return databaseOperations.listImportCustomers(db);
       },
     },
   });

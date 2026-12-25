@@ -14,7 +14,12 @@ import type {
   UpdateCustomerInput,
 } from '@shop-things/contract';
 import {DatabaseError} from '@shop-things/db';
-import type {CustomerChanges, CustomerData, DatabaseHandle} from '@shop-things/db';
+import type {
+  CustomerChanges,
+  CustomerData,
+  DatabaseHandle,
+  ImportCustomer,
+} from '@shop-things/db';
 import * as nativeDatabase from '@shop-things/db/effect';
 import type {DatabaseFailure} from '@shop-things/db/effect';
 import {Cause, Deferred, Effect, Exit} from 'effect';
@@ -222,7 +227,7 @@ export class Backend {
 
               let revised = this.recheckImport(
                 review,
-                yield* this.database.listCustomers(handle.db)
+                yield* this.database.listImportCustomers(handle.db)
               );
               if (JSON.stringify(revised) !== JSON.stringify(review)) {
                 this.owned.imports.set(review.importId, revised);
@@ -283,7 +288,9 @@ export class Backend {
             );
             const saved =
               parsed.status === 'ready'
-                ? yield* this.database.listCustomers(this.requireSession(args.session).db)
+                ? yield* this.database.listImportCustomers(
+                    this.requireSession(args.session).db
+                  )
                 : [];
             const review = this.finalizeImport(
               {
@@ -336,7 +343,7 @@ export class Backend {
               );
             }
 
-            const saved = yield* this.database.listCustomers(
+            const saved = yield* this.database.listImportCustomers(
               this.requireSession(args.session).db
             );
             const updated =
@@ -473,7 +480,7 @@ export class Backend {
 
   private recheckImport(
     review: ImportReview,
-    saved: CustomerData[],
+    saved: ImportCustomer[],
     editedRecordNumber?: number
   ): ImportReview {
     const matched = matchCustomerImportRows(review.rows, saved);
@@ -505,7 +512,7 @@ export class Backend {
     );
   }
 
-  private finalizeImport(review: ImportReview, saved: CustomerData[]): ImportReview {
+  private finalizeImport(review: ImportReview, saved: ImportCustomer[]): ImportReview {
     const updated = summarizeCustomerImport(review);
     const savedNumbers = saved.map(customer => customer.customerNumber);
     const planned = numberCustomerImportRows(

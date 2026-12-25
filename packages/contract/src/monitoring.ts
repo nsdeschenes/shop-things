@@ -16,6 +16,7 @@ const operationNames = new Set([
   'database.createDatabase',
   'database.openExistingDatabase',
   'database.listCustomers',
+  'database.listImportCustomers',
   'database.nextCustomerNumber',
   'database.getCustomer',
   'database.createCustomer',

@@ -1,5 +1,5 @@
 import type {ImportReview, ImportRow} from '@shop-things/contract';
-import type {CustomerData} from '@shop-things/db';
+import type {ImportCustomer} from '@shop-things/db';
 
 type Group = ImportReview['matchGroups'][number];
 type Contact = Pick<ImportRow['values'], 'email' | 'phone'>;
@@ -24,7 +24,7 @@ function matchKeys(contact: Contact): [Reason, string][] {
 // Shared groups keep reviews linear even when all 10,000 rows share a signal.
 export function matchCustomerImportRows(
   rows: ImportRow[],
-  saved: CustomerData[]
+  saved: ImportCustomer[]
 ): Pick<ImportReview, 'rows' | 'matchGroups'> {
   const index = {
     email: new Map<string, ContactGroup>(),
