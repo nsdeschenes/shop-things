@@ -101,19 +101,32 @@ export class WatcherGroups {
     }
   }
 
-  async cleanup(launcher: ChildProcess, record: (message: string) => void) {
-    function running() {
-      return (
-        launcher.exitCode === null &&
-        launcher.signalCode === null &&
-        launcher.pid !== undefined
-      );
+  private stopRemainingGroups(signaled: Set<number>, record: (message: string) => void) {
+    const failures: unknown[] = [];
+    for (const pid of this.live) {
+      try {
+        this.check(pid);
+        if (this.live.has(pid) && !signaled.has(pid)) {
+          record('FORCED_TEST_CLEANUP owned process group ' + pid);
+          this.check(pid, 'SIGKILL');
+          signaled.add(pid);
+        }
+      } catch (error) {
+        failures.push(error);
+        record(`CLEANUP_FAILURE ${pid} ${String(error)}`);
+      }
     }
 
-    if (running()) {
+    if (failures.length) {
+      throw new AggregateError(failures, 'Could not clean up all watcher groups');
+    }
+  }
+
+  async cleanup(launcher: ChildProcess, record: (message: string) => void) {
+    if (launcherRunning(launcher)) {
       launcher.kill('SIGTERM');
       const deadline = Date.now() + 15_000;
-      while (running() && Date.now() < deadline) {
+      while (launcherRunning(launcher) && Date.now() < deadline) {
         await delay(100);
       }
     }
@@ -121,26 +134,8 @@ export class WatcherGroups {
     const deadline = Date.now() + 5000;
     const signaled = new Set<number>();
     while (true) {
-      const failures: unknown[] = [];
-      for (const pid of this.live) {
-        try {
-          this.check(pid);
-          if (this.live.has(pid) && !signaled.has(pid)) {
-            record('FORCED_TEST_CLEANUP owned process group ' + pid);
-            this.check(pid, 'SIGKILL');
-            signaled.add(pid);
-          }
-        } catch (error) {
-          failures.push(error);
-          record(`CLEANUP_FAILURE ${pid} ${String(error)}`);
-        }
-      }
-
-      if (failures.length) {
-        throw new AggregateError(failures, 'Could not clean up all watcher groups');
-      }
-
-      if (!this.live.size && !running() && !launcher.connected) {
+      this.stopRemainingGroups(signaled, record);
+      if (!this.live.size && !launcherRunning(launcher) && !launcher.connected) {
         return;
       }
 
@@ -153,4 +148,12 @@ export class WatcherGroups {
       await delay(100);
     }
   }
+}
+
+function launcherRunning(launcher: ChildProcess) {
+  return (
+    launcher.exitCode === null &&
+    launcher.signalCode === null &&
+    launcher.pid !== undefined
+  );
 }

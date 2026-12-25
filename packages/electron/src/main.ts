@@ -302,6 +302,7 @@ void app
         if (backendClosed && service) {
           openRememberedDatabase(service);
         }
+
         createWindow();
       }
     });

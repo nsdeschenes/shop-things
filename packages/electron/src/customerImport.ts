@@ -35,82 +35,93 @@ function readQuotedCell(text: string, start: number): {value: string; end: numbe
   }
 }
 
-function parseCsv(text: string) {
-  const invalidHeader = {
-    column: 'header',
-    recordNumber: null,
-    reason: 'Use each exported column name exactly once. Only hasPickup may be omitted.',
-  };
-  let header: string[] | undefined;
-  const records: string[][] = [];
-  const unquotedCell = /[^,"\r\n]*/y;
-  let position = 0;
+function skipRecordEndings(text: string, position: number) {
   while (position < text.length) {
     if (text[position] === '\n') {
       position++;
-      continue;
-    }
-
-    if (text[position] === '\r') {
+    } else if (text[position] === '\r') {
       if (text[position + 1] !== '\n') {
         throw new Error('Use LF or CRLF record endings.');
       }
 
       position += 2;
-      continue;
+    } else {
+      break;
+    }
+  }
+
+  return position;
+}
+
+function readCsvRecord(text: string, position: number, width: number) {
+  const cells: string[] = [];
+  const unquotedCell = /[^,"\r\n]*/y;
+  while (true) {
+    if (text[position] === '"') {
+      const {value, end} = readQuotedCell(text, position);
+      cells.push(value);
+      position = end;
+    } else {
+      unquotedCell.lastIndex = position;
+      cells.push(unquotedCell.exec(text)![0]);
+      position = unquotedCell.lastIndex;
     }
 
+    if (text[position] !== ',' || cells.length === width) {
+      break;
+    }
+
+    position++;
+  }
+
+  const delimiter = text[position];
+  if (delimiter !== undefined && !['\n', '\r', ','].includes(delimiter)) {
+    throw new Error('Malformed CSV quoting.');
+  }
+
+  return {cells, end: position, overflow: delimiter === ','};
+}
+
+function validHeader(cells: string[]) {
+  const fields = cells.includes('hasPickup') ? customerFields : legacyCustomerFields;
+  return cells.length === fields.length && fields.every(field => cells.includes(field));
+}
+
+function parseCsv(text: string) {
+  const records: string[][] = [];
+  let position = skipRecordEndings(text, 0);
+  if (position === text.length) {
+    return {header: undefined, records};
+  }
+
+  const first = readCsvRecord(text, position, customerFields.length);
+  const header = first.cells;
+  if (first.overflow || !validHeader(header)) {
+    return {
+      column: 'header',
+      recordNumber: null,
+      reason:
+        'Use each exported column name exactly once. Only hasPickup may be omitted.',
+    };
+  }
+
+  position = skipRecordEndings(text, first.end);
+  while (position < text.length) {
     if (records.length === 10_000) {
       throw new Error('Files must contain at most 10,000 customer records.');
     }
 
-    const cells: string[] = [];
-    const width = header?.length ?? customerFields.length;
-    while (true) {
-      if (text[position] === '"') {
-        const {value, end} = readQuotedCell(text, position);
-        cells.push(value);
-        position = end;
-      } else {
-        unquotedCell.lastIndex = position;
-        cells.push(unquotedCell.exec(text)![0]);
-        position = unquotedCell.lastIndex;
-      }
-
-      if (text[position] !== ',' || cells.length === width) {
-        break;
-      }
-
-      position++;
+    const record = readCsvRecord(text, position, header.length);
+    if (record.overflow || record.cells.length !== header.length) {
+      return {
+        column: 'file',
+        recordNumber: records.length + 1,
+        reason: `Each customer record must contain exactly ${header.length} cells.`,
+      };
     }
 
-    const delimiter = text[position];
-    if (delimiter !== undefined && !['\n', '\r', ','].includes(delimiter)) {
-      throw new Error('Malformed CSV quoting.');
-    }
-
-    if (!header) {
-      const fields = cells.includes('hasPickup') ? customerFields : legacyCustomerFields;
-      if (
-        delimiter === ',' ||
-        cells.length !== fields.length ||
-        fields.some(field => !cells.includes(field))
-      ) {
-        return invalidHeader;
-      }
-
-      header = cells;
-    } else {
-      if (delimiter === ',' || cells.length !== width) {
-        return {
-          column: 'file',
-          recordNumber: records.length + 1,
-          reason: `Each customer record must contain exactly ${width} cells.`,
-        };
-      }
-
-      records.push(cells);
-    }
+    records.push(record.cells);
+    position = skipRecordEndings(text, record.end);
   }
 
   return {header, records};

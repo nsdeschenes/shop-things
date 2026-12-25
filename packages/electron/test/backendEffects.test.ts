@@ -165,7 +165,7 @@ const closeFailures = [
 
 test.each(closeFailures)(
   'candidate cleanup $name keeps its precedence and immediate diagnostic identity',
-  async ({fail}) => {
+  async failure => {
     const f = await fixture();
     const persistError = new Error('settings write failed');
     const closeError = new Error('candidate close failed');
@@ -174,7 +174,7 @@ test.each(closeFailures)(
       f.choices.create!,
       f.options
     );
-    const close = vi.fn(() => fail(closeError));
+    const close = vi.fn(() => failure.fail(closeError));
     const backend = new Backend({
       ...f.options,
       settings: {
@@ -220,7 +220,7 @@ test.each(closeFailures)(
 
 test.each(closeFailures)(
   'superseded database close $name is logged without losing the new session',
-  async ({fail}) => {
+  async failure => {
     const f = await fixture();
     f.choices.open = join(f.directory, 'original.db');
     const original = await databaseOperations.createDatabase(f.choices.open, f.options);
@@ -241,7 +241,10 @@ test.each(closeFailures)(
       logError,
       database: {
         ...databaseOperations,
-        openExistingDatabase: async () => ({...original, close: () => fail(closeError)}),
+        openExistingDatabase: async () => ({
+          ...original,
+          close: () => failure.fail(closeError),
+        }),
       },
     });
     try {
@@ -319,7 +322,7 @@ test.each(['close', 'reload', 'unprotected'] as const)(
 
 test.each(closeFailures)(
   'unprotected close $name releases lifecycle admission and can be retried',
-  async ({fail}) => {
+  async failure => {
     const f = await fixture();
     const closeError = new Error('native close failed');
     let failClose = true;
@@ -334,7 +337,7 @@ test.each(closeFailures)(
             ...handle,
             close() {
               if (failClose) {
-                return fail(closeError);
+                return failure.fail(closeError);
               }
 
               closed++;

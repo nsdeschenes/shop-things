@@ -132,14 +132,16 @@ test('production monitoring activates only on cold restart and delivers private 
       return running;
     }
 
+    const connections = promisify(server.getConnections.bind(server));
+    const unselectedConnections = promisify(unselected.getConnections.bind(unselected));
     async function closeAndDrain(application: ElectronApplication) {
       await application.close();
       running = undefined;
       // A compressed request can finish decoding after its socket closes.
       await expect
         .poll(async () => [
-          await promisify(server.getConnections).call(server),
-          await promisify(unselected.getConnections).call(unselected),
+          await connections(),
+          await unselectedConnections(),
           pendingEnvelopes(),
         ])
         .toEqual([0, 0, 0]);
