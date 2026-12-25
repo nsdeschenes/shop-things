@@ -144,7 +144,10 @@ test('returning to a superseded search loads a fresh result while the first read
   const {router} = renderRoute('/customers', application);
   await screen.findByRole('textbox', {name: 'Search customers'});
   const session = application.getState().database!.session!;
-  const navigate = (q: string) => router.navigate({to: '/customers', search: {q}});
+  function navigate(q: string) {
+    return router.navigate({to: '/customers', search: {q}});
+  }
+
   try {
     await act(async () => {
       void navigate('Ada');

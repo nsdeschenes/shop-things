@@ -300,6 +300,7 @@ export class Backend {
                 this.owned.imports.delete(oldest.value);
               }
             }
+
             this.owned.imports.set(review.importId, review);
             return structuredClone(review);
           })
@@ -1048,6 +1049,7 @@ export class Backend {
         if (acquired) {
           yield* native(async () => acquired.close());
         }
+
         const error = originalCause(prepared.cause);
         if (error instanceof DatabaseError) {
           return yield* Effect.fail(error);

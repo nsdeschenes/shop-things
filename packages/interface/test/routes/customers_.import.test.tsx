@@ -218,6 +218,7 @@ test('discards only after review loads successfully', async () => {
   expect(frozen).toBeDisabled();
   await act(async () => held.resolve());
   expect(await screen.findByText('Selected file: customers.csv')).toBeVisible();
+  expect(f.client.imports.review).toHaveBeenCalledOnce();
   expect(f.application.protection.isDirty()).toBe(false);
 });
 

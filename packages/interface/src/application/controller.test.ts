@@ -572,11 +572,9 @@ test.each(['backup', 'export', 'import', 'prepare'] as const)(
     status.resolve({status: 'success', value: {...f.first, session: 'two', version: 2}});
     const result = await pending;
     expect(f.application.getState().database?.session).toBe('two');
-    if (operation === 'import' || operation === 'prepare') {
-      expect(result).toEqual({status: 'obsolete'});
-    } else {
-      expect(notify).not.toHaveBeenCalled();
-    }
+    const isImport = operation === 'import' || operation === 'prepare';
+    expect(result).toEqual(isImport ? {status: 'obsolete'} : undefined);
+    expect(notify).not.toHaveBeenCalled();
     expect(f.application.getState().pendingFile).toBeNull();
     f.application.dispose();
   }

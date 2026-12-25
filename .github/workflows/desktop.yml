@@ -137,6 +137,9 @@ jobs:
                 echo "Fallow policy is new to this branch. The first audit is advisory." >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
+              if [ "$status" -ne 0 ]; then
+                pnpm fallow report --from "$report" --format github-annotations
+              fi
               exit "$status"
 
   unit-tests:

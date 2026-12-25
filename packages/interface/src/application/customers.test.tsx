@@ -193,11 +193,8 @@ test.each(operations)(
     });
     expect(await screen.findByRole('link', {name: 'Replacement'})).toBeVisible();
     expect(router.state.location.pathname).toBe('/customers');
-    if (operation !== 'delete') {
-      expect(
-        screen.queryByRole('link', {name: 'Old session save'})
-      ).not.toBeInTheDocument();
-    }
+    const obsoleteName = operation === 'delete' ? 'Original' : 'Old session save';
+    expect(screen.queryByRole('link', {name: obsoleteName})).not.toBeInTheDocument();
     await user.click(screen.getByRole('link', {name: 'Replacement'}));
     expect(await screen.findByRole('heading', {name: 'Replacement'})).toBeVisible();
   }
