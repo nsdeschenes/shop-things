@@ -81,6 +81,14 @@ and run Vitest in all three packages, or `pnpm test:watch` to
 watch all suites. Run a single suite with `pnpm --filter <package-name> test`
 or `test:watch` (`@shop-things/db`, `electron`, or `@shop-things/interface`).
 
+The Electron and interface test commands also accept Vitest file and test-name
+filters after the package command. They still build and type-check first.
+
+```sh
+pnpm --filter electron test test/actionService.test.ts
+pnpm --filter @shop-things/interface test test/routes/index.test.tsx -t 'redirects a ready index'
+```
+
 Database tests build the package first and exercise real temporary databases,
 migrations, and the migration CLI. Rebuild the database package after changing
 its source during watch mode, or run `pnpm --filter @shop-things/db dev` alongside
