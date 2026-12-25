@@ -12,10 +12,10 @@ export const seededTest = test.extend<{
   application: ElectronApplication;
 }>({
   customerEnv: {},
-  profile: async ({customerEnv}, use) => {
+  profile: async ({customerEnv}, provide) => {
     const directory = await mkdtemp(join(tmpdir(), 'shop-things-customers-'));
     try {
-      await use({
+      await provide({
         directory,
         env: {SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true', ...customerEnv},
       });
@@ -23,10 +23,10 @@ export const seededTest = test.extend<{
       await rm(directory, {recursive: true, force: true});
     }
   },
-  application: async ({profile}, use) => {
+  application: async ({profile}, provide) => {
     const application = await launchElectron(profile.directory, profile.env);
     try {
-      await use(application);
+      await provide(application);
     } finally {
       try {
         await application.evaluate(() => {
@@ -38,8 +38,8 @@ export const seededTest = test.extend<{
       }
     }
   },
-  page: async ({application}, use) => {
-    await use(await application.firstWindow());
+  page: async ({application}, provide) => {
+    await provide(await application.firstWindow());
   },
 });
 

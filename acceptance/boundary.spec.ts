@@ -178,9 +178,11 @@ test('one application subscription and participant span route/editor mounts and 
       await page.getByRole('link', {name: 'Cancel', exact: true}).click();
     }
 
-    const accepted =
-      (channel: string) => (message: {channel: string; result?: unknown}) =>
+    function accepted(channel: string) {
+      return (message: {channel: string; result?: unknown}) =>
         message.channel === channel && message.result === true;
+    }
+
     const acceptedSubscription = accepted('shop-things:state-subscribe');
     const acceptedRegistration = accepted('shop-things:draft-register');
     const before = await messages(application);
