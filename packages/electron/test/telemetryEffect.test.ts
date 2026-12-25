@@ -383,6 +383,7 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     async mode => {
       collector.failTransport = mode === 'initialization fails';
       const main = await telemetry(mode !== 'disabled');
+      expect(main.databaseOptions).not.toHaveProperty('queryObserver');
       const result = {status: 'success'};
       const failure = new Error('private-effect-disabled-error');
       await expectActionIdentity(main, result, failure);
@@ -481,6 +482,33 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     const payload = JSON.stringify(collector.envelopes);
     expect(payload).not.toContain('private-effect-attribute');
     expect(payload).not.toContain('private-effect-event');
+  });
+
+  test('omits the query observer at zero trace sampling while keeping other signals', async () => {
+    const main = await telemetry(true, {errors: 100, traces: 0, logs: 100, metrics: 100});
+    const failure = new Error('private-effect-query-error');
+    await expect(
+      main.observeAction('customers.list', async () => {
+        throw failure;
+      })
+    ).rejects.toBe(failure);
+    await main.flush();
+
+    expect(signals('log')).toHaveLength(1);
+    expect(signals('trace_metric')).toHaveLength(2);
+    expect(events()).toHaveLength(1);
+    expect(JSON.stringify(collector.envelopes)).not.toContain(failure.message);
+    expect(main.databaseOptions).not.toHaveProperty('queryObserver');
+  });
+
+  test('keeps the query observer at fractional trace sampling rates', async () => {
+    const main = await telemetry(true, {
+      errors: 100,
+      traces: 0.5,
+      logs: 100,
+      metrics: 100,
+    });
+    expect(main.databaseOptions.queryObserver).toBeTypeOf('function');
   });
 
   test('exports vetted query details only for the database observer span', async () => {
