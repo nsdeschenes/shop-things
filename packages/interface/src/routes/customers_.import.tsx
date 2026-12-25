@@ -5,8 +5,15 @@ import {createFileRoute, redirect, useRouter} from '@tanstack/react-router';
 import {useRef, useState, useSyncExternalStore, type ComponentProps} from 'react';
 import {z} from 'zod';
 
-import {databaseTransitionPending} from '../application/availability';
-import type {Application, RequestScope} from '../application/controller';
+import {
+  customerDatabaseAvailable,
+  databaseTransitionPending,
+} from '../application/availability';
+import type {
+  Application,
+  ApplicationState,
+  RequestScope,
+} from '../application/controller';
 import {CustomerRequestError, refreshSavedCustomers} from '../application/customers';
 import {admitCustomerRoute} from '../application/routing';
 import Button from '../components/button/button';
@@ -55,7 +62,7 @@ const styles = stylex.create({
 type CommittedImport = {session: string; addedCount: number; skippedCount: number};
 
 function importAvailability(
-  database: ReturnType<Application['getState']>['database'],
+  database: ApplicationState['database'],
   session: string
 ): 'unavailable' | 'current' | 'expired' {
   if (!database?.available) {
@@ -138,7 +145,7 @@ function importReviewActions({
   updating,
   committed,
 }: {
-  state: ReturnType<Application['getState']>;
+  state: ApplicationState;
   review: ReturnType<typeof Route.useLoaderData>;
   refreshing: boolean;
   saving: boolean;
@@ -366,23 +373,11 @@ function ImportReview({loaded}: {loaded: Review}) {
         </div>
       </section>
       {feedback && <p role="alert">{feedback}</p>}
-      {(state.recoveryRequired || availability === 'unavailable') && (
-        <section role="alert">
-          <p>
-            {state.reconciling
-              ? 'Checking database status…'
-              : (state.error ?? 'The database is unavailable. Your review is retained.')}
-          </p>
-          <Button
-            disabled={cancelDisabled || updating || databaseTransitionPending(state)}
-            onClick={() => {
-              void application.reconcile();
-            }}
-          >
-            Check database status
-          </Button>
-        </section>
-      )}
+      <ImportDatabaseRecovery
+        application={application}
+        state={state}
+        disabled={cancelDisabled || updating}
+      />
       <ImportCommitStatus
         saving={saving}
         refreshing={refreshing}
@@ -399,6 +394,38 @@ function ImportReview({loaded}: {loaded: Review}) {
         onResolve={resolve}
       />
     </PageShell>
+  );
+}
+
+function ImportDatabaseRecovery({
+  application,
+  state,
+  disabled,
+}: {
+  application: Application;
+  state: ApplicationState;
+  disabled: boolean;
+}) {
+  if (customerDatabaseAvailable(state)) {
+    return null;
+  }
+
+  return (
+    <section role="alert">
+      <p>
+        {state.reconciling
+          ? 'Checking database status…'
+          : (state.error ?? 'The database is unavailable. Your review is retained.')}
+      </p>
+      <Button
+        disabled={disabled || databaseTransitionPending(state)}
+        onClick={() => {
+          void application.reconcile();
+        }}
+      >
+        Check database status
+      </Button>
+    </section>
   );
 }
 
