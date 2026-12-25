@@ -20,11 +20,18 @@ export class CustomerRequestError extends Error {
   }
 }
 
+const asciiUppercase = /[A-Z]/g;
+
+function searchKey(query: string) {
+  // Unicode lowercasing can conflate distinct searches, such as İ and i plus a dot.
+  return query.trim().replace(asciiUppercase, letter => letter.toLowerCase());
+}
+
 export const customerKeys = {
   session: (session: string) => ['customers', session] as const,
   lists: (session: string) => ['customers', session, 'list'] as const,
   list: (session: string, query: string) =>
-    ['customers', session, 'list', query.trim()] as const,
+    ['customers', session, 'list', searchKey(query)] as const,
   nextNumber: (session: string) => ['customers', session, 'nextNumber'] as const,
   detail: (session: string, id: number) => ['customers', session, 'detail', id] as const,
 };
