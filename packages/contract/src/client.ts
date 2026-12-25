@@ -280,24 +280,30 @@ export function getClient(observer?: ClientObserver): Client {
   return createClient(bridge, observer);
 }
 
-const bridgeGroups = Map.groupBy(
-  [...Object.keys(actions), 'database.onStateChanged', 'drafts.registerProtection'],
-  key => key.slice(0, key.indexOf('.'))
-);
+const bridgeGroups = new Map<string, string[]>();
+for (const key of [
+  ...Object.keys(actions),
+  'database.onStateChanged',
+  'drafts.registerProtection',
+]) {
+  const separator = key.indexOf('.');
+  const name = key.slice(0, separator);
+  const methods = bridgeGroups.get(name) ?? [];
+  methods.push(key.slice(separator + 1));
+  bridgeGroups.set(name, methods);
+}
 
 function isBridge(value: unknown): value is ShopThingsBridge {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
 
-  return [...bridgeGroups].every(([name, keys]) => {
+  return [...bridgeGroups].every(([name, methods]) => {
     const group: unknown = Reflect.get(value, name);
     return (
       typeof group === 'object' &&
       group !== null &&
-      keys.every(
-        key => typeof Reflect.get(group, key.slice(name.length + 1)) === 'function'
-      )
+      methods.every(method => typeof Reflect.get(group, method) === 'function')
     );
   });
 }

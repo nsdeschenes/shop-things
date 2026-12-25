@@ -378,7 +378,6 @@ export function createApplication(
       }
 
       const generation = coordinator.generation;
-      const current = () => isCurrentAttempt(generation, session);
 
       publish({...state, refreshingCustomers: true, refreshError: null});
       notifications.close('customer-refresh');
@@ -402,7 +401,7 @@ export function createApplication(
         for (const query of queryClient
           .getQueryCache()
           .findAll({...filter, type: 'active'})) {
-          if (!current()) {
+          if (!isCurrentAttempt(generation, session)) {
             return;
           }
 
@@ -414,12 +413,12 @@ export function createApplication(
           );
         }
 
-        if (!current()) {
+        if (!isCurrentAttempt(generation, session)) {
           return;
         }
 
         for (const listener of refreshListeners) {
-          if (!current()) {
+          if (!isCurrentAttempt(generation, session)) {
             return;
           }
 
@@ -433,7 +432,7 @@ export function createApplication(
         Effect.catchCause(cause =>
           Effect.sync(() => {
             const failure = Cause.squash(cause);
-            if (current()) {
+            if (isCurrentAttempt(generation, session)) {
               const message =
                 failure instanceof Error
                   ? failure.message

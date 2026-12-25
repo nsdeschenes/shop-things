@@ -363,7 +363,9 @@ test('acceptance command reports reused checks with current-run diagnostics', as
   const expectedCommands = commands.filter(
     name => !['install', 'electron-runtime', 'source-tests'].includes(name)
   );
-  await expectSuccess('reused checks', expectedCommands);
+  const report = await expectSuccess('reused checks', expectedCommands);
+  expect(report).not.toHaveProperty('rendererChecks');
+  expect(report.developmentWatcher.status).toBe('passed');
 });
 
 test('acceptance command reports reused renderer checks with current-run diagnostics', async () => {
