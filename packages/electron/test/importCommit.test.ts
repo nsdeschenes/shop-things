@@ -56,7 +56,7 @@ async function setup(
           ...rows.map(row => header.map(key => quote(Reflect.get(row, key))).join(',')),
         ].join('\n')
       );
-      return success(await f.service.handlers['imports.prepare']({session}));
+      return f.prepareReview(session);
     },
     async expectCommitted(importId: string, addedCount: number) {
       const result = success(
@@ -260,9 +260,7 @@ it('imports reordered CSV balances and numeric donate', async () => {
     '"customerNumber","firstName","lastName","address","city","province","postalCode","phone","email","donate","stock","previousBalance","balance","comments"\n' +
       '"9","<firstName>","<lastName>","<address>","Exampleville","NS","<postalCode>","<phone>","<email>","0","0","25.83","25.93","Imported customer"'
   );
-  const review = success(
-    await f.service.handlers['imports.prepare']({session: f.session})
-  );
+  const review = await f.prepareReview(f.session);
   expect(review.status).toBe('ready');
   expect(review.diagnostics).toEqual([]);
   expect(review.rows[0]).toMatchObject({

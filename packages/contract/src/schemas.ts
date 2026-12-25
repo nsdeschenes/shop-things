@@ -284,7 +284,7 @@ export const actions = {
       z.strictObject({kind: z.literal('changed'), review: importReviewSchema}),
     ])
   ),
-  'imports.prepare': action(sessionArguments, importReviewSchema),
+  'imports.prepare': action(sessionArguments, z.strictObject({importId: token})),
   'imports.review': action(
     sessionArguments.extend({importId: token}),
     importReviewSchema

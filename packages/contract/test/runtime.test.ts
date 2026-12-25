@@ -170,6 +170,17 @@ test('strict schemas reject malformed arguments, writes and envelopes', () => {
   ).toBe(false);
 });
 
+test('preparing an import returns only its ID and reviewing it requires the full payload', () => {
+  const prepared = {status: 'success', value: {importId: 'selected'}};
+  const result = actions['imports.prepare'].result;
+  expect(result.safeParse(prepared).success).toBe(true);
+  expect(result.safeParse({...prepared, value: {importId: ''}}).success).toBe(false);
+  expect(
+    result.safeParse({...prepared, value: {...prepared.value, rows: []}}).success
+  ).toBe(false);
+  expect(actions['imports.review'].result.safeParse(prepared).success).toBe(false);
+});
+
 const invalidCustomerNumbers = [
   null,
   undefined,

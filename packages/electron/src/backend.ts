@@ -309,7 +309,7 @@ export class Backend {
             }
 
             this.owned.imports.set(review.importId, review);
-            return structuredClone(review);
+            return {importId: review.importId};
           })
         ),
       'imports.review': args =>
