@@ -8,35 +8,19 @@ import {
   chmod,
   access,
 } from 'node:fs/promises';
-import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {
-  _electron,
-  expect,
-  test,
-  type ElectronApplication,
-  type Page,
-} from '@playwright/test';
+import {expect, test, type ElectronApplication, type Page} from '@playwright/test';
+
+import launchElectron from './launchElectron.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const executablePath = createRequire(
-  new URL('../packages/electron/package.json', import.meta.url)
-)('electron');
 function launch(directory: string, seed = false) {
-  return _electron.launch({
-    executablePath,
-    args: [join(root, 'acceptance/electron-entry.mjs')],
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      SHOP_THINGS_ACCEPTANCE_DATA: directory,
-      SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: seed ? 'true' : '',
-      SHOP_THINGS_ACCEPTANCE_RECOVERY: 'true',
-      VITE_DEV_SERVER_URL: '',
-    },
+  return launchElectron(directory, {
+    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: seed ? 'true' : '',
+    SHOP_THINGS_ACCEPTANCE_RECOVERY: 'true',
   });
 }
 
@@ -220,7 +204,7 @@ test('Restore failures preserve source, working database and settings; held pick
     await expect(page.getByRole('alertdialog', {includeHidden: true})).toContainText(
       'supported'
     );
-    await expect(access(invalidDestination)).rejects.toThrow();
+    await expect(access(invalidDestination)).rejects.toMatchObject({code: 'ENOENT'});
     expect(await readFile(corrupt, 'utf8')).toBe('unsupported backup bytes');
     const settingsBytes = await readFile(join(directory, 'database.json'));
     await application.evaluate(() => {
@@ -237,7 +221,7 @@ test('Restore failures preserve source, working database and settings; held pick
     await expect(page.getByRole('alertdialog', {includeHidden: true})).toContainText(
       'permissions'
     );
-    await expect(access(failedDestination)).rejects.toThrow();
+    await expect(access(failedDestination)).rejects.toMatchObject({code: 'ENOENT'});
     expect(await readFile(join(directory, 'database.json'))).toEqual(settingsBytes);
     await application.evaluate(() => {
       Reflect.get(globalThis, 'acceptanceBackend').options.settings.writeEffect =
@@ -252,6 +236,11 @@ test('Restore failures preserve source, working database and settings; held pick
     await expect(
       page.getByRole('button', {name: 'Restore backup', exact: true})
     ).toBeDisabled();
+    await expect
+      .poll(() =>
+        application.evaluate(() => Reflect.get(globalThis, 'acceptancePickerHeld'))
+      )
+      .toBe(true);
     expect(
       await page.evaluate(async () => {
         const client = Reflect.get(window, 'shopThings');
@@ -298,7 +287,7 @@ test('Restore migrates only a separate read-only backup copy, cleans failed migr
             "insert into customers (customerNumber,firstName,balance) values(7,'Restored pending',4.56)"
           );
         } finally {
-          handle.close();
+          await handle.close();
         }
       },
       {
@@ -332,7 +321,7 @@ test('Restore migrates only a separate read-only backup copy, cleans failed migr
     const failed = join(directory, 'failed-migration.sqlite');
     await restore(application, page, source, failed);
     await expect(page.getByRole('alertdialog', {includeHidden: true})).toBeVisible();
-    await expect(access(failed)).rejects.toThrow();
+    await expect(access(failed)).rejects.toMatchObject({code: 'ENOENT'});
     await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
     expect(await stateAndRecord(page)).toEqual(before);
     expect(new URL(page.url()).hash).toBe(hash);

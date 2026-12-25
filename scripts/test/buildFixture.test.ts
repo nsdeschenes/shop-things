@@ -9,6 +9,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -36,6 +37,7 @@ const escaping = /Escaping fixture/;
 const closed = /callback has ended/;
 const unfinished = /unfinished commands/;
 const interrupted = /interrupted/;
+const commandReceipt = /^command-\d+\.json$/;
 
 async function input() {
   await mkdir(join(cache, 'worktrees'), {recursive: true});
@@ -80,6 +82,12 @@ async function input() {
 
 function diagnostic(directory: string, name: string) {
   return join(cache, 'context', basename(directory), name);
+}
+
+async function commandReceipts(directory: string) {
+  return (await readdir(diagnostic(directory, '.'))).filter(name =>
+    commandReceipt.test(name)
+  );
 }
 
 async function retainedRoot(operation: Promise<unknown>): Promise<string> {
@@ -195,6 +203,10 @@ test('paths reject traversal and links that escape the private fixture', async (
         expect(() => fixture.path('C:\\outside')).toThrow(escaping);
         await symlink(source, fixture.path('external'));
         expect(() => fixture.path('external/dirty.ts')).toThrow(escaping);
+        await symlink(join(source, 'missing'), fixture.path('dangling'));
+        expect(() => fixture.path('dangling')).toThrow(escaping);
+        expect(() => fixture.path('dangling/new.ts')).toThrow(escaping);
+        await writeFile(fixture.path('new.ts'), 'private\n');
         expect(await readFile(fixture.path('dirty.ts'), 'utf8')).toBe('original\n');
       },
       {sourceRoot: source, signal}
@@ -215,6 +227,7 @@ test('paths reject traversal and links that escape the private fixture', async (
     expect(result.state).toBe('failed');
     expect(result.error).toContain('Escaping fixture link');
     expect(await readFile(join(source, 'dirty.ts'), 'utf8')).toBe('original\n');
+    await rm(directory, {recursive: true});
   } finally {
     await rm(source, {recursive: true, force: true});
   }
@@ -272,7 +285,14 @@ test.each(['bytes', 'file-set'])(
         await readFile(diagnostic(directory, 'result.json'), 'utf8')
       );
       expect(result.state).toBe('failed');
-      expect(result.commandCount).toBeLessThan(5);
+      const receipts = await commandReceipts(directory);
+      expect(receipts).toHaveLength(result.commandCount);
+      for (const name of receipts) {
+        const receipt = JSON.parse(await readFile(diagnostic(directory, name), 'utf8'));
+        expect(receipt.args).not.toContain('install');
+      }
+
+      await rm(directory, {recursive: true});
     } finally {
       allocationWatcher.close();
       copiedWatcher?.close();
@@ -281,6 +301,47 @@ test.each(['bytes', 'file-set'])(
     }
   }
 );
+
+test('commands preserve split UTF-8 output and drain children on receipt errors', async ({
+  signal,
+}) => {
+  const source = await input();
+  try {
+    await withBuildFixture(
+      'command-diagnostics',
+      async fixture => {
+        const directory = fixture.path('.');
+        const number = (await commandReceipts(directory)).length + 1;
+        // Offset the four-byte characters so a full pipe buffer splits a character.
+        const output = 'x' + '𐐀'.repeat(65_536);
+        await writeFile(fixture.path('output.txt'), output);
+        await writeFile(
+          fixture.path('output.mjs'),
+          "import {readFile} from 'node:fs/promises'; process.stdout.write(await readFile('output.txt'));"
+        );
+        expect((await fixture.nodeFile('output.mjs')).stdout).toBe(output);
+        expect(
+          await readFile(diagnostic(directory, `command-${number}.log`), 'utf8')
+        ).toBe(output);
+
+        const blocked = diagnostic(directory, `command-${number + 1}.json`);
+        await mkdir(blocked);
+        await writeFile(
+          fixture.path('finish.mjs'),
+          "import {writeFile} from 'node:fs/promises'; await writeFile('marker', 'finished');"
+        );
+        await expect(fixture.nodeFile('finish.mjs')).rejects.toMatchObject({
+          code: 'EISDIR',
+        });
+        expect(await readFile(fixture.path('marker'), 'utf8')).toBe('finished');
+        await rm(blocked, {recursive: true});
+      },
+      {sourceRoot: source, signal}
+    );
+  } finally {
+    await rm(source, {recursive: true, force: true});
+  }
+});
 
 test('callback failure retains private inputs and drains unfinished children', async ({
   signal,
@@ -327,6 +388,7 @@ await writeFile('started',JSON.stringify({parent:process.pid,child:child.pid}));
     const heartbeat = await readFile(join(directory, 'heartbeat'), 'utf8');
     await new Promise(fulfill => setTimeout(fulfill, 75));
     expect(await readFile(join(directory, 'heartbeat'), 'utf8')).toBe(heartbeat);
+    await rm(directory, {recursive: true});
   } finally {
     await rm(source, {recursive: true, force: true});
   }
@@ -354,6 +416,7 @@ test('abort after private mutation rejects even when the callback catches child 
       JSON.parse(await readFile(diagnostic(directory, 'result.json'), 'utf8')).state
     ).toBe('interrupted');
     expect(await readFile(join(source, 'dirty.ts'), 'utf8')).toBe('original\n');
+    await rm(directory, {recursive: true});
   } finally {
     await rm(source, {recursive: true, force: true});
   }
@@ -482,12 +545,14 @@ test('fixture bootstrap keeps an action-managed pnpm executable without npm_exec
 test('a symlinked home cache runs a complete fixture while real escapes still fail', async () => {
   const source = await input();
   const alias = join(source, 'linked-home');
-  await symlink(homedir(), alias);
-  await writeFile(join(source, '.gitignore'), 'linked-home\nnode_modules\n');
   const script = join(cache, 'context', `linked-home-${basename(source)}.mjs`);
-  await writeFile(
-    script,
-    `
+  try {
+    await symlink(homedir(), alias);
+    await writeFile(join(source, '.gitignore'), 'linked-home\nnode_modules\n');
+    await mkdir(dirname(script), {recursive: true});
+    await writeFile(
+      script,
+      `
 import assert from 'node:assert/strict';
 import {withBuildFixture} from ${JSON.stringify(join(root, 'scripts/test/buildFixture.ts'))};
 await withBuildFixture('linked-home', async fixture => {
@@ -498,8 +563,7 @@ await withBuildFixture('linked-home', async fixture => {
   console.log(JSON.stringify({cwd:node.cwd, path:node.path, fixture:fixture.path('.')}));
 }, {sourceRoot: ${JSON.stringify(source)}});
 `
-  );
-  try {
+    );
     const {stdout} = await execute(process.execPath, [script], {
       env: {...process.env, HOME: alias},
     });
@@ -510,6 +574,9 @@ await withBuildFixture('linked-home', async fixture => {
     ).toBe(true);
     expect(result.path.startsWith(result.fixture + '/')).toBe(true);
   } finally {
-    await rm(source, {recursive: true, force: true});
+    await Promise.all([
+      rm(script, {force: true}),
+      rm(source, {recursive: true, force: true}),
+    ]);
   }
 });

@@ -8,7 +8,6 @@ import createPreviewClient from '../../application/preview';
 import Toasts from '../toasts/toasts';
 import DatabaseActions from './databaseActions';
 
-const activeLabel = /Active database:/;
 const busyLabel = /Another operation/;
 test('startup gates actions, recovery names the failed file, and BUSY clears pending with dismissible guidance', async () => {
   const client = createPreviewClient();
@@ -40,12 +39,16 @@ test('startup gates actions, recovery names the failed file, and BUSY clears pen
       <Toasts />
     </Toast.Provider>
   );
-  expect(screen.queryByRole('button', {name: 'Database'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Create database'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Open database'})).not.toBeInTheDocument();
   await application.start();
   expect(await screen.findByRole('heading', {name: 'Recover Database'})).toBeVisible();
-  expect(screen.queryByRole('button', {name: 'Database'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Create database'})).toBeEnabled();
+  expect(screen.getByRole('button', {name: 'Open database'})).toBeEnabled();
   expect(screen.getByText('Failed remembered file: remembered.sqlite')).toBeVisible();
-  expect(screen.queryByText(activeLabel)).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Choose a saved database or retry.'
+  );
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', {name: 'Retry remembered database'}));
   expect(
@@ -58,7 +61,7 @@ test('startup gates actions, recovery names the failed file, and BUSY clears pen
       'Another operation is in progress. Try again when it finishes.'
     )
   ).toBeVisible();
-  expect(screen.queryByText('Waiting for database operation…')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Retry remembered database'})).toBeEnabled();
   await user.click(
     within(screen.getByRole('region', {name: 'Notifications'})).getByRole('button', {
       hidden: true,

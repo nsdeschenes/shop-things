@@ -1,4 +1,6 @@
+import {once} from 'node:events';
 import {mkdtemp, rm, stat} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -10,6 +12,7 @@ for (const parameter of ['', '?preview=false', '?preview=TRUE', '?preview=empty'
   test(`browser disables preview with ${parameter || 'no switch'}`, async ({page}) => {
     await page.goto(`/${parameter}#/customers`);
     await expect(page.getByText('Application unavailable', {exact: true})).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Add customer'})).toHaveCount(0);
     await expect(page.getByRole('button', {name: 'Add customer'})).toHaveCount(0);
   });
 }
@@ -26,22 +29,26 @@ test('explicit preview survives routing and reload without native storage', asyn
   await expect(
     page.getByRole('button', {name: 'Simulate remembered-file failure'})
   ).toHaveCount(0);
-  for (const name of [
-    'Create database',
-    'Open database',
-    'Retry remembered database',
-    'Back up database',
-    'Restore backup',
-    'Export all customers',
-  ]) {
-    await expect(page.getByRole('button', {name, exact: true})).toHaveCount(0);
-    await expect(page.getByRole('button', {name, exact: true})).toHaveCount(0);
-  }
-
   await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
   await expect(page.getByRole('textbox', {name: 'First name'})).toBeEnabled();
   await page.getByRole('link', {name: 'Customer records Shop Things'}).click();
   await expect(page.getByRole('heading', {name: 'Customers', exact: true})).toBeVisible();
+  await page.getByRole('link', {name: 'Database settings'}).click();
+  await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
+  for (const name of [
+    'Create database',
+    'Open database',
+    'Back up database',
+    'Restore backup',
+    'Import customers',
+    'Export all customers',
+  ]) {
+    await expect(page.getByRole('button', {name, exact: true})).toBeDisabled();
+  }
+
+  await expect(page.getByRole('button', {name: 'Retry remembered database'})).toHaveCount(
+    0
+  );
   expect(new URL(page.url()).searchParams.get('preview')).toBe('true');
   await page.reload();
   await expect(
@@ -55,9 +62,15 @@ test('explicit preview survives routing and reload without native storage', asyn
 for (const development of [true, false]) {
   test(`real Electron ${development ? 'development resource' : 'bundled HTML'} bootstrap`, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'shop-things-renderer-'));
+    const developmentUrl = 'http://127.0.0.1:5179/';
     const application = await launchElectron(directory, {
       SHOP_THINGS_ACCEPTANCE_DENY_HANDSHAKE: 'true',
-      VITE_DEV_SERVER_URL: development ? 'http://127.0.0.1:5179/' : '',
+      VITE_DEV_SERVER_URL: development ? developmentUrl : '',
+    });
+    const requests: string[] = [];
+    const destination = createServer((request, response) => {
+      requests.push(request.url ?? '');
+      response.end('Unexpected navigation');
     });
     try {
       const page = await application.firstWindow();
@@ -85,6 +98,12 @@ for (const development of [true, false]) {
         messages.indexOf('shop-things:database.status')
       );
       const url = new URL(page.url());
+      url.hash = '';
+      expect(url.href).toBe(
+        development
+          ? developmentUrl
+          : new URL('../packages/electron/dist/renderer/index.html', import.meta.url).href
+      );
       url.search = '?preview=true';
       url.hash = '/customers/new';
       await application.evaluate(async ({BrowserWindow}, destination) => {
@@ -99,14 +118,45 @@ for (const development of [true, false]) {
       await expect(
         page.getByRole('heading', {name: 'Set Up Your Database'})
       ).toBeVisible();
-      await page.evaluate(() => {
-        window.open('https://example.com');
-      });
-      expect(application.windows()).toHaveLength(1);
+      await once(destination.listen(0, '127.0.0.1'), 'listening');
+      const address = destination.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Navigation destination did not bind.');
+      }
+
+      const origin = `http://127.0.0.1:${address.port}`;
       const before = page.url();
-      await page.evaluate(() => {
-        location.href = 'https://example.com';
+      await application.evaluate(({BrowserWindow}) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+        contents.on('did-create-window', () => {
+          Reflect.set(globalThis, 'unexpectedWindow', true);
+        });
+        // Observe the decision after the production listener has run.
+        contents.on('will-frame-navigate', event => {
+          if (event.isMainFrame) {
+            Reflect.set(globalThis, 'navigationDecision', {
+              url: event.url,
+              denied: event.defaultPrevented,
+            });
+          }
+        });
       });
+      expect(
+        await page.evaluate(url => window.open(url) === null, `${origin}/popup`)
+      ).toBe(true);
+      await page.evaluate(url => {
+        location.href = url;
+      }, `${origin}/navigate`);
+      await expect
+        .poll(() =>
+          application.evaluate(() => Reflect.get(globalThis, 'navigationDecision'))
+        )
+        .toEqual({url: `${origin}/navigate`, denied: true});
+      expect(
+        await application.evaluate(() => Reflect.has(globalThis, 'unexpectedWindow'))
+      ).toBe(false);
+      expect(application.windows()).toHaveLength(1);
+      expect(requests).toEqual([]);
       expect(
         await application.evaluate(({BrowserWindow}) =>
           BrowserWindow.getAllWindows()[0]!.webContents.getURL()
@@ -126,6 +176,7 @@ for (const development of [true, false]) {
       );
       expect(protectedStatus.status).toBe('success');
     } finally {
+      await destination[Symbol.asyncDispose]();
       await application.close();
       await rm(directory, {recursive: true, force: true});
     }
@@ -196,6 +247,8 @@ test('actual newer database notification wins over a delayed startup status resp
     const messages = await application.evaluate(() =>
       Reflect.get(globalThis, 'acceptanceIpc')
     );
+    expect(messages).toContain('shop-things:state-subscribe');
+    expect(messages).toContain('shop-things:database.status');
     expect(messages.indexOf('shop-things:state-subscribe')).toBeLessThan(
       messages.indexOf('shop-things:database.status')
     );

@@ -66,10 +66,20 @@ test('validates before encrypted replacement, restores after restart, and clears
           'Square rejected the access token. Reconnect with a valid production token.',
       },
     });
+    expect(f.request.mock.lastCall?.[1]?.headers).toMatchObject({
+      Authorization: 'Bearer INVALID_TOKEN',
+    });
     expect(await readFile(f.path)).toEqual(persisted);
     expect(await restarted.status()).toEqual({
       status: 'success',
       value: {configured: true},
+    });
+    expect(await restarted.listAppointments(range)).toEqual({
+      status: 'success',
+      value: [],
+    });
+    expect(f.request.mock.lastCall?.[1]?.headers).toMatchObject({
+      Authorization: `Bearer ${token}`,
     });
     expect(await restarted.save({accessToken: null})).toEqual({
       status: 'success',
@@ -117,10 +127,13 @@ test.each([
             'The saved Square connection could not be unlocked. Reconnect Square or clear the connection.',
         },
       });
-      expect(await restarted.save({accessToken: null})).toEqual({
-        status: 'success',
-        value: {configured: false},
-      });
+      const cleared = {status: 'success', value: {configured: false}};
+      expect(await restarted.save({accessToken: null})).toEqual(cleared);
+      expect(await restarted.status()).toEqual(cleared);
+      await expect(stat(f.path)).rejects.toMatchObject({code: 'ENOENT'});
+      expect(
+        await new SquareAppointments(f.path, unsafeStorage, f.request).status()
+      ).toEqual(cleared);
     } finally {
       await f.close();
     }
@@ -374,7 +387,10 @@ test('sanitizes transport, permissions, malformed responses, and repeated pagina
         message: 'Square is unavailable. Check your connection and try again.',
       },
     });
-    f.request.mockImplementation(async () => json({cursor: 'same-page'}));
+    const beforePagination = f.request.mock.calls.length;
+    f.request
+      .mockResolvedValueOnce(json({cursor: 'same-page'}))
+      .mockResolvedValueOnce(json({cursor: 'same-page'}));
     expect(await f.square.listAppointments(range)).toEqual({
       status: 'error',
       error: {
@@ -382,6 +398,7 @@ test('sanitizes transport, permissions, malformed responses, and repeated pagina
         message: 'Square is unavailable. Check your connection and try again.',
       },
     });
+    expect(f.request).toHaveBeenCalledTimes(beforePagination + 2);
   } finally {
     await f.close();
   }

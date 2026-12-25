@@ -15,7 +15,7 @@ test('opens and closes a caller-selected database file', async () => {
     expect((await stat(databaseFilePath)).isFile()).toBeTruthy();
     expect('client' in handle).toBe(false);
   } finally {
-    handle.close();
+    await handle.close();
     await rm(directory, {recursive: true, force: true});
   }
 });

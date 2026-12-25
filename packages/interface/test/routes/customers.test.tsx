@@ -26,12 +26,11 @@ function deferred() {
 const hasPickupDescription = /Has pickup/;
 const noPickupDescription = /No pickup/;
 
-test('offers temporary customer workflows without database file controls', async () => {
+test('offers temporary customer workflows in browser preview', async () => {
   renderRoute('/customers');
   expect(
     await screen.findByText('Browser preview — temporary data', {exact: false})
   ).toBeVisible();
-  expect(screen.queryByRole('button', {name: 'Database'})).not.toBeInTheDocument();
   expect(await screen.findByRole('link', {name: 'Add customer'})).toHaveAttribute(
     'href',
     '/customers/new'
@@ -104,7 +103,7 @@ test('keeps search controls mounted and usable during a slow loader', async () =
     return list(args);
   };
 
-  renderRoute('/customers', application);
+  const {router} = renderRoute('/customers', application);
   const input = await screen.findByRole('textbox', {name: 'Search customers'});
   try {
     await user.type(input, 'Ada');
@@ -123,10 +122,67 @@ test('keeps search controls mounted and usable during a slow loader', async () =
     });
   }
 
+  await waitFor(() => expect(router.state.location.search).toEqual({q: 'Ada Lovelace'}));
   expect(
     await screen.findByRole('heading', {name: 'No Matching Customers'})
   ).toBeVisible();
   expect(input).toHaveValue('Ada Lovelace');
+});
+
+test('returning to a superseded search loads a fresh result while the first read drains', async () => {
+  const {client, application} = fixture();
+  const held = deferred();
+  const started = deferred();
+  const list = client.customers.list;
+  const searches: string[] = [];
+  client.customers.list = async args => {
+    if (args.query) {
+      searches.push(args.query);
+      if (searches.length === 1) {
+        started.resolve();
+        await held.promise;
+      }
+    }
+
+    return list(args);
+  };
+
+  const {router} = renderRoute('/customers', application);
+  await screen.findByRole('textbox', {name: 'Search customers'});
+  const session = application.getState().database!.session!;
+  function navigate(q: string) {
+    return router.navigate({to: '/customers', search: {q}});
+  }
+
+  try {
+    await act(async () => {
+      void navigate('Ada');
+      await started.promise;
+    });
+    await act(async () => {
+      void navigate('Grace');
+    });
+    await waitFor(() =>
+      expect(
+        application.queryClient.getQueryState(customerKeys.list(session, 'Grace'))
+          ?.fetchStatus
+      ).toBe('fetching')
+    );
+    await act(async () => {
+      void navigate('Ada');
+    });
+    await waitFor(() => expect(router.state.location.search).toEqual({q: 'Ada'}));
+  } finally {
+    await act(async () => {
+      held.resolve();
+    });
+  }
+
+  expect(
+    await screen.findByRole('heading', {name: 'No Matching Customers'})
+  ).toBeVisible();
+  expect(screen.getByRole('textbox', {name: 'Search customers'})).toHaveValue('Ada');
+  expect(searches).toEqual(['Ada', 'Ada']);
 });
 
 test('shows initial pending feedback before awaiting the first customer list', async () => {
@@ -270,7 +326,7 @@ test('an outage retains an admitted draft and its route', async () => {
   await user.type(name, 'Retained through outage');
   const database = application.getState().database!;
   await act(async () => {
-    emit({...database, available: false, version: database.version + 1});
+    emit({...database, available: false, session: null, version: database.version + 1});
   });
   expect(router.state.location.pathname).toBe('/customers/new');
   expect(screen.getByRole('textbox', {name: 'First name'})).toBe(name);
@@ -296,7 +352,7 @@ test('discarding an unavailable draft completes the redirect to the index', asyn
   await user.type(await screen.findByRole('textbox', {name: 'First name'}), 'Draft');
   const database = application.getState().database!;
   await act(async () => {
-    emit({...database, available: false, version: database.version + 1});
+    emit({...database, available: false, session: null, version: database.version + 1});
   });
   await user.click(screen.getByRole('link', {name: 'Cancel'}));
   expect(

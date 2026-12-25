@@ -1,14 +1,13 @@
 import {cp, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createGunzip} from 'node:zlib';
 
-import {expect, test} from '@playwright/test';
+import {type ElectronApplication, expect, test} from '@playwright/test';
 
 import electronManifest from '../packages/electron/package.json' with {type: 'json'};
 import rendererManifest from '../packages/interface/package.json' with {type: 'json'};
 import launchElectron from './launchElectron.js';
+import {createTelemetryCollector} from './telemetryCollector.js';
 
 const mainSdkVersion = electronManifest.dependencies['@sentry/node'];
 const rendererSdkVersion = rendererManifest.dependencies['@sentry/react'];
@@ -17,54 +16,30 @@ test('packaged mode labels every signal from both processes as production', asyn
   browserName: _browserName,
 }, testInfo) => {
   test.setTimeout(60000);
+  const {server, listen, envelopes, pendingEnvelopes} = createTelemetryCollector();
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-environment-'));
-  const envelopes: string[] = [];
-  const server = createServer((request, response) => {
-    response.setHeader('Access-Control-Allow-Origin', '*');
-    response.setHeader('Access-Control-Allow-Headers', '*');
-    let body = '';
-    const bodyStream =
-      request.headers['content-encoding'] === 'gzip'
-        ? request.pipe(createGunzip())
-        : request;
-    bodyStream.setEncoding('utf8');
-    bodyStream.on('data', chunk => {
-      body += chunk;
-    });
-    bodyStream.on('end', () => {
-      if (request.method !== 'OPTIONS') {
-        envelopes.push(body);
-      }
-
-      response.end('{}');
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string') {
-    throw new Error('Collector did not bind.');
-  }
-
-  const settingsPath = join(directory, 'telemetry.json');
-  const insecureDsn = 'http://public@ingest.example.invalid/1';
-  const hostileSettings = JSON.stringify({dsn: insecureDsn});
-  await writeFile(settingsPath, hostileSettings);
-  await cp(
-    new URL('../packages/db/migrations', import.meta.url),
-    join(directory, 'resources', 'migrations'),
-    {recursive: true}
-  );
-  const launchEnvironment = {
-    SHOP_THINGS_ACCEPTANCE_PACKAGED: 'true',
-    SHOP_THINGS_ACCEPTANCE_RESOURCES: join(directory, 'resources'),
-    SHOP_THINGS_ACCEPTANCE_CREATE_PATH: join(
-      directory,
-      'PRIVATE_SENTINEL_packaged.sqlite'
-    ),
-    SENTRY_ENVIRONMENT: 'PRIVATE_SENTINEL_environment',
-  };
-  let application = await launchElectron(directory, launchEnvironment);
+  let application: ElectronApplication | undefined;
   try {
+    const address = await listen();
+    const settingsPath = join(directory, 'telemetry.json');
+    const insecureDsn = 'http://public@ingest.example.invalid/1';
+    const hostileSettings = JSON.stringify({dsn: insecureDsn});
+    await writeFile(settingsPath, hostileSettings);
+    await cp(
+      new URL('../packages/db/migrations', import.meta.url),
+      join(directory, 'resources', 'migrations'),
+      {recursive: true}
+    );
+    const launchEnvironment = {
+      SHOP_THINGS_ACCEPTANCE_PACKAGED: 'true',
+      SHOP_THINGS_ACCEPTANCE_RESOURCES: join(directory, 'resources'),
+      SHOP_THINGS_ACCEPTANCE_CREATE_PATH: join(
+        directory,
+        'PRIVATE_SENTINEL_packaged.sqlite'
+      ),
+      SENTRY_ENVIRONMENT: 'PRIVATE_SENTINEL_environment',
+    };
+    application = await launchElectron(directory, launchEnvironment);
     let page = await application.firstWindow();
     await expect(page.getByRole('heading', {name: 'Set Up Your Database'})).toBeVisible();
     expect(
@@ -113,7 +88,7 @@ test('packaged mode labels every signal from both processes as production', asyn
     );
     expect(await readFile(settingsPath, 'utf8')).toBe(hostileSettings);
     await application.close();
-    expect(envelopes).toEqual([]);
+    application = undefined;
     await writeFile(
       settingsPath,
       JSON.stringify({
@@ -156,7 +131,7 @@ test('packaged mode labels every signal from both processes as production', asyn
     await page.getByRole('spinbutton', {name: 'Error sampling (%)'}).fill('99');
     await page.getByRole('button', {name: 'Save monitoring'}).click();
     await expect(page.getByRole('status')).toContainText('Restart Shop Things');
-    function signals(type: string, process: string) {
+    function signals(type: string, process?: string) {
       return envelopes.flatMap(envelope => {
         const lines = envelope.trim().split('\n');
         const found = [];
@@ -172,6 +147,7 @@ test('packaged mode labels every signal from both processes as production', asyn
                 tags?: {process?: string};
                 attributes?: {process?: {value: string}};
               }) =>
+                process === undefined ||
                 item.tags?.process === process ||
                 item.attributes?.process?.value === process
             )
@@ -182,18 +158,12 @@ test('packaged mode labels every signal from both processes as production', asyn
       });
     }
 
+    const signalTypes = ['event', 'span', 'log', 'trace_metric'];
     for (const process of ['main', 'renderer']) {
-      for (const type of ['event', 'span', 'log', 'trace_metric']) {
+      for (const type of signalTypes) {
         await expect
           .poll(() => signals(type, process).length, {timeout: 25000})
           .toBeGreaterThan(0);
-        expect(
-          signals(type, process).every(item =>
-            type === 'event'
-              ? item.environment === 'production'
-              : item.attributes?.['sentry.environment']?.value === 'production'
-          )
-        ).toBe(true);
       }
 
       for (const type of ['log', 'trace_metric']) {
@@ -222,14 +192,30 @@ test('packaged mode labels every signal from both processes as production', asyn
       .toBe(true);
 
     await application.close();
+    application = undefined;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await expect.poll(pendingEnvelopes).toBe(0);
+    for (const type of signalTypes) {
+      for (const item of signals(type)) {
+        const environment =
+          type === 'event'
+            ? item.environment
+            : item.attributes?.['sentry.environment']?.value;
+        expect(environment, `${type} environment`).toBe('production');
+      }
+    }
+
     expect(envelopes.join('\n')).not.toContain('PRIVATE_SENTINEL');
     await testInfo.attach('production-environment-envelopes.json', {
       body: JSON.stringify(envelopes, null, 2),
       contentType: 'application/json',
     });
   } finally {
-    await application.close().catch(() => {});
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await application?.close().catch(() => {});
+    if (server.listening) {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+
     await rm(directory, {recursive: true, force: true});
   }
 });

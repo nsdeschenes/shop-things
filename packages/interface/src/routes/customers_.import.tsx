@@ -1,12 +1,19 @@
 import type {ImportReview as Review} from '@shop-things/contract';
 import * as stylex from '@stylexjs/stylex';
 import {queryOptions, useQuery} from '@tanstack/react-query';
-import {createFileRoute, redirect} from '@tanstack/react-router';
+import {createFileRoute, redirect, useRouter} from '@tanstack/react-router';
 import {useRef, useState, useSyncExternalStore, type ComponentProps} from 'react';
 import {z} from 'zod';
 
-import {databaseTransitionPending} from '../application/availability';
-import type {Application, RequestScope} from '../application/controller';
+import {
+  customerDatabaseAvailable,
+  databaseTransitionPending,
+} from '../application/availability';
+import type {
+  Application,
+  ApplicationState,
+  RequestScope,
+} from '../application/controller';
 import {CustomerRequestError, refreshSavedCustomers} from '../application/customers';
 import {admitCustomerRoute} from '../application/routing';
 import Button from '../components/button/button';
@@ -55,7 +62,7 @@ const styles = stylex.create({
 type CommittedImport = {session: string; addedCount: number; skippedCount: number};
 
 function importAvailability(
-  database: ReturnType<Application['getState']>['database'],
+  database: ApplicationState['database'],
   session: string
 ): 'unavailable' | 'current' | 'expired' {
   if (!database?.available) {
@@ -99,19 +106,36 @@ export const Route = createFileRoute('/customers_/import')({
   validateSearch: z.object({importId: z.string().optional()}),
   loaderDeps: ({search}) => ({importId: search.importId}),
   beforeLoad: admitCustomerRoute,
-  loader: async ({context: {application, queryClient, session, readScope}, deps}) => {
-    if (!deps.importId || !session) {
-      throw redirect({to: '/customers'});
-    }
+  loader: {
+    // A cached match can outlive a committed or evicted backend review.
+    staleReloadMode: 'blocking',
+    handler: async ({context: {application, queryClient, session, readScope}, deps}) => {
+      if (!deps.importId || !session) {
+        throw redirect({to: '/customers'});
+      }
 
-    return queryClient.fetchQuery(
-      importReviewOptions(application, session, deps.importId, readScope)
-    );
+      return queryClient.fetchQuery({
+        ...importReviewOptions(application, session, deps.importId, readScope),
+        // Protected navigation preloads with a read token. The frozen handoff
+        // must reuse that result until the router resolves and releases the draft.
+        staleTime: readScope ? 0 : Infinity,
+      });
+    },
   },
   pendingComponent: CustomerRoutePending,
   errorComponent: CustomerRouteError,
-  component: ImportReview,
+  component: ImportReviewRoute,
 });
+
+function ImportReviewRoute() {
+  const loaded = Route.useLoaderData();
+  return (
+    <ImportReview
+      key={JSON.stringify([loaded.session, loaded.importId])}
+      loaded={loaded}
+    />
+  );
+}
 
 function importReviewActions({
   state,
@@ -121,7 +145,7 @@ function importReviewActions({
   updating,
   committed,
 }: {
-  state: ReturnType<Application['getState']>;
+  state: ApplicationState;
   review: ReturnType<typeof Route.useLoaderData>;
   refreshing: boolean;
   saving: boolean;
@@ -130,7 +154,10 @@ function importReviewActions({
 }) {
   const availability = importAvailability(state.database, review.session);
   const operationPending = refreshing || Boolean(state.pendingFile);
-  const databaseBlocked = availability !== 'current' || databaseTransitionPending(state);
+  const databaseBlocked =
+    availability !== 'current' ||
+    state.recoveryRequired ||
+    databaseTransitionPending(state);
   const cancelDisabled = saving || operationPending;
   const disabled = updating || Boolean(committed) || cancelDisabled || databaseBlocked;
   const showReview = review.status === 'ready' && !committed;
@@ -143,11 +170,12 @@ function importReviewActions({
   };
 }
 
-function ImportReview() {
-  const loaded = Route.useLoaderData();
+function ImportReview({loaded}: {loaded: Review}) {
+  const router = useRouter();
   const {application, queryClient} = Route.useRouteContext();
+  const options = importReviewOptions(application, loaded.session, loaded.importId);
   const {data: review} = useQuery({
-    ...importReviewOptions(application, loaded.session, loaded.importId),
+    ...options,
     initialData: loaded,
   });
   const [updating, setUpdating] = useState(false);
@@ -176,7 +204,12 @@ function ImportReview() {
         return;
       }
 
-      await navigate({to: '/customers'});
+      const {pathname, search} = router.latestLocation;
+      if (pathname !== Route.fullPath || search.importId !== review.importId) {
+        return;
+      }
+
+      await navigate({to: '/customers', replace: true});
       if (captured.isCurrent()) {
         setRefreshError(false);
         application.toasts.success({
@@ -221,6 +254,12 @@ function ImportReview() {
           const actual = result.value;
           setCommitted(actual);
           setSaving(false);
+          // The backend consumed this review. Keep local totals available for refresh retries.
+          await queryClient.invalidateQueries({
+            queryKey: options.queryKey,
+            exact: true,
+            refetchType: 'none',
+          });
           await refresh(actual);
         }
       } else if (result.status === 'error') {
@@ -334,6 +373,11 @@ function ImportReview() {
         </div>
       </section>
       {feedback && <p role="alert">{feedback}</p>}
+      <ImportDatabaseRecovery
+        application={application}
+        state={state}
+        disabled={cancelDisabled || updating}
+      />
       <ImportCommitStatus
         saving={saving}
         refreshing={refreshing}
@@ -350,6 +394,38 @@ function ImportReview() {
         onResolve={resolve}
       />
     </PageShell>
+  );
+}
+
+function ImportDatabaseRecovery({
+  application,
+  state,
+  disabled,
+}: {
+  application: Application;
+  state: ApplicationState;
+  disabled: boolean;
+}) {
+  if (customerDatabaseAvailable(state)) {
+    return null;
+  }
+
+  return (
+    <section role="alert">
+      <p>
+        {state.reconciling
+          ? 'Checking database status…'
+          : (state.error ?? 'The database is unavailable. Your review is retained.')}
+      </p>
+      <Button
+        disabled={disabled || databaseTransitionPending(state)}
+        onClick={() => {
+          void application.reconcile();
+        }}
+      >
+        Check database status
+      </Button>
+    </section>
   );
 }
 
@@ -412,8 +488,6 @@ function ImportReviewContent({
   const notice =
     availability === 'expired' ? (
       <p role="alert">This import expired. Choose the file again.</p>
-    ) : availability === 'unavailable' ? (
-      <p role="alert">The database is unavailable. Your review is retained.</p>
     ) : null;
   if (!showReview) {
     return (

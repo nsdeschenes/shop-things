@@ -120,24 +120,77 @@ it.each(['', '\r\n\n', csv([])])(
   }
 );
 
+const invalidUtf8 = Buffer.from(csv([{...source, firstName: 'Invalid'}]));
+invalidUtf8[invalidUtf8.indexOf('Invalid')] = 0xff;
+const headerReason =
+  'Use each exported column name exactly once. Only hasPickup may be omitted.';
+const withPickup = [...header, 'hasPickup'];
+const validCsv = csv([source]);
+
 it.each([
-  Buffer.from([0xff]),
-  'wrong,header',
-  csv([], [...header.slice(0, -1), 'firstName']),
-  csv([], ['id', ...header]),
-  csv(
-    [],
-    header.map(column => (column === 'customerNumber' ? ' customerNumber' : column))
-  ),
-  csv([source]) + '\n"unclosed',
-  csv([]) + '\nshort,row',
-  csv([]) + '\n"name"x,' + ','.repeat(13),
-  csv([]) + '\r' + csv([source]),
-])('rejects encoding, header or structure before field review: %j', async text => {
+  {text: invalidUtf8, column: 'file', reason: 'The file must contain valid UTF-8 text.'},
+  {text: 'wrong,header', column: 'header', reason: headerReason},
+  {
+    text: csv([], [...header.slice(0, -1), 'firstName']),
+    column: 'header',
+    reason: headerReason,
+  },
+  {text: csv([], ['id', ...header]), column: 'header', reason: headerReason},
+  {
+    text: csv([], [' customerNumber', ...header.slice(1)]),
+    column: 'header',
+    reason: headerReason,
+  },
+  {
+    text: validCsv.slice(0, -1),
+    column: 'file',
+    reason: 'A quoted cell is missing its closing quote.',
+  },
+  {
+    text: validCsv.slice(0, validCsv.lastIndexOf(',')),
+    column: 'file',
+    recordNumber: 1,
+    reason: 'Each customer record must contain exactly 14 cells.',
+  },
+  {text: validCsv + 'x', column: 'file', reason: 'Malformed CSV quoting.'},
+  {
+    text: validCsv.replace('\r\n', '\r'),
+    column: 'file',
+    reason: 'Use LF or CRLF record endings.',
+  },
+  {
+    text: validCsv.replace(csv([]), csv([], withPickup)),
+    column: 'file',
+    recordNumber: 1,
+    reason: 'Each customer record must contain exactly 15 cells.',
+  },
+])(
+  'rejects invalid CSV before field review: $reason ($#)',
+  async ({text, column, reason, recordNumber = null}) => {
+    const f = await setup();
+    const review = await f.prepare(text);
+    expect(review.status).toBe('rejected');
+    expect(review.rows).toEqual([]);
+    expect(review.diagnostics).toEqual([{column, reason, recordNumber}]);
+  }
+);
+
+it('stops at the column limit before reading another cell', async () => {
   const f = await setup();
-  const review = await f.prepare(text);
-  expect(review.status).toBe('rejected');
-  expect(review.rows).toEqual([]);
+  const extra = ',"unclosed';
+  expect((await f.prepare(csv([], withPickup) + extra)).diagnostics).toEqual([
+    {column: 'header', reason: headerReason, recordNumber: null},
+  ]);
+  for (const columns of [header, withPickup]) {
+    const text = csv([{...source, comments: 'line 1\nline 2'}, source], columns);
+    expect((await f.prepare(text + extra)).diagnostics).toEqual([
+      {
+        column: 'file',
+        recordNumber: 2,
+        reason: `Each customer record must contain exactly ${columns.length} cells.`,
+      },
+    ]);
+  }
 });
 
 it('rejects file and customer-record limits', async () => {
@@ -149,11 +202,22 @@ it('rejects file and customer-record limits', async () => {
     (await f.prepare(csv(Array.from<object>({length: 10001}).fill(source))))
       .diagnostics[0]?.reason
   ).toContain('10,000');
-  const largest = await f.prepare(
+  const atLimit =
     csv(
-      Array.from<object>({length: 10000}).fill({...source, email: 'shared@example.test'})
-    )
-  );
+      Array.from<object>({length: 10000}).fill({
+        ...source,
+        email: 'shared@example.test',
+        comments: 'line 1\nline 2',
+      })
+    ) + '\r\n\n';
+  expect((await f.prepare(atLimit + '"unclosed')).diagnostics).toEqual([
+    {
+      column: 'file',
+      recordNumber: null,
+      reason: 'Files must contain at most 10,000 customer records.',
+    },
+  ]);
+  const largest = await f.prepare(atLimit);
   expect(largest.rows).toHaveLength(10000);
   expect(largest.matchGroups).toHaveLength(1);
   expect(largest.matchGroups[0]?.targets).toHaveLength(10000);
@@ -197,7 +261,7 @@ it.each([
   expect(review.rows[0]?.values.donate).toBe(value);
 });
 
-it('accepts reordered pickup values and rejects invalid or missing cells', async () => {
+it('accepts reordered pickup values and rejects invalid cells', async () => {
   const f = await setup();
   const columns = ['hasPickup', ...header];
   const review = await f.prepare(
@@ -211,10 +275,10 @@ it('accepts reordered pickup values and rejects invalid or missing cells', async
   );
   expect(review.rows.map(row => row.values.hasPickup)).toEqual([true, false]);
   const invalid = await f.prepare(csv([{...source, hasPickup: 'yes'}], columns));
-  expect(invalid.diagnostics[0]?.column).toBe('hasPickup');
-  expect((await f.prepare(csv([], columns) + '\n' + ','.repeat(13))).status).toBe(
-    'rejected'
-  );
+  expect(invalid.status).toBe('rejected');
+  expect(invalid.diagnostics).toEqual([
+    {recordNumber: 1, column: 'hasPickup', reason: 'Use exactly true, false, 1, or 0.'},
+  ]);
 });
 
 it('accepts numeric boundaries and valid lexical alternatives', async () => {
@@ -233,7 +297,18 @@ it('accepts numeric boundaries and valid lexical alternatives', async () => {
     ])
   );
   expect(review.status).toBe('ready');
-  expect(review.rows).toHaveLength(2);
+  expect(review.rows).toMatchObject([
+    {
+      sourceCustomerNumber: Number.MAX_SAFE_INTEGER,
+      assignedCustomerNumber: Number.MAX_SAFE_INTEGER,
+      values: {
+        stock: Number.MAX_SAFE_INTEGER,
+        balance: '-1000000000000',
+        previousBalance: '-0.0',
+      },
+    },
+    {values: {stock: 0, balance: '00012.3'}},
+  ]);
 });
 
 it('rejects the whole file and truncates details while counting invalid records once', async () => {
@@ -277,13 +352,25 @@ it('cancels the picker and releases admission during review; reopening expires p
   };
   drafts.register(participant);
   f.options.drafts = drafts;
-  expect((await f.service.handlers['database.open']()).status).toBe('success');
+  const session = success(await f.service.handlers['database.open']()).session!;
   expect(
     await f.service.handlers['imports.review']({
       session: f.session,
       importId: review.importId,
     })
   ).toMatchObject({status: 'error', error: {code: 'STALE_SESSION'}});
+  expect(
+    await f.service.handlers['imports.review']({session, importId: review.importId})
+  ).toMatchObject({
+    status: 'error',
+    error: {
+      code: 'STALE_SESSION',
+      message: 'This import expired. Choose the file again.',
+    },
+  });
+  expect(
+    success(await f.service.handlers['customers.list']({session, query: ''}))
+  ).toEqual([]);
 });
 
 it.each([
@@ -451,7 +538,10 @@ it('identifies saved matches without treating blank contacts or numbers as match
   const review = success(
     await f.service.handlers['imports.prepare']({session: f.session})
   );
-  expect(review.rows.map(row => row.matches.length)).toEqual([2, 0]);
+  expect(review.matchGroups.map(group => group.reason)).toEqual(['email', 'phone']);
+  const groupIds = review.matchGroups.map(group => group.id);
+  expect(new Set(groupIds).size).toBe(2);
+  expect(review.rows.map(row => row.matches)).toEqual([groupIds, []]);
   for (const group of review.matchGroups) {
     expect(group.targets).toContainEqual({
       kind: 'customer',
@@ -529,4 +619,26 @@ it('replans numbers when skipped rows relinquish reservations and consume no all
   expect(
     success(await f.service.handlers['customers.list']({session: f.session, query: ''}))
   ).toEqual([]);
+});
+
+it('keeps the eight latest reviews for back navigation and expires older imports', async () => {
+  const f = await setup();
+  const first = await f.prepare(csv([source]));
+  const second = await f.prepare(csv([{...source, firstName: 'Mary'}]));
+  for (let index = 0; index < 7; index++) {
+    await f.prepare(csv([source]));
+  }
+
+  function review(importId: string) {
+    return f.service.handlers['imports.review']({session: f.session, importId});
+  }
+
+  expect(await review(first.importId)).toMatchObject({
+    status: 'error',
+    error: {
+      code: 'STALE_SESSION',
+      message: 'This import expired. Choose the file again.',
+    },
+  });
+  expect(success(await review(second.importId))).toEqual(second);
 });

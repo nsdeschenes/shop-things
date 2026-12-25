@@ -171,12 +171,16 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     const count = Metric.counter('application.action.count');
     const duration = Metric.histogram('application.action.duration', {boundaries: []});
     await Effect.runPromise(Metric.update(count, 999));
-    for (const outcome of ['success', 'failure', 'interrupt'] as const) {
+    for (const [outcome, amount, elapsed] of [
+      ['success', 2, 12.5],
+      ['failure', 3, 13.5],
+      ['interrupt', 4, 14.5],
+    ] as const) {
       const exit = await Effect.runPromiseExit(
         main.phaseEffect('database.listCustomers', () =>
           Effect.gen(function* () {
-            yield* Metric.update(count, 2);
-            yield* Metric.update(duration, 12.5);
+            yield* Metric.update(count, amount);
+            yield* Metric.update(duration, elapsed);
             yield* Metric.update(Metric.counter('private-effect-metric'), 1);
             if (outcome === 'failure') {
               return yield* Effect.fail('private-effect-failure');
@@ -196,6 +200,9 @@ describe('main Effect telemetry', {concurrent: false}, () => {
         )
       );
       expect(Exit.isSuccess(exit)).toBe(outcome === 'success');
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(
+        outcome === 'interrupt'
+      );
     }
 
     await main.flush();
@@ -203,10 +210,10 @@ describe('main Effect telemetry', {concurrent: false}, () => {
     const metrics = signals('trace_metric');
     expect(
       metrics.filter(item => item.name === count.id).map(item => item.value)
-    ).toEqual([2, 2, 2]);
+    ).toEqual([2, 3, 4]);
     expect(
       metrics.filter(item => item.name === duration.id).map(item => item.value)
-    ).toEqual([12.5, 12.5, 12.5]);
+    ).toEqual([12.5, 13.5, 14.5]);
     expect(metrics.every(item => item.attributes?.stock === undefined)).toBe(true);
     expect(
       metrics.every(
@@ -273,7 +280,17 @@ describe('main Effect telemetry', {concurrent: false}, () => {
 
     expect(executions).toBe(3);
     const logs = signals('log');
-    expect(logs).toHaveLength(3);
+    const completions = [
+      ['customers.update', 'success'],
+      ['customers.list', 'error'],
+      ['customers.delete', 'error'],
+    ];
+    function completion(item: Signal) {
+      return [item.attributes?.action?.value, item.attributes?.outcome?.value];
+    }
+
+    expect(logs).toHaveLength(completions.length);
+    expect(logs.map(completion)).toEqual(expect.arrayContaining(completions));
     expect(
       logs.find(item => item.attributes?.action?.value === 'customers.update')
     ).toMatchObject({
@@ -297,19 +314,17 @@ describe('main Effect telemetry', {concurrent: false}, () => {
       logs.find(item => item.attributes?.action?.value === 'customers.list')
     ).toMatchObject({attributes: {outcome: {value: 'error'}, code: {value: 'BUSY'}}});
     const metrics = signals('trace_metric');
-    expect(
-      metrics
-        .filter(item => item.name === 'application.action.count')
-        .map(item => item.value)
-    ).toEqual([1, 1, 1]);
-    expect(
-      metrics.filter(item => item.name === 'application.action.duration')
-    ).toHaveLength(3);
-    expect(
-      metrics
-        .filter(item => item.name === 'application.action.duration')
-        .every(item => Number.isFinite(item.value) && item.value! >= 0)
-    ).toBe(true);
+    const counts = metrics.filter(item => item.name === 'application.action.count');
+    const durations = metrics.filter(item => item.name === 'application.action.duration');
+    for (const measurements of [counts, durations]) {
+      expect(measurements).toHaveLength(completions.length);
+      expect(measurements.map(completion)).toEqual(expect.arrayContaining(completions));
+    }
+
+    expect(counts.map(item => item.value)).toEqual([1, 1, 1]);
+    expect(durations.every(item => Number.isFinite(item.value) && item.value! >= 0)).toBe(
+      true
+    );
     expect(events()).toHaveLength(1);
     expect(JSON.stringify(collector.envelopes)).not.toContain(
       'private-effect-action-error'
@@ -562,7 +577,6 @@ describe('main Effect telemetry', {concurrent: false}, () => {
 
       main.captureException(new Error('private-capture-control'));
       await main.flush();
-      expect(events()).toHaveLength(enabled ? 1 : 0);
       expect(events().map(event => event.sdk?.name)).toEqual(
         enabled ? ['sentry.javascript.effect'] : []
       );

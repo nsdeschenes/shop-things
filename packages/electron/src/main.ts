@@ -59,7 +59,7 @@ function onDocumentChanged(callback: () => void) {
 function createWindow() {
   const baseDirectory = dirname(fileURLToPath(import.meta.url));
   const rendererHtml = join(baseDirectory, 'renderer', 'index.html');
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
   const approvedUrl = devServerUrl || pathToFileURL(rendererHtml).href;
   let initialLoading = true;
   const win = new BrowserWindow({
@@ -259,8 +259,12 @@ function startBackend() {
     },
     logError,
   });
+  openRememberedDatabase(service);
+}
+
+function openRememberedDatabase(backend: ActionService) {
   starting = telemetry
-    .phase('application.startup', () => service!.start())
+    .phase('application.startup', () => backend.start())
     .catch(logError);
 }
 
@@ -309,6 +313,10 @@ void app
     installApplicationMenu();
     app.on('activate', () => {
       if (!shuttingDown && BrowserWindow.getAllWindows().length === 0) {
+        if (backendClosed && service) {
+          openRememberedDatabase(service);
+        }
+
         createWindow();
       }
     });
@@ -382,6 +390,6 @@ function handleDevelopmentMessage(message: unknown) {
 }
 
 // Development shutdown requests travel only over the parent process IPC channel.
-if (process.env.VITE_DEV_SERVER_URL && process.send) {
+if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL && process.send) {
   process.on('message', handleDevelopmentMessage);
 }

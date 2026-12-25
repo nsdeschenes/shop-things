@@ -306,8 +306,10 @@ test('validated payload-only subscriptions unsubscribe and reject invalid drafts
   expect(resolutions.length).toBe(1);
   handler.resolve({requestId: 'r', documentId: 'd', outcome: 'committed'});
   expect(resolutions.length).toBe(1);
+  const pending = {requestId: 'next', documentId: 'd'};
+  await handler.prepare(pending);
   stop();
-  handler.resolve({requestId: 'r', documentId: 'd', outcome: 'committed'});
+  handler.resolve({...pending, outcome: 'committed'});
   expect(resolutions.length).toBe(1);
   await expect(handler.prepare({requestId: 'r', documentId: 'd'})).rejects.toThrow();
   expect(fixture.protection).toBeUndefined();
@@ -373,8 +375,13 @@ test('import matches require saved numbers while source and unresolved numbers r
 
 test('settings DSNs reject credentials, query, fragment, invalid projects and oversized input', () => {
   const definition = actions['telemetry.save'];
+  function dsnOfLength(length: number) {
+    return 'https://public@host/'.padEnd(length - 2, 'a') + '/1';
+  }
+
   for (const dsn of [
     null,
+    dsnOfLength(2048),
     'https://public@host/1',
     'http://local@localhost:1234/prefix/123',
   ]) {
@@ -395,7 +402,7 @@ test('settings DSNs reject credentials, query, fragment, invalid projects and ov
     'HTTPS://public@host/1',
     'https:public@host/1',
     'https://public-key@host/1',
-    'a'.repeat(2049),
+    dsnOfLength(2049),
   ]) {
     expect(
       definition.arguments.safeParse({dsn, sampling: defaultTelemetrySampling}).success

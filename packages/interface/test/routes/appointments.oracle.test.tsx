@@ -35,8 +35,7 @@
  * Histories sample one displayed date at a time with minute-aligned starts,
  * positive known durations, and occupied intervals ending on the local date.
  * Zero-length bookings and occupancy carried over from a prior date are
- * outside the gap laws. The clock-change histories exercise both transitions
- * when the runner is in America/Toronto.
+ * outside the gap laws. This file runs in America/Toronto for both transitions.
  */
 import type {SquareAppointment} from '@shop-things/contract';
 import {differs, oracleProperty, pass, type Observation} from '@tanstack/oracles';
@@ -44,11 +43,15 @@ import {QueryClientProvider} from '@tanstack/react-query';
 import {createMemoryHistory, createRouter, RouterProvider} from '@tanstack/react-router';
 import {render, screen} from '@testing-library/react';
 import fc from 'fast-check';
+import {afterAll, vi} from 'vitest';
 
 import {AppearanceProvider} from '../../src/application/appearance';
 import {createApplication} from '../../src/application/controller';
 import createPreviewClient from '../../src/application/preview';
 import {routeTree} from '../../src/routeTree.gen';
+
+vi.stubEnv('TZ', 'America/Toronto');
+afterAll(() => vi.unstubAllEnvs());
 
 const minuteMs = 60_000;
 const localCalendar = new Intl.DateTimeFormat('sv-SE', {
@@ -128,9 +131,10 @@ const boundaryCases = {
 function reaches(history: History): string[] {
   const {day, bookings} = history;
   const onDay = bookings.filter(booking => !booking.nextDay);
-  const crossesClockChange =
-    onDay.some(booking => booking.start < 45) &&
-    onDay.some(booking => booking.start >= 45);
+  const offsets = onDay.map(booking =>
+    new Date(bases[day] + booking.start * minuteMs).getTimezoneOffset()
+  );
+  const crossesClockChange = new Set(offsets).size > 1;
   const cases = {
     empty: bookings.length === 0,
     'overlap and transition': onDay.some(

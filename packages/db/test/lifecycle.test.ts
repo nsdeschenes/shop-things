@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {createDatabase} from '@shop-things/db';
+import {createDatabase, openExistingDatabase} from '@shop-things/db';
 import * as database from '@shop-things/db/effect';
 import {migrate} from 'drizzle-orm/tursodatabase/migrator';
 import {Cause, Effect, Exit} from 'effect';
@@ -64,8 +64,8 @@ const adapters = [
     name: 'Promise',
     failure: async (path: string) => {
       return createDatabase(path, options).then(
-        handle => {
-          handle.close();
+        async handle => {
+          await handle.close();
           throw new Error('Expected database creation to fail');
         },
         (error: unknown) => error
@@ -122,9 +122,9 @@ test.each(adapters)(
       vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
         const handle = originalDatabase.openDatabase(filePath, openOptions);
         const close = handle.close.bind(handle);
-        vi.spyOn(handle, 'close').mockImplementationOnce(() => {
+        vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+          await close();
           events.push('close');
-          close();
           throw closeError;
         });
         return handle;
@@ -149,11 +149,12 @@ test.each(adapters)(
       const migrationError = new Error('migration failed');
       const closeError = new Error('candidate close failed');
       const unlinkError = new Error('unlink failed');
+      let closed = Promise.resolve();
       vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
         const handle = originalDatabase.openDatabase(filePath, openOptions);
         const close = handle.close.bind(handle);
         vi.spyOn(handle, 'close').mockImplementationOnce(() => {
-          close();
+          closed = Promise.resolve(close());
           throw closeError;
         });
         return handle;
@@ -162,6 +163,7 @@ test.each(adapters)(
       vi.mocked(filesystem.unlink).mockRejectedValueOnce(unlinkError);
 
       expect(await adapter.failure(path)).toBe(closeError);
+      await closed;
       expect(filesystem.unlink).toHaveBeenCalledWith(path);
     });
   }
@@ -181,6 +183,24 @@ test.each(adapters)(
     });
   }
 );
+
+test('an asynchronous close failure takes precedence over failed recognition', async () => {
+  await withDestination(async path => {
+    await filesystem.writeFile(path, '');
+    const closeError = new Error('candidate close failed');
+    vi.mocked(openDatabase).mockImplementationOnce((filePath, openOptions) => {
+      const handle = originalDatabase.openDatabase(filePath, openOptions);
+      const close = handle.close.bind(handle);
+      vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+        await close();
+        throw closeError;
+      });
+      return handle;
+    });
+    await expect(openExistingDatabase(path, options)).rejects.toBe(closeError);
+    expect(filesystem.unlink).not.toHaveBeenCalled();
+  });
+});
 
 test('exclusive creation failure preserves an existing destination', async () => {
   await withDestination(async path => {
@@ -207,7 +227,7 @@ test('a recoverable construction failure permits a usable database at the same p
       expect(await handle.db.all('select 42 as value')).toEqual([{value: 42}]);
       expect((await filesystem.stat(path)).isFile()).toBe(true);
     } finally {
-      handle.close();
+      await handle.close();
     }
   });
 });
@@ -223,7 +243,7 @@ test('interrupted creation waits for native migration settlement before close an
       const close = candidate.close.bind(candidate);
       vi.spyOn(candidate, 'close').mockImplementationOnce(() => {
         events.push('close');
-        close();
+        return close();
       });
       return candidate;
     });

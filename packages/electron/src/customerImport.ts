@@ -35,12 +35,27 @@ function readQuotedCell(text: string, start: number): {value: string; end: numbe
   }
 }
 
-function parseCsv(text: string): string[][] {
-  const records: string[][] = [];
+function skipRecordEndings(text: string, position: number) {
+  while (position < text.length) {
+    if (text[position] === '\n') {
+      position++;
+    } else if (text[position] === '\r') {
+      if (text[position + 1] !== '\n') {
+        throw new Error('Use LF or CRLF record endings.');
+      }
+
+      position += 2;
+    } else {
+      break;
+    }
+  }
+
+  return position;
+}
+
+function readCsvRecord(text: string, position: number, width: number) {
+  const cells: string[] = [];
   const unquotedCell = /[^,"\r\n]*/y;
-  let position = 0;
-  let recordStart = 0;
-  let cells: string[] = [];
   while (true) {
     if (text[position] === '"') {
       const {value, end} = readQuotedCell(text, position);
@@ -52,35 +67,64 @@ function parseCsv(text: string): string[][] {
       position = unquotedCell.lastIndex;
     }
 
-    if (text[position] === ',') {
-      position++;
-      continue;
+    if (text[position] !== ',' || cells.length === width) {
+      break;
     }
 
-    if (position !== recordStart) {
-      records.push(cells);
-    }
-
-    switch (text[position]) {
-      case '\r':
-        if (text[position + 1] !== '\n') {
-          throw new Error('Use LF or CRLF record endings.');
-        }
-
-        position += 2;
-        break;
-      case '\n':
-        position++;
-        break;
-      case undefined:
-        return records;
-      default:
-        throw new Error('Malformed CSV quoting.');
-    }
-
-    cells = [];
-    recordStart = position;
+    position++;
   }
+
+  const delimiter = text[position];
+  if (delimiter !== undefined && !['\n', '\r', ','].includes(delimiter)) {
+    throw new Error('Malformed CSV quoting.');
+  }
+
+  return {cells, end: position, overflow: delimiter === ','};
+}
+
+function validHeader(cells: string[]) {
+  const fields = cells.includes('hasPickup') ? customerFields : legacyCustomerFields;
+  return cells.length === fields.length && fields.every(field => cells.includes(field));
+}
+
+function parseCsv(text: string) {
+  const records: string[][] = [];
+  let position = skipRecordEndings(text, 0);
+  if (position === text.length) {
+    return {header: undefined, records};
+  }
+
+  const first = readCsvRecord(text, position, customerFields.length);
+  const header = first.cells;
+  if (first.overflow || !validHeader(header)) {
+    return {
+      column: 'header',
+      recordNumber: null,
+      reason:
+        'Use each exported column name exactly once. Only hasPickup may be omitted.',
+    };
+  }
+
+  position = skipRecordEndings(text, first.end);
+  while (position < text.length) {
+    if (records.length === 10_000) {
+      throw new Error('Files must contain at most 10,000 customer records.');
+    }
+
+    const record = readCsvRecord(text, position, header.length);
+    if (record.overflow || record.cells.length !== header.length) {
+      return {
+        column: 'file',
+        recordNumber: records.length + 1,
+        reason: `Each customer record must contain exactly ${header.length} cells.`,
+      };
+    }
+
+    records.push(record.cells);
+    position = skipRecordEndings(text, record.end);
+  }
+
+  return {header, records};
 }
 
 function readCsvFile(path: string) {
@@ -284,44 +328,22 @@ export function readCustomerImportEffect(
       return reject('Files must be 10 MiB or smaller.');
     }
 
-    let records: string[][];
+    let parsed: ReturnType<typeof parseCsv>;
     try {
-      records = parseCsv(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+      parsed = parseCsv(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     } catch (error) {
       return reject(csvErrorReason(error));
     }
 
-    const header = records.shift();
-    if (!header) {
-      return review;
+    if (parsed.reason !== undefined) {
+      return reject(parsed.reason, parsed.recordNumber, parsed.column);
     }
 
-    const fields = header.includes('hasPickup') ? customerFields : legacyCustomerFields;
-    if (
-      header.length !== fields.length ||
-      fields.some(field => !header.includes(field))
-    ) {
-      return reject(
-        'Use each exported column name exactly once. Only hasPickup may be omitted.',
-        null,
-        'header'
-      );
+    if (parsed.header) {
+      review.sourceRecordCount = parsed.records.length;
+      reviewRecords(review, parsed.header, parsed.records);
     }
 
-    if (records.length > 10000) {
-      return reject('Files must contain at most 10,000 customer records.');
-    }
-
-    review.sourceRecordCount = records.length;
-    const malformed = records.findIndex(record => record.length !== fields.length);
-    if (malformed !== -1) {
-      return reject(
-        `Each customer record must contain exactly ${fields.length} cells.`,
-        malformed + 1
-      );
-    }
-
-    reviewRecords(review, header, records);
     return review;
   }).pipe(Effect.uninterruptible);
 }

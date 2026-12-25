@@ -36,7 +36,7 @@ const report = {
   status: 'running',
   startedAt: new Date().toISOString(),
   target,
-  sandboxDisabled: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
+  noSandboxRequested: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
   command: [process.execPath, fileURLToPath(import.meta.url)],
   evidence: supporting
     ? 'unsigned macOS arm64 packaged renderer supporting automation'
@@ -101,11 +101,10 @@ async function launch(readyButton = 'Database settings') {
   delete env.VITE_DEV_SERVER_URL;
   application = await _electron.launch({
     executablePath,
+    chromiumSandbox: !report.noSandboxRequested,
     args: [
       `--user-data-dir=${userData}`,
-      ...(process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true'
-        ? ['--no-sandbox']
-        : []),
+      ...(report.noSandboxRequested ? ['--no-sandbox'] : []),
     ],
     env,
     timeout: 30_000,
@@ -115,9 +114,19 @@ async function launch(readyButton = 'Database settings') {
     report.logs.push({source: 'main', text: message.text()})
   );
   page = await application.firstWindow();
+  page.on('pageerror', error =>
+    report.logs.push({source: 'renderer', text: String(error)})
+  );
+  // Include startup errors emitted before firstWindow returned on either launch.
+  assert.deepEqual(
+    (await page.pageErrors()).map(String),
+    [],
+    'Packaged renderer startup errors'
+  );
   // This assertion supplements the separately verified BEFORE-ready isolation fixture.
   const runtime = await application.evaluate(({app, BrowserWindow}) => ({
     packaged: app.isPackaged,
+    noSandboxSwitch: app.commandLine.hasSwitch('no-sandbox'),
     appVersion: app.getVersion(),
     userData: app.getPath('userData'),
     appPath: app.getAppPath(),
@@ -126,6 +135,8 @@ async function launch(readyButton = 'Database settings') {
     pid: process.pid,
     preferences: BrowserWindow.getAllWindows()[0]?.webContents.getLastWebPreferences(),
   }));
+  recordLaunch(runtime);
+  assert.equal(runtime.noSandboxSwitch, report.noSandboxRequested);
   assert.equal(runtime.packaged, true);
   assert.equal(runtime.userData, userData);
   assert.equal(runtime.appPath, archive);
@@ -134,7 +145,6 @@ async function launch(readyButton = 'Database settings') {
   assert.equal(runtime.preferences.contextIsolation, true);
   assert.equal(runtime.preferences.sandbox, true);
   assert.equal(runtime.preferences.nodeIntegration, false);
-  recordLaunch(runtime);
   await application.evaluate(({dialog}) => {
     globalThis.packagedPickers = [];
     globalThis.packagedDialogs = [];
@@ -162,9 +172,6 @@ async function launch(readyButton = 'Database settings') {
     };
   });
   page.setDefaultTimeout(15_000);
-  page.on('pageerror', error =>
-    report.logs.push({source: 'renderer', text: String(error)})
-  );
   page.on('console', message =>
     report.logs.push({source: 'renderer-console', text: message.text()})
   );
@@ -546,7 +553,7 @@ try {
     try {
       return await listCustomers(handle.db);
     } finally {
-      handle.close();
+      await handle.close();
     }
   }
 

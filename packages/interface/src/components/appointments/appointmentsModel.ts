@@ -153,6 +153,10 @@ export function clockTime(timestamp: number): string {
 }
 
 export function durationLabel(minutes: number): string {
+  if (minutes === 0) {
+    return '0 min';
+  }
+
   return [
     Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} hr` : '',
     minutes % 60 ? `${minutes % 60} min` : '',

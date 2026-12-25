@@ -1,6 +1,7 @@
 import {writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 import {app, dialog, ipcMain, net, utilityProcess} from 'electron';
 
@@ -66,6 +67,7 @@ async function selectedFile(kind, args) {
       globalThis.acceptanceReleasePicker = resolve;
     });
     globalThis.acceptancePickerHeld = false;
+    delete globalThis.acceptanceReleasePicker;
   }
 
   const path =
@@ -175,7 +177,9 @@ if (process.env.SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS) {
   const {createDatabase, createCustomer} = await import('../packages/db/dist/index.js');
   const databasePath = join(app.getPath('userData'), 'customers.sqlite');
   const handle = await createDatabase(databasePath, {
-    migrationsFolder: new URL('../packages/db/migrations', import.meta.url).pathname,
+    migrationsFolder: fileURLToPath(
+      new URL('../packages/db/migrations', import.meta.url)
+    ),
   });
   const values = {
     firstName: '',
@@ -208,7 +212,7 @@ if (process.env.SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS) {
     lastName: 'Three',
     donate: false,
   });
-  handle.close();
+  await handle.close();
   await writeFile(
     join(app.getPath('userData'), 'database.json'),
     JSON.stringify({path: databasePath})

@@ -77,6 +77,7 @@ const identifiers = new Map(
     'notnull',
     'dflt_value',
     'unique',
+    'partial',
     'seq',
     'candidate',
     'sp',

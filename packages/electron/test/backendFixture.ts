@@ -71,7 +71,7 @@ export async function fixture(overrides: Partial<ActionServiceOptions> = {}) {
     service,
     settings,
     cleanup: async () => {
-      service.closeUnprotected();
+      await service.closeUnprotected();
       await rm(directory, {recursive: true, force: true});
     },
   };

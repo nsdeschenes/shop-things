@@ -1,6 +1,17 @@
 import {expect, test} from 'vitest';
 
-import {scrubBrowserSpan, sanitizeErrorEvent} from '../src/monitoring.js';
+import {
+  scrubBrowserSpan,
+  sanitizeErrorEvent,
+  sanitizeLogMetricPayload,
+} from '../src/monitoring.js';
+
+const privateScope = {
+  hasPickup: true,
+  session: 'PRIVATE_SENTINEL',
+  revision: '2',
+  'sentry.trace.parent_span_id': 'PRIVATE_SENTINEL',
+};
 
 test('error privacy preserves native diagnostics and source identity with trusted customer attributes', () => {
   const event = {
@@ -25,7 +36,7 @@ test('error privacy preserves native diagnostics and source identity with truste
       future_runtime: {version: 'next', enabled: true},
     },
     tags: {customerNumber: 12, email: 'PRIVATE_SENTINEL', diagnostic: 'native-tag'},
-    extra: {stock: 99, donate: true, diagnostic: 'native-extra'},
+    extra: {...privateScope, stock: 99, donate: true, diagnostic: 'native-extra'},
     exception: {
       values: [
         {
@@ -121,6 +132,7 @@ test('error privacy preserves native diagnostics and source identity with truste
 
 test('browser diagnostics retain native metadata and static identities while excluding private carriers', () => {
   const attributes = {
+    ...privateScope,
     'sentry.op': 'ui.future.vital',
     'browser.web_vital.future.value': 243,
     'browser.future.status': 'new SDK enum',
@@ -264,4 +276,34 @@ test('native source maps, modules, threads and unknown absolute source paths sur
     },
   ]);
   expect(JSON.stringify(event)).not.toContain('PRIVATE_SENTINEL');
+});
+
+test('log and metric envelopes remove private scope data and keep valid trace linkage', () => {
+  const parentId = {type: 'string', value: '0123456789abcdef'};
+  const diagnostic = {type: 'string', value: 'native diagnostic'};
+  const payload = {
+    items: [
+      {
+        attributes: {
+          ...Object.fromEntries(
+            Object.entries(privateScope).map(([key, value]) => [
+              key,
+              {type: typeof value, value},
+            ])
+          ),
+          diagnostic,
+        },
+      },
+      {attributes: {'sentry.trace.parent_span_id': parentId}},
+    ],
+  };
+  sanitizeLogMetricPayload(payload, 'development', 'renderer');
+  const trusted = {
+    process: {type: 'string', value: 'renderer'},
+    'sentry.environment': {type: 'string', value: 'development'},
+  };
+  expect(payload.items).toStrictEqual([
+    {attributes: {...trusted, diagnostic}},
+    {attributes: {...trusted, 'sentry.trace.parent_span_id': parentId}},
+  ]);
 });

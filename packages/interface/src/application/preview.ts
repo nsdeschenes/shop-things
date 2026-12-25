@@ -167,7 +167,10 @@ export default function createPreviewClient(
         }
 
         const parsed = updateCustomerInputSchema.safeParse(changes);
-        if (!parsed.success) {
+        if (
+          !parsed.success ||
+          Object.values(parsed.data).some(value => value === undefined)
+        ) {
           return error('VALIDATION', 'Check the entered values.');
         }
 

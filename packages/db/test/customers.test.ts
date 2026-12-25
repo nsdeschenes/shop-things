@@ -38,7 +38,7 @@ async function fixture(
   try {
     await run(handle, path, directory);
   } finally {
-    handle.close();
+    await handle.close();
     await rm(directory, {recursive: true, force: true});
   }
 }
@@ -293,7 +293,7 @@ test('simultaneous writes across real connections allocate uniquely or fail with
 
       await createCustomer(db, {firstName: 'After'});
     } finally {
-      other.close();
+      await other.close();
     }
   });
 });
@@ -312,8 +312,34 @@ test('a backup preserves apostrophes in the directory and filename and never ove
     try {
       expect(await listCustomers(restored.db)).toEqual([original]);
     } finally {
-      restored.close();
+      await restored.close();
     }
+  });
+});
+
+test.each([
+  {
+    name: 'a partial uniqueness index',
+    drop: 'DROP INDEX customers_customer_number_unique',
+    replace:
+      'CREATE UNIQUE INDEX customers_customer_number_unique ON customers(customerNumber) WHERE stock > 0',
+  },
+  {
+    name: 'a revision trigger limited to email changes',
+    drop: 'DROP TRIGGER customers_revision',
+    replace: `CREATE TRIGGER customers_revision AFTER UPDATE OF email ON customers
+      WHEN NEW.revision = OLD.revision
+      BEGIN UPDATE customers SET revision = OLD.revision + 1 WHERE id = NEW.id; END`,
+  },
+])('recognition rejects $name', async ({drop, replace}) => {
+  await fixture(async ({db}, _path, directory) => {
+    await db.run(drop);
+    await db.run(replace);
+    const copy = join(directory, 'altered.db');
+    await backupDatabase(db, copy);
+    await expect(openExistingDatabase(copy, {migrationsFolder})).rejects.toMatchObject({
+      code: 'UNSUPPORTED_DATABASE',
+    });
   });
 });
 
@@ -329,7 +355,7 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
     const unrelatedPath = join(directory, 'unrelated.db');
     const unrelated = openDatabase(unrelatedPath);
     await unrelated.db.run('create table CustomersLegacy (name text)');
-    unrelated.close();
+    await unrelated.close();
     await expect(openExistingDatabase(unrelatedPath, {migrationsFolder})).rejects.toThrow(
       unsupportedError
     );
@@ -340,7 +366,7 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
     await newer.db.run(
       "insert into __drizzle_migrations (name, hash, created_at) values ('20990101000000_future', 'future', 9999999999999)"
     );
-    newer.close();
+    await newer.close();
     await expect(openExistingDatabase(newerPath, {migrationsFolder})).rejects.toThrow(
       unsupportedError
     );
@@ -348,7 +374,7 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
     await backupDatabase(_handle.db, invalidIndexPath);
     const invalidIndex = openDatabase(invalidIndexPath);
     await invalidIndex.db.run('drop index customers_customer_number_unique');
-    invalidIndex.close();
+    await invalidIndex.close();
     await expect(
       openExistingDatabase(invalidIndexPath, {migrationsFolder})
     ).rejects.toThrow(unsupportedError);
@@ -359,7 +385,7 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
     await duplicate.db.run(
       'insert into __drizzle_migrations (name,hash,created_at) select name,hash,created_at from __drizzle_migrations where id = 1'
     );
-    duplicate.close();
+    await duplicate.close();
     await expect(openExistingDatabase(duplicatePath, {migrationsFolder})).rejects.toThrow(
       unsupportedError
     );
@@ -383,12 +409,12 @@ test('recognition rejects missing, unrelated, newer and read-only files and migr
     const pending = openDatabase(pendingPath);
     await runMigrations(pending.db, {migrationsFolder: pendingFolder});
     await pending.db.run("insert into customers (firstName) values ('Pending')");
-    pending.close();
+    await pending.close();
     const migrated = await openExistingDatabase(pendingPath, {migrationsFolder});
     try {
       expect((await listCustomers(migrated.db))[0]?.revision).toBe('2');
     } finally {
-      migrated.close();
+      await migrated.close();
     }
   });
 });

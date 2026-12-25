@@ -1,6 +1,8 @@
+import {join} from 'node:path';
+
 import type {DraftRequest, DraftResolution} from '@shop-things/contract';
 import {Effect, Fiber} from 'effect';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 
 import {databaseOperations} from '../src/actionService.js';
 import {Backend} from '../src/backend.js';
@@ -12,7 +14,7 @@ test('interruption drains a started native query before releasing admission or c
   const f = await fixture();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  let closed = false;
+  const order: string[] = [];
   const backend = new Backend({
     ...f.options,
     database: {
@@ -22,16 +24,17 @@ test('interruption drains a started native query before releasing admission or c
         return {
           ...handle,
           close() {
-            closed = true;
-            handle.close();
+            order.push('close');
+            return handle.close();
           },
         };
       },
       listCustomers: async (...args) => {
         entered.resolve();
         await release.promise;
-        expect(closed).toBe(false);
-        return databaseOperations.listCustomers(...args);
+        const customers = await databaseOperations.listCustomers(...args);
+        order.push('query completed');
+        return customers;
       },
     },
   });
@@ -43,7 +46,7 @@ test('interruption drains a started native query before releasing admission or c
     await entered.promise;
     const interrupted = Effect.runPromise(Fiber.interrupt(read));
     const closing = Effect.runPromise(backend.closeUnprotectedWhenIdle());
-    expect(closed).toBe(false);
+    expect(order).toEqual([]);
     expect(
       await Effect.runPromise(
         backend.handlers['customers.create']({session: state.session!, values})
@@ -52,11 +55,11 @@ test('interruption drains a started native query before releasing admission or c
     release.resolve();
     await interrupted;
     await closing;
-    expect(closed).toBe(true);
+    expect(order).toEqual(['query completed', 'close']);
     expect(backend.status()).toMatchObject({available: false, session: null});
   } finally {
     release.resolve();
-    backend.closeUnprotected();
+    await backend.closeUnprotected();
     await f.cleanup();
   }
 });
@@ -84,7 +87,7 @@ test('interruption waits for persisted candidate selection and publication befor
           ...handle,
           close() {
             closed++;
-            handle.close();
+            return handle.close();
           },
         };
       },
@@ -104,11 +107,11 @@ test('interruption waits for persisted candidate selection and publication befor
     });
     expect(await f.settings.read()).toBe(f.choices.create);
     expect(closed).toBe(0);
-    backend.closeUnprotected();
+    await backend.closeUnprotected();
     expect(closed).toBe(1);
   } finally {
     release.resolve();
-    backend.closeUnprotected();
+    await backend.closeUnprotected();
     await f.cleanup();
   }
 });
@@ -154,56 +157,131 @@ test('the Promise boundary preserves the immediate native rejection object', asy
   );
 });
 
-test('candidate cleanup failure keeps its precedence and immediate diagnostic identity', async () => {
-  const f = await fixture();
-  const persistError = new Error('settings write failed');
-  const closeError = new Error('candidate close failed');
-  const errors: unknown[] = [];
-  let closed = 0;
-  const backend = new Backend({
-    ...f.options,
-    settings: {
-      read: async () => null,
-      write: async () => {
-        throw persistError;
+const closeFailures = [
+  {
+    name: 'synchronous throw',
+    fail(error: Error): never {
+      throw error;
+    },
+  },
+  {
+    name: 'asynchronous rejection',
+    fail(error: Error) {
+      return Promise.reject(error);
+    },
+  },
+];
+
+test.each(closeFailures)(
+  'candidate cleanup $name keeps its precedence and immediate diagnostic identity',
+  async failure => {
+    const f = await fixture();
+    const persistError = new Error('settings write failed');
+    const closeError = new Error('candidate close failed');
+    const errors: unknown[] = [];
+    const candidate = await databaseOperations.createDatabase(
+      f.choices.create!,
+      f.options
+    );
+    const close = vi.fn(() => failure.fail(closeError));
+    const backend = new Backend({
+      ...f.options,
+      settings: {
+        read: async () => null,
+        write: async () => {
+          throw persistError;
+        },
       },
-    },
-    logError: error => {
-      errors.push(error);
-    },
-    database: {
-      ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            closed++;
-            handle.close();
-            throw closeError;
-          },
-        };
+      logError: error => {
+        errors.push(error);
       },
-    },
-  });
-  try {
-    expect(await Effect.runPromise(backend.handlers['database.create']())).toMatchObject({
-      status: 'error',
-      error: {code: 'INTERNAL'},
+      database: {
+        ...databaseOperations,
+        createDatabase: async () => ({...candidate, close}),
+      },
     });
-    expect(closed).toBe(1);
-    expect(backend.status()).toMatchObject({available: false, session: null});
-    expect(errors).toEqual([closeError, closeError]);
-    expect(
-      await Effect.runPromise(
-        backend.handlers['customers.list']({session: 'obsolete', query: ''})
-      )
-    ).toMatchObject({status: 'error', error: {code: 'DATABASE_UNAVAILABLE'}});
-  } finally {
-    backend.closeUnprotected();
-    await f.cleanup();
+    try {
+      expect(
+        await Effect.runPromise(backend.handlers['database.create']())
+      ).toMatchObject({
+        status: 'error',
+        error: {code: 'INTERNAL'},
+      });
+      expect(close).toHaveBeenCalledOnce();
+      expect(backend.status()).toMatchObject({available: false, session: null});
+      expect(errors).toHaveLength(2);
+      for (const error of errors) {
+        expect(error).toBe(closeError);
+      }
+
+      expect(
+        await Effect.runPromise(
+          backend.handlers['customers.list']({session: 'obsolete', query: ''})
+        )
+      ).toMatchObject({status: 'error', error: {code: 'DATABASE_UNAVAILABLE'}});
+    } finally {
+      await candidate.close();
+      await backend.closeUnprotected();
+      await f.cleanup();
+    }
   }
-});
+);
+
+test.each(closeFailures)(
+  'superseded database close $name is logged without losing the new session',
+  async failure => {
+    const f = await fixture();
+    f.choices.open = join(f.directory, 'original.db');
+    const original = await databaseOperations.createDatabase(f.choices.open, f.options);
+    const closeError = new Error('superseded close failed');
+    const logError = vi.fn();
+    const drafts = new DraftCoordinator();
+    const participant = {
+      documentId: 'editor',
+      prepare(request: DraftRequest) {
+        drafts.reply(participant, {...request, hasUnsavedDraft: false});
+      },
+      resolve() {},
+    };
+    drafts.register(participant);
+    const backend = new Backend({
+      ...f.options,
+      drafts,
+      logError,
+      database: {
+        ...databaseOperations,
+        openExistingDatabase: async () => ({
+          ...original,
+          close: () => failure.fail(closeError),
+        }),
+      },
+    });
+    try {
+      const previous = success(
+        await Effect.runPromise(backend.handlers['database.open']())
+      );
+      const current = success(
+        await Effect.runPromise(backend.handlers['database.create']())
+      );
+      expect(logError).toHaveBeenCalledOnce();
+      expect(logError.mock.calls[0]?.[0]).toBe(closeError);
+      expect(current.session).not.toBe(previous.session);
+      expect(current.selectedPath).toBe(f.choices.create);
+      expect(await f.settings.read()).toBe(current.selectedPath);
+      expect(
+        success(
+          await Effect.runPromise(
+            backend.handlers['customers.list']({session: current.session!, query: ''})
+          )
+        )
+      ).toEqual([]);
+    } finally {
+      await original.close();
+      await backend.closeUnprotected();
+      await f.cleanup();
+    }
+  }
+);
 
 test('an immediately failing action retains admission through the same turn', async () => {
   const f = await fixture();
@@ -251,55 +329,60 @@ test.each(['close', 'reload', 'unprotected'] as const)(
   }
 );
 
-test('failed unprotected close releases lifecycle admission and can be retried', async () => {
-  const f = await fixture();
-  const closeError = new Error('native close failed');
-  let failClose = true;
-  let closed = 0;
-  const backend = new Backend({
-    ...f.options,
-    database: {
-      ...databaseOperations,
-      createDatabase: async (...args) => {
-        const handle = await databaseOperations.createDatabase(...args);
-        return {
-          ...handle,
-          close() {
-            if (failClose) {
-              throw closeError;
-            }
+test.each(closeFailures)(
+  'unprotected close $name releases lifecycle admission and can be retried',
+  async failure => {
+    const f = await fixture();
+    const closeError = new Error('native close failed');
+    let failClose = true;
+    let closed = 0;
+    const backend = new Backend({
+      ...f.options,
+      database: {
+        ...databaseOperations,
+        createDatabase: async (...args) => {
+          const handle = await databaseOperations.createDatabase(...args);
+          return {
+            ...handle,
+            close() {
+              if (failClose) {
+                return failure.fail(closeError);
+              }
 
-            closed++;
-            handle.close();
-          },
-        };
+              closed++;
+              return handle.close();
+            },
+          };
+        },
       },
-    },
-  });
-  try {
-    const state = success(await Effect.runPromise(backend.handlers['database.create']()));
-    await expect(runBoundary(backend.closeUnprotectedWhenIdle())).rejects.toBe(
-      closeError
-    );
-    expect(backend.lifecyclePending).toBe(false);
-    expect(backend.status()).toEqual(state);
-    expect(
-      success(
-        await Effect.runPromise(
-          backend.handlers['customers.create']({session: state.session!, values})
-        )
-      ).customer.firstName
-    ).toBe('Anne');
-    failClose = false;
-    await Effect.runPromise(backend.closeUnprotectedWhenIdle());
-    expect(closed).toBe(1);
-    expect(backend.status()).toMatchObject({available: false, session: null});
-  } finally {
-    failClose = false;
-    backend.closeUnprotected();
-    await f.cleanup();
+    });
+    try {
+      const state = success(
+        await Effect.runPromise(backend.handlers['database.create']())
+      );
+      await expect(runBoundary(backend.closeUnprotectedWhenIdle())).rejects.toBe(
+        closeError
+      );
+      expect(backend.lifecyclePending).toBe(false);
+      expect(backend.status()).toEqual(state);
+      expect(
+        success(
+          await Effect.runPromise(
+            backend.handlers['customers.create']({session: state.session!, values})
+          )
+        ).customer.firstName
+      ).toBe('Anne');
+      failClose = false;
+      await Effect.runPromise(backend.closeUnprotectedWhenIdle());
+      expect(closed).toBe(1);
+      expect(backend.status()).toMatchObject({available: false, session: null});
+    } finally {
+      failClose = false;
+      await backend.closeUnprotected();
+      await f.cleanup();
+    }
   }
-});
+);
 
 test('interrupting unprotected drain releases its lifecycle while the admitted native query finishes', async () => {
   const f = await fixture();
@@ -316,7 +399,7 @@ test('interrupting unprotected drain releases its lifecycle while the admitted n
           ...handle,
           close() {
             closed++;
-            handle.close();
+            return handle.close();
           },
         };
       },
@@ -360,7 +443,7 @@ test('interrupting unprotected drain releases its lifecycle while the admitted n
   } finally {
     release.resolve();
     await read;
-    backend.closeUnprotected();
+    await backend.closeUnprotected();
     await f.cleanup();
   }
 });

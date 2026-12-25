@@ -34,6 +34,7 @@ export interface RequestScope {
   signal?: AbortSignal;
   isRelevant?: () => boolean;
   coalesceKey?: string;
+  onSuperseded?: () => void;
   navigationReadToken?: string;
 }
 
@@ -89,7 +90,7 @@ interface RendererCoordinator {
   scope: Scope.Closeable;
   semaphore: Semaphore.Semaphore;
   reconciliation: Deferred.Deferred<void, unknown> | null;
-  searches: Map<string, object>;
+  searches: Map<string, {cancel?: () => void}>;
 }
 
 export function createApplication(
@@ -131,7 +132,7 @@ export function createApplication(
     generation: 0,
     semaphore: Semaphore.makeUnsafe(1),
     reconciliation: null,
-    searches: new Map<string, object>(),
+    searches: new Map(),
   };
   let protectionRequest: DraftRequest | null = null;
   let pendingSessionChange: {
@@ -304,9 +305,11 @@ export function createApplication(
       }
 
       const attempt = coordinator.generation;
-      const token = {};
+      const token = {cancel: scope.onSuperseded};
       if (scope.coalesceKey) {
+        const previous = coordinator.searches.get(scope.coalesceKey);
         coordinator.searches.set(scope.coalesceKey, token);
+        previous?.cancel?.();
       }
 
       function ownsSearch() {
@@ -574,6 +577,10 @@ export function createApplication(
   ) {
     return serialize(
       Effect.gen(function* () {
+        if (attempt !== coordinator.generation) {
+          return obsolete;
+        }
+
         if (!session || !client || !isCurrentSession(session) || state.recoveryRequired) {
           return unavailable;
         }
@@ -811,6 +818,9 @@ export function createApplication(
             !session ||
             state.pendingFile ||
             state.refreshingCustomers ||
+            state.pendingTransition ||
+            state.reconciling ||
+            protectionRequest ||
             protection.getState().frozen ||
             protection.getState().saving
           ) {
@@ -819,17 +829,8 @@ export function createApplication(
 
           const attempt = coordinator.generation;
           publish({...state, pendingFile: 'import'});
-          return yield* serialize(
-            Effect.gen(function* () {
-              if (!client || !isCurrentSession(session)) {
-                return unavailable;
-              }
-
-              const result = yield* nativePromise(() =>
-                client!.imports.prepare({session})
-              );
-              return isCurrentAttempt(attempt, session) ? result : obsolete;
-            })
+          return yield* sessionFileOperation(session, attempt, client =>
+            client.imports.prepare({session})
           ).pipe(Effect.ensuring(finishFileOperation(attempt)));
         })
       );

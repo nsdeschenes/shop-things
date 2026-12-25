@@ -1,30 +1,17 @@
 import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
-import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {_electron, expect, test} from '@playwright/test';
+import {expect, test} from '@playwright/test';
 
 import {listCustomers, openExistingDatabase} from '../packages/db/dist/index.js';
+import launchElectron from './launchElectron.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const executablePath = createRequire(
-  new URL('../packages/electron/package.json', import.meta.url)
-)('electron');
 const savedComments = 'Saved, "quoted"\nsecond line';
-async function launch(directory: string) {
-  return _electron.launch({
-    executablePath,
-    args: [join(root, 'acceptance/electron-entry.mjs')],
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      VITE_DEV_SERVER_URL: '',
-      SHOP_THINGS_ACCEPTANCE_DATA: directory,
-      SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-    },
-  });
+function launch(directory: string) {
+  return launchElectron(directory, {SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true'});
 }
 
 async function inspect(path: string) {
@@ -34,7 +21,7 @@ async function inspect(path: string) {
   try {
     return await listCustomers(handle.db);
   } finally {
-    handle.close();
+    await handle.close();
   }
 }
 
@@ -63,7 +50,16 @@ test('Backup and CSV include every saved row from settings while route and sessi
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
+    await page.getByRole('link', {name: 'Alpha One', exact: true}).click();
+    const comments = page.getByRole('textbox', {name: 'Comments', exact: true});
+    await expect(comments).toHaveValue(savedComments);
+    const draft = 'UNSAVED comments for Alpha';
+    await comments.fill(draft);
+    await expect(comments).toHaveValue(draft);
+    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', true));
     await page.getByRole('link', {name: 'Database settings'}).click();
+    await expect(page.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
+    await application.evaluate(() => Reflect.set(globalThis, 'acceptanceDiscard', false));
     const route = page.url();
     const before = await page.evaluate(() =>
       Reflect.get(window, 'shopThings').database.status()
@@ -82,6 +78,11 @@ test('Backup and CSV include every saved row from settings while route and sessi
       await menu(page, name);
       await expect(page.getByRole('status', {name: 'Loading database'})).toBeVisible();
       await expect(page.locator('[aria-busy="true"]')).toHaveAttribute('inert', '');
+      await expect
+        .poll(() =>
+          application.evaluate(() => Reflect.get(globalThis, 'acceptancePickerHeld'))
+        )
+        .toBe(true);
       await application.evaluate(() =>
         Reflect.get(globalThis, 'acceptanceReleasePicker')()
       );
@@ -95,6 +96,7 @@ test('Backup and CSV include every saved row from settings while route and sessi
 
     const records = await inspect(backup);
     expect(records).toHaveLength(3);
+    expect(records.map(row => row.comments)).not.toContain(draft);
     expect(records.map(row => row.firstName).toSorted()).toEqual([
       'Alpha',
       'Numbered',
@@ -110,7 +112,7 @@ test('Backup and CSV include every saved row from settings while route and sessi
     expect(text).toContain('"Numbered"');
     expect(text).toContain('"Saved, ""quoted""\nsecond line"');
     expect(text).toContain('"-1.23","10.00"');
-    expect(text).not.toContain('UNSAVED');
+    expect(text).not.toContain(draft);
     const active = await page.evaluate(async () => {
       const client = Reflect.get(window, 'shopThings');
       const state = await client.database.status();
@@ -129,7 +131,7 @@ test('Backup and CSV include every saved row from settings while route and sessi
     }));
     expect(evidence.ipc).toContain('shop-things:database.backup');
     expect(evidence.ipc).toContain('shop-things:exports.csv');
-    expect(evidence.dialogs).toHaveLength(0);
+    expect(evidence.dialogs).toMatchObject([{message: 'Discard unsaved changes?'}]);
   } finally {
     await application.evaluate(() => {
       if (Reflect.get(globalThis, 'acceptancePickerHeld')) {

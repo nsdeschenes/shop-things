@@ -40,7 +40,7 @@ const report: Record<string, unknown> = {
     os: release(),
     node: process.version,
     glibc: glibc ?? null,
-    sandboxDisabled: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
+    noSandboxRequested: process.env.SHOP_THINGS_ACCEPTANCE_NO_SANDBOX === 'true',
     target,
   },
   steps: [],
@@ -159,6 +159,12 @@ async function installerReport(
   return result;
 }
 
+async function recordInstallerReports(installer: {filename: string; sha256: string}) {
+  report.installer = installer;
+  report.shippedBackend = await installerReport('package-smoke.json', installer);
+  report.packagedRenderer = await installerReport('packaged-renderer.json', installer);
+}
+
 async function packageApplication() {
   const target = supporting
     ? {
@@ -183,7 +189,6 @@ async function packageApplication() {
     };
   } else {
     await command('shipped-backend-node', 'pnpm', ['--filter', 'electron', 'test:smoke']);
-    report.shippedBackend = await successfulReport('package-smoke.json');
   }
 
   await command(
@@ -194,9 +199,10 @@ async function packageApplication() {
       PACKAGED_RENDERER_TARGET: target.renderer,
     }
   );
-  report.packagedRenderer = await successfulReport('packaged-renderer.json');
-  if (!supporting) {
-    report.installer = await installerEvidence();
+  if (supporting) {
+    report.packagedRenderer = await successfulReport('packaged-renderer.json');
+  } else {
+    await recordInstallerReports(await installerEvidence());
   }
 }
 
@@ -255,14 +261,9 @@ try {
       ).trim();
       assert.equal(sourceCommit, report.commit, 'Source checks must use this commit');
       report.sourceChecks = {
-        origin: 'prior-workflow-steps',
+        origin: 'prior-workflow-job',
         commit: sourceCommit,
-        commands: [
-          'pnpm fmt:check',
-          'pnpm lint',
-          'pnpm typecheck',
-          'pnpm test --packages-only',
-        ],
+        commands: ['pnpm test --packages-only'],
       };
     }
 
@@ -390,13 +391,8 @@ try {
         packaged.installer,
         'Installer must match tested package'
       );
-      report.installer = installer;
+      await recordInstallerReports(installer);
       report.packageChecks = {origin: 'package-proof', commit: packaged.commit};
-      report.shippedBackend = await installerReport('package-smoke.json', installer);
-      report.packagedRenderer = await installerReport(
-        'packaged-renderer.json',
-        installer
-      );
     } else {
       await packageApplication();
     }

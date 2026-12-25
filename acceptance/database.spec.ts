@@ -1,29 +1,12 @@
 import {mkdtemp, readFile, writeFile, rm, mkdir, access} from 'node:fs/promises';
-import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
 
-import {_electron, expect, test} from '@playwright/test';
+import {expect, test} from '@playwright/test';
+
+import launch from './launchElectron.js';
 
 const activeLabel = /Active database:/;
-const root = fileURLToPath(new URL('..', import.meta.url));
-const executablePath = createRequire(
-  new URL('../packages/electron/package.json', import.meta.url)
-)('electron');
-function launch(directory: string, extra = {}) {
-  return _electron.launch({
-    executablePath,
-    args: [join(root, 'acceptance/electron-entry.mjs')],
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      SHOP_THINGS_ACCEPTANCE_DATA: directory,
-      VITE_DEV_SERVER_URL: '',
-      ...extra,
-    },
-  });
-}
 
 test('database startup shows loading, first launch cancellation is silent, Create persists and remembered Open returns', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-database-'));
@@ -115,36 +98,67 @@ test('database startup shows loading, first launch cancellation is silent, Creat
 
 test('database remembered recovery Retry never creates a missing file and Open recovers', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-database-'));
-  const application = await launch(directory, {
-    SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
-  });
-  await expect(
-    (await application.firstWindow()).getByText('3 results', {exact: true})
-  ).toBeVisible();
-  await application.close();
-  const missing = join(directory, 'missing.sqlite');
-  await writeFile(join(directory, 'database.json'), JSON.stringify({path: missing}));
-  const recovery = await launch(directory);
   try {
-    const page = await recovery.firstWindow();
-    await expect(page.getByRole('heading', {name: 'Recover Database'})).toBeVisible();
-    await expect(page.getByRole('button', {name: 'Database', exact: true})).toHaveCount(
-      0
-    );
-    await expect(page.getByText('Failed remembered file: missing.sqlite')).toBeVisible();
-    await expect(page.getByText(activeLabel)).toHaveCount(0);
-    await page.getByRole('button', {name: 'Retry remembered database'}).click();
-    await expect(page.getByRole('status', {name: 'Loading database'})).toHaveCount(0);
-    await expect(access(missing)).rejects.toThrow();
-    await recovery.evaluate(
-      (_electron, path) => Reflect.get(globalThis, 'acceptanceFiles').push({path}),
-      join(directory, 'customers.sqlite')
-    );
-    await page.getByRole('button', {name: 'Open database', exact: true}).click();
-    await expect(page.getByText('3 results', {exact: true})).toBeVisible();
-    await expect(page.getByText('Database opened.', {exact: true})).toBeVisible();
+    const application = await launch(directory, {
+      SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
+    });
+    try {
+      await expect(
+        (await application.firstWindow()).getByText('3 results', {exact: true})
+      ).toBeVisible();
+    } finally {
+      await application.close();
+    }
+
+    const missing = join(directory, 'missing.sqlite');
+    await writeFile(join(directory, 'database.json'), JSON.stringify({path: missing}));
+    const recovery = await launch(directory);
+    try {
+      const page = await recovery.firstWindow();
+      await expect(page.getByRole('heading', {name: 'Recover Database'})).toBeVisible();
+      await expect(page.getByRole('button', {name: 'Database', exact: true})).toHaveCount(
+        0
+      );
+      await expect(
+        page.getByText('Failed remembered file: missing.sqlite')
+      ).toBeVisible();
+      await expect(page.getByText(activeLabel)).toHaveCount(0);
+      // Hold the real Retry result after its handler finishes, before the renderer settles.
+      await recovery.evaluate(() =>
+        Reflect.set(globalThis, 'acceptanceFault', {
+          channel: 'shop-things:database.retry',
+          hold: true,
+        })
+      );
+      try {
+        await page.getByRole('button', {name: 'Retry remembered database'}).click();
+        await expect
+          .poll(() =>
+            recovery.evaluate(
+              () => Reflect.get(globalThis, 'acceptanceHeldRead')?.channel
+            )
+          )
+          .toBe('shop-things:database.retry');
+        await expect(page.getByRole('status', {name: 'Loading database'})).toBeVisible();
+      } finally {
+        await recovery.evaluate(() =>
+          Reflect.get(globalThis, 'acceptanceReleaseRead')?.()
+        );
+      }
+
+      await expect(page.getByRole('status', {name: 'Loading database'})).toHaveCount(0);
+      await expect(access(missing)).rejects.toMatchObject({code: 'ENOENT'});
+      await recovery.evaluate(
+        (_electron, path) => Reflect.get(globalThis, 'acceptanceFiles').push({path}),
+        join(directory, 'customers.sqlite')
+      );
+      await page.getByRole('button', {name: 'Open database', exact: true}).click();
+      await expect(page.getByText('3 results', {exact: true})).toBeVisible();
+      await expect(page.getByText('Database opened.', {exact: true})).toBeVisible();
+    } finally {
+      await recovery.close();
+    }
   } finally {
-    await recovery.close();
     await rm(directory, {recursive: true, force: true});
   }
 });

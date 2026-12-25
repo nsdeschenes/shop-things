@@ -62,6 +62,7 @@ test('saved customer list/search/detail through actual bundled hash renderer IPC
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();
     await search.fill('1');
     await search.press('Enter');
+    await expectCustomerOrder(page, ['Zed Two']);
     await expect(page.getByRole('link', {name: 'Zed Two'})).toBeVisible();
     await page.getByRole('button', {name: 'Clear'}).click();
     await expect(page.getByText('3 results', {exact: true})).toBeVisible();

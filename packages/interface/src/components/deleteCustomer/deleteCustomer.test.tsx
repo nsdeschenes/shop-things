@@ -170,9 +170,22 @@ test('obsolete deletion completion cannot navigate or invalidate a new session c
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-test('deletion refreshes previously visited lists and searches through history', async () => {
+test('deletion locks edits until completion and refreshes lists and searches through history', async () => {
   const user = userEvent.setup();
-  const {router} = renderRoute('/customers');
+  const client = createPreviewClient();
+  const remove = client.customers.delete;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  client.customers.delete = async args => {
+    const result = await remove(args);
+    await held;
+    return result;
+  };
+
+  const application = createApplication('http://localhost', true, {client});
+  const {router} = renderRoute('/customers', application);
   await user.click(await screen.findByRole('link', {name: 'Add customer'}));
   await user.type(await screen.findByRole('textbox', {name: 'First name'}), 'Temporary');
   await user.click(screen.getByRole('button', {name: 'Save'}));
@@ -182,7 +195,20 @@ test('deletion refreshes previously visited lists and searches through history',
   await waitFor(() => expect(router.state.location.search).toMatchObject({q: 'Temp'}));
   await user.click(await screen.findByRole('link', {name: 'Temporary'}));
   await screen.findByRole('heading', {name: 'Temporary'});
+  const name = screen.getByRole('textbox', {name: 'First name'});
+  expect(name).toBeEnabled();
   await confirm(user);
+  expect(await screen.findByRole('button', {name: 'Deleting customer…'})).toBeDisabled();
+  expect(name).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Save'})).toBeDisabled();
+  expect(screen.getByRole('link', {name: 'Back to customers'})).toHaveAttribute(
+    'href',
+    '/customers'
+  );
+  await user.type(name, ' New');
+  expect(name).toHaveValue('Temporary');
+  expect(application.protection.isDirty()).toBe(false);
+  await act(async () => release());
   expect(await screen.findByText('Customer deleted.')).toBeVisible();
   expect(await screen.findByRole('heading', {name: 'No Customers Yet'})).toBeVisible();
   expect(screen.getByRole('textbox', {name: 'Search customers'})).toHaveValue('');

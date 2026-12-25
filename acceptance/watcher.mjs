@@ -1,16 +1,15 @@
-import {spawn, spawnSync} from 'node:child_process';
-import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
-import {mkdir} from 'node:fs/promises';
-import {mkdtemp, readFile, writeFile, realpath} from 'node:fs/promises';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {mkdir, mkdtemp, writeFile, realpath} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {createServer} from 'node:net';
-import {release} from 'node:os';
-import {tmpdir} from 'node:os';
+import {release, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
+
+import {observeOutput, sourceProbe, WatcherGroups} from './watcherSupport.ts';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const reportDirectory =
   process.env.ACCEPTANCE_REPORT_DIR ?? join(root, 'acceptance-reports');
@@ -94,40 +93,25 @@ await createCustomer(db.db, {
   hasPickup: false,
   comments: '',
 });
-db.close();
+await db.close();
 await writeFile(join(directory, 'database.json'), JSON.stringify({path}));
 const server = createServer();
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const port = server.address().port;
 await new Promise(done => server.close(done));
-const source = join(root, 'packages/interface/src/main.tsx');
-const original = await readFile(source, 'utf8');
-const build = join(root, 'packages/electron/dist/main.js');
-async function hash() {
-  return createHash('sha256')
-    .update(await readFile(build))
-    .digest('hex');
-}
-
-const ownedGroups = new Set();
+const probe = sourceProbe(join(root, 'packages/interface/src'));
+const groups = new WatcherGroups();
 for (const [signal, exitCode] of [
   ['SIGINT', 130],
   ['SIGTERM', 143],
 ]) {
   process.once(signal, () => {
     try {
-      writeFileSync(source, original);
+      probe.remove();
+    } catch (error) {
+      console.error(error);
     } finally {
-      for (const pid of ownedGroups) {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch (error) {
-          if (error.code !== 'ESRCH') {
-            console.error('CLEANUP_FAILURE ' + error.message);
-          }
-        }
-      }
-
+      groups.terminate(console.error);
       process.exit(exitCode);
     }
   });
@@ -137,8 +121,15 @@ let launcher,
   browser,
   output = '',
   allOutput = '',
-  eventLines = '',
-  pids = [];
+  launcherError,
+  closed = false,
+  builds = 0;
+const pids = [];
+const dialogs = [];
+function failLauncher(error) {
+  launcherError ??= error;
+}
+
 function record(message) {
   report.events.push({at: Date.now(), message});
   console.log(message);
@@ -146,7 +137,19 @@ function record(message) {
 
 async function until(predicate, label, timeout = 30000) {
   const end = Date.now() + timeout;
-  while (!predicate()) {
+  while (true) {
+    if (launcherError) {
+      throw launcherError;
+    }
+
+    if (predicate()) {
+      return;
+    }
+
+    if (closed) {
+      throw new Error('Launcher exited during ' + label);
+    }
+
     if (Date.now() > end) {
       throw new Error('Timeout ' + label + '\n' + output.slice(-2500));
     }
@@ -180,11 +183,21 @@ async function attach() {
 }
 
 function recordProcessEvent(line) {
+  if (line === 'WATCHER_BUILD') {
+    builds++;
+    record(line);
+    return;
+  }
+
   const separator = line.indexOf(' ');
   switch (line.slice(0, Math.max(0, separator))) {
-    case 'WATCHER_PROCESS_GROUP':
-      ownedGroups.add(JSON.parse(line.slice(separator + 1)).pid);
+    case 'WATCHER_DIALOG': {
+      const dialog = JSON.parse(line.slice(separator + 1));
+      dialogs.push(dialog);
+      report.events.push({at: Date.now(), dialog});
       break;
+    }
+
     case 'WATCHER_SPAWN': {
       const data = JSON.parse(line.slice(separator + 1));
       pids.push(data.pid);
@@ -197,11 +210,30 @@ function recordProcessEvent(line) {
   }
 }
 
+async function expectStay(trigger, message, label, pid, page) {
+  const before = dialogs.length;
+  const beforeBuilds = builds;
+  output = '';
+  trigger();
+  await until(() => dialogs.length > before && output.includes(message), label, 20000);
+  expect(dialogs.slice(before)).toEqual([
+    {pid, message: 'Discard unsaved changes?', discard: false},
+  ]);
+  expect(pids).toEqual([pid]);
+  await expect(page.getByRole('textbox', {name: 'Balance ($)', exact: true})).toHaveValue(
+    '-'
+  );
+  await delay(1200);
+  expect(dialogs).toHaveLength(before + 1);
+  expect(builds).toBe(beforeBuilds);
+  expect(pids).toEqual([pid]);
+}
+
 try {
   launcher = spawn(process.execPath, [join(root, 'acceptance/watcherLauncher.mjs')], {
     cwd: root,
     detached: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '',
@@ -213,19 +245,37 @@ try {
       WATCHER_DEBUG_PORT: String(port),
     },
   });
-  ownedGroups.add(launcher.pid);
-  for (const stream of [launcher.stdout, launcher.stderr]) {
-    stream.on('data', chunk => {
-      const text = String(chunk);
+  launcher.on('error', failLauncher);
+  launcher.stdin.on('error', failLauncher);
+  launcher.once('close', () => {
+    closed = true;
+  });
+  launcher.once('exit', () => {
+    void groups.exited(launcher.pid).catch(failLauncher);
+  });
+  launcher.on('message', ({type, pid}) => {
+    try {
+      if (type === 'group-start') {
+        groups.add(pid);
+      } else if (type === 'group-exit') {
+        void groups.exited(pid).catch(failLauncher);
+      }
+    } catch (error) {
+      failLauncher(error);
+    }
+  });
+  groups.add(launcher.pid);
+  observeOutput(
+    launcher.stdout,
+    launcher.stderr,
+    text => {
       output += text;
       allOutput += text;
       process.stdout.write(text);
-      eventLines += text;
-      const lines = eventLines.split('\n');
-      eventLines = lines.pop();
-      lines.forEach(recordProcessEvent);
-    });
-  }
+    },
+    recordProcessEvent,
+    failLauncher
+  );
 
   let page = await attach();
   const first = pids[0];
@@ -234,36 +284,29 @@ try {
   await page.getByRole('link', {name: 'Watcher Proof'}).click();
   await page.getByRole('textbox', {name: 'Customer number', exact: true}).waitFor();
   await page.getByRole('textbox', {name: 'Balance ($)', exact: true}).fill('-');
-  const before = await hash();
-  writeFileSync(source, original + '\n// watcher supporting probe\n');
-  await until(() => output.includes('Restart was not approved'), 'Stay denial', 20000);
-  expect(pids).toEqual([first]);
-  expect(await hash()).toBe(before);
-  await expect(page.getByRole('textbox', {name: 'Balance ($)', exact: true})).toHaveValue(
-    '-'
+  expect(builds).toBeGreaterThan(0);
+  await expectStay(
+    () => probe.write('// watcher supporting probe\n'),
+    'Restart was not approved',
+    'Stay denial',
+    first,
+    page
   );
   record('STAY_RETAINS_PID_DRAFT_BUILD');
-  const dialogs = output.split('WATCHER_DIALOG').length;
-  await delay(1200);
-  expect(output.split('WATCHER_DIALOG').length).toBe(dialogs);
-  launcher.kill('SIGTERM');
-  await until(
-    () => output.includes('The application remains open. Type r'),
+  await expectStay(
+    () => launcher.kill('SIGTERM'),
+    'The application remains open. Type r',
     'denied parent shutdown',
-    20000
+    first,
+    page
   );
-  expect(pids).toEqual([first]);
-  await expect(page.getByRole('textbox', {name: 'Balance ($)', exact: true})).toHaveValue(
-    '-'
-  );
-  output = '';
-  writeFileSync(source, original + '\n// watcher resumed polling probe\n');
-  await until(
-    () => output.includes('Restart was not approved'),
+  await expectStay(
+    () => probe.write('// watcher resumed polling probe\n'),
+    'Restart was not approved',
     'resumed source polling',
-    20000
+    first,
+    page
   );
-  expect(pids).toEqual([first]);
   record('DENIED_PARENT_SHUTDOWN_RESUMES_POLLING');
   await writeFile(control, JSON.stringify({discard: true}));
   await browser.close();
@@ -282,7 +325,7 @@ try {
   await browser.close();
   browser = null;
   output = '';
-  writeFileSync(source, original + '\nthis is invalid syntax !\n');
+  probe.write('this is invalid syntax !\n');
   await until(
     () => output.includes('Fix any build errors'),
     'failed prerequisite',
@@ -296,7 +339,7 @@ try {
   });
   record('BUILD_FAILURE_NO_REPLACEMENT');
   output = '';
-  writeFileSync(source, original);
+  probe.remove();
   launcher.stdin.write('r\n');
   await until(() => pids.length === 3, 'fixed build replacement');
   page = await attach();
@@ -304,11 +347,7 @@ try {
   await browser.close();
   browser = null;
   launcher.kill('SIGTERM');
-  await until(
-    () => launcher.exitCode !== null || launcher.signalCode !== null,
-    'graceful parent shutdown',
-    20000
-  );
+  await until(() => closed, 'graceful parent shutdown', 20000);
   expect(report.events.find(entry => entry.exit?.pid === pids[2])?.exit).toEqual({
     pid: pids[2],
     code: 0,
@@ -321,54 +360,41 @@ try {
   });
   const rows = await listCustomers(reopened.db, '');
   expect(rows[0].balance).toBe('0.00');
-  reopened.close();
+  await reopened.close();
   report.passed = true;
-  report.cleanup = true;
 } catch (error) {
   record('FAILURE ' + error.stack);
   report.error = error.stack;
 } finally {
-  writeFileSync(source, original);
-  await writeFile(control, JSON.stringify({discard: true}));
-  if (browser) {
-    await browser.close();
+  try {
+    probe.remove();
+    await writeFile(control, JSON.stringify({discard: true}));
+  } catch (error) {
+    record('CLEANUP_FAILURE ' + error.message);
+    report.passed = false;
   }
 
-  if (launcher && launcher.exitCode === null && launcher.signalCode === null) {
-    launcher.kill('SIGTERM');
-    try {
-      await until(
-        () => launcher.exitCode !== null || launcher.signalCode !== null,
-        'cleanup',
-        15000
-      );
-      report.cleanup = true;
-    } catch {
-      report.cleanup = false;
-      record('FORCED_TEST_CLEANUP owned process groups ' + [...ownedGroups].join(','));
-      report.cleanup = true;
-      for (const pid of ownedGroups) {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch (error) {
-          if (error.code !== 'ESRCH') {
-            report.cleanup = false;
-            record('CLEANUP_FAILURE ' + error.message);
-          }
-        }
-      }
+  if (browser) {
+    await browser.close().catch(error => record('CLEANUP_FAILURE ' + error.message));
+  }
 
-      await until(
-        () => launcher.exitCode !== null || launcher.signalCode !== null,
-        'forced cleanup',
-        5000
-      );
+  if (launcher) {
+    try {
+      await groups.cleanup(launcher, record);
+      report.cleanup = true;
+    } catch (error) {
+      record('CLEANUP_FAILURE ' + error.message);
     }
+  }
+
+  if (launcherError && report.passed) {
+    record('FAILURE ' + launcherError.stack);
+    report.passed = false;
   }
 
   report.finishedAt = new Date().toISOString();
   report.status = report.passed && report.cleanup ? 'passed' : 'failed';
-  report.sourceRestored = (await readFile(source, 'utf8')) === original;
+  report.sourceRestored = !existsSync(probe.path);
   report.cleanAfter =
     execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
       cwd: root,

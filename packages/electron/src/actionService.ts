@@ -107,8 +107,8 @@ export class ActionService {
   start(): Promise<void> {
     return runBoundary(this.backend.start());
   }
-  closeUnprotected(): void {
-    this.backend.closeUnprotected();
+  closeUnprotected(): Promise<void> {
+    return this.backend.closeUnprotected();
   }
   closeUnprotectedWhenIdle(): Promise<void> {
     if (this.pendingUnprotectedClose) {

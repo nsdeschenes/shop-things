@@ -181,10 +181,11 @@ export default function CustomerImportRecord({
 }
 
 function importRowDisplay(row: ImportRow, hasMatches: boolean) {
+  const confirmation =
+    hasMatches || Boolean(row.collisionFields?.length) || row.choice !== 'include';
   return {
-    confirmation:
-      hasMatches || Boolean(row.collisionFields?.length) || row.choice !== 'include',
-    details: row.choice === 'include' || (hasMatches && !row.editedFields?.length),
+    confirmation,
+    details: !confirmation || (hasMatches && !row.editedFields?.length),
   };
 }
 
@@ -417,6 +418,13 @@ const confirmationCopy = {
       'No email or phone collision remains. Review the updated customer details below, then confirm that this is the correct record to import.',
     decision: 'imports this record using the customer number shown above.',
   },
+  included: {
+    add: 'Add customer',
+    legend: 'Included customer',
+    prompt:
+      'No email or phone collision remains. This customer is included in the import.',
+    decision: 'imports this record using the customer number shown above.',
+  },
   unmatched: {
     add: 'Add customer',
     legend: 'Confirm customer',
@@ -435,7 +443,16 @@ function ImportRecordConfirmation({
 }: CustomerImportRecordProps) {
   const hasMatches = row.matches.length > 0;
   const hasEdits = Boolean(row.editedFields?.length);
-  const copy = confirmationCopy[hasMatches ? 'match' : hasEdits ? 'edited' : 'unmatched'];
+  const copy =
+    confirmationCopy[
+      hasMatches
+        ? 'match'
+        : row.choice === 'include'
+          ? 'included'
+          : hasEdits
+            ? 'edited'
+            : 'unmatched'
+    ];
 
   return (
     <fieldset disabled={disabled} {...stylex.props(styles.matches)}>
@@ -466,7 +483,7 @@ function ImportRecordConfirmation({
       </p>
       <button
         type="button"
-        aria-pressed={row.choice === 'add'}
+        aria-pressed={row.choice === 'add' || row.choice === 'include'}
         disabled={disabled}
         {...stylex.props(buttonStyles.base, buttonStyles.primary, styles.choice)}
         onClick={() => {

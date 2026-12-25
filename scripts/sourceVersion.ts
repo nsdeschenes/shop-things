@@ -5,7 +5,8 @@ import {join, relative} from 'node:path';
 
 import {root} from './workspace.ts';
 
-const configurationFile = /^(?:tsconfig.*\.json|vite\.config\.ts|tsdown\.config\.ts)$/;
+const configurationFile =
+  /^(?:tsconfig.*\.json|(?:vite|vitest(?:\.smoke)?|drizzle|tsdown)\.config\.ts)$/;
 const packageRoots = ['contract', 'db', 'electron', 'interface'].map(name =>
   join(root, 'packages', name)
 );
@@ -26,7 +27,7 @@ async function paths(directory: string): Promise<string[]> {
   const output = [];
   for (const entry of entries) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
+    if (entry.isDirectory() && entry.name !== 'node_modules') {
       output.push(...(await paths(path)));
     } else if (entry.isFile()) {
       output.push(path);

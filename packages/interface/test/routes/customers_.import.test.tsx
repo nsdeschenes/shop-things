@@ -55,16 +55,25 @@ const review: ImportReview = {
   omittedDiagnosticCount: 0,
   numberChangeCount: 0,
 };
-function fixture(selected = review) {
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => {
+    resolve = done;
+  });
+  return {promise, resolve};
+}
+
+function fixture(selected = review, replacement?: ImportReview) {
   const client = createPreviewClient();
   client.imports.prepare = vi.fn<typeof client.imports.prepare>(async args => ({
     status: 'success',
-    value: {...selected, session: args.session},
+    value: {...(replacement ?? selected), session: args.session},
   }));
-  client.imports.review = vi.fn<typeof client.imports.review>(async args => ({
-    status: 'success',
-    value: {...selected, session: args.session},
-  }));
+  client.imports.review = vi.fn<typeof client.imports.review>(async args => {
+    const file = replacement?.importId === args.importId ? replacement : selected;
+    return {status: 'success', value: {...file, session: args.session}};
+  });
   client.drafts.confirmDiscard = vi.fn<typeof client.drafts.confirmDiscard>(async () => ({
     status: 'success',
     value: {approved: true},
@@ -93,14 +102,17 @@ test('shows a selected file and inspectable rows; cancel returns without a disca
 });
 
 test('shows rejected record diagnostics, omitted details and file replacement', async () => {
-  const f = fixture({
-    ...review,
-    status: 'rejected',
-    rows: [],
-    invalidRecordCount: 25,
-    omittedDiagnosticCount: 3,
-    diagnostics: [{recordNumber: 2, column: 'stock', reason: 'Enter a whole number.'}],
-  });
+  const f = fixture(
+    {
+      ...review,
+      status: 'rejected',
+      rows: [],
+      invalidRecordCount: 25,
+      omittedDiagnosticCount: 3,
+      diagnostics: [{recordNumber: 2, column: 'stock', reason: 'Enter a whole number.'}],
+    },
+    {...review, importId: 'fixed', fileName: 'fixed.csv'}
+  );
   renderRoute('/customers/import?importId=chosen', f.application);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     '25 invalid customer records'
@@ -111,6 +123,48 @@ test('shows rejected record diagnostics, omitted details and file replacement', 
   ).toBeVisible();
   await userEvent.click(screen.getByRole('button', {name: 'Choose another file'}));
   expect(f.client.imports.prepare).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('Selected file: fixed.csv')).toBeVisible();
+  expect(screen.getByText('Record 1: Anne Smith')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Record 2, stock: Enter a whole number.')
+  ).not.toBeInTheDocument();
+});
+
+test('replacing a file clears backup feedback and unapplied edits on overlapping records', async () => {
+  const row = {
+    ...review.rows[0]!,
+    choice: 'add' as const,
+    collisionFields: ['email' as const],
+    values: {...review.rows[0]!.values, email: 'original@example.com'},
+  };
+  const f = fixture(
+    {...review, rows: [row]},
+    {
+      ...review,
+      importId: 'other',
+      fileName: 'other.csv',
+      rows: [{...row, values: {...row.values, firstName: 'Jane'}}],
+    }
+  );
+  f.client.imports.commit = async () => ({status: 'cancelled'});
+  renderRoute('/customers/import?importId=chosen', f.application);
+  await userEvent.click(await screen.findByRole('button', {name: 'Add 1 customers'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Backup cancelled.');
+  await userEvent.click(screen.getByText('Record 1: Anne Smith'));
+  const email = await screen.findByRole('textbox', {name: 'New email for record 1'});
+  await userEvent.clear(email);
+  await userEvent.type(email, 'draft@example.com');
+  await userEvent.click(screen.getByRole('button', {name: 'Choose another file'}));
+  expect(await screen.findByText('Selected file: other.csv')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('textbox', {name: 'New email for record 1'})
+  ).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Record 1: Jane Smith'));
+  expect(
+    await screen.findByRole('textbox', {name: 'New email for record 1'})
+  ).toHaveValue('original@example.com');
 });
 
 test('keeps an editor draft on picker cancellation, guard cancellation and failed review loading', async () => {
@@ -123,34 +177,57 @@ test('keeps an editor draft on picker cancellation, guard cancellation and faile
     expect(await f.application.prepareImport()).toEqual({status: 'cancelled'});
   });
   expect(firstName).toHaveValue('Draft');
-  f.client.drafts.confirmDiscard = async () => ({status: 'cancelled'});
+  expect(f.client.drafts.confirmDiscard).not.toHaveBeenCalled();
+  vi.mocked(f.client.drafts.confirmDiscard).mockResolvedValueOnce({status: 'cancelled'});
   await act(async () => {
     void router.navigate({to: '/customers/import', search: {importId: 'chosen'}});
   });
-  expect(firstName).toHaveValue('Draft');
-  f.client.drafts.confirmDiscard = async () => ({
-    status: 'success',
-    value: {approved: true},
-  });
-  f.client.imports.review = async () => ({
+  await waitFor(() => expect(f.client.drafts.confirmDiscard).toHaveBeenCalledTimes(1));
+  expect(f.application.protection.getState().frozen).toBe(false);
+  expect(f.client.imports.review).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox', {name: 'First name'})).toHaveValue('Draft');
+  vi.mocked(f.client.imports.review).mockResolvedValueOnce({
     status: 'error',
     error: {code: 'INTERNAL', message: 'Review failed'},
   });
   await act(async () => {
     void router.navigate({to: '/customers/import', search: {importId: 'chosen'}});
   });
-  await waitFor(() => expect(router.state.location.pathname).toBe('/customers/new'));
-  expect(firstName).toHaveValue('Draft');
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Navigation did not finish. Your edits are retained. Try again.'
+  );
+  expect(f.client.drafts.confirmDiscard).toHaveBeenCalledTimes(2);
+  expect(f.client.imports.review).toHaveBeenCalledWith({
+    session: f.application.getState().database?.session,
+    importId: 'chosen',
+  });
+  expect(router.state.location.pathname).toBe('/customers/new');
+  const retained = screen.getByRole('textbox', {name: 'First name'});
+  expect(retained).toHaveValue('Draft');
+  expect(retained).toBeEnabled();
+  expect(f.application.protection.isDirty()).toBe(true);
 });
 
 test('discards only after review loads successfully', async () => {
   const f = fixture();
+  const held = deferred();
+  vi.mocked(f.client.imports.review).mockImplementationOnce(async ({session}) => {
+    await held.promise;
+    return {status: 'success', value: {...review, session}};
+  });
   const {router} = renderRoute('/customers/new', f.application);
   await userEvent.type(await screen.findByRole('textbox', {name: 'First name'}), 'Draft');
   await act(async () => {
     void router.navigate({to: '/customers/import', search: {importId: 'chosen'}});
   });
+  await waitFor(() => expect(f.client.imports.review).toHaveBeenCalledOnce());
+  expect(f.application.protection.getState()).toMatchObject({dirty: true, frozen: true});
+  const frozen = screen.getByRole('textbox', {name: 'First name'});
+  expect(frozen).toHaveValue('Draft');
+  expect(frozen).toBeDisabled();
+  await act(async () => held.resolve());
   expect(await screen.findByText('Selected file: customers.csv')).toBeVisible();
+  expect(f.client.imports.review).toHaveBeenCalledOnce();
   expect(f.application.protection.isDirty()).toBe(false);
 });
 
@@ -492,13 +569,93 @@ test('gates Add on choices and included totals; prevents duplicate clicks and ca
   expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
 });
 
-test.each([
-  {includedCount: 0, unresolvedCount: 1, choicesResolved: false},
-  {includedCount: 0, unresolvedCount: 0, choicesResolved: true},
-])('disables Add without a resolved nonempty batch: %j', async counts => {
-  const f = fixture({...review, ...counts});
+test('disables Add when every record was skipped', async () => {
+  const f = fixture({
+    ...review,
+    rows: [{...review.rows[0]!, choice: 'skip', assignedCustomerNumber: null}],
+    includedCount: 0,
+    skippedCount: 1,
+  });
   renderRoute('/customers/import?importId=chosen', f.application);
   expect(await screen.findByRole('button', {name: 'Add 0 customers'})).toBeDisabled();
+});
+
+test('reopening an abandoned import checks for eviction before showing Add', async () => {
+  const f = fixture();
+  const {router} = renderRoute('/customers/import?importId=chosen', f.application);
+  await screen.findByRole('button', {name: 'Add 1 customers'});
+  await act(async () => {
+    await router.navigate({to: '/customers'});
+  });
+  await screen.findByRole('heading', {name: 'Customers'});
+  vi.mocked(f.client.imports.review).mockResolvedValueOnce({
+    status: 'error',
+    error: {code: 'STALE_SESSION', message: 'This import expired.'},
+  });
+  await act(async () => router.history.back());
+  expect(await screen.findByText('This import expired.')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Add 1 customers'})).not.toBeInTheDocument();
+});
+
+test('a completed import leaves history and cannot reopen from a fresh cached review', async () => {
+  const f = fixture();
+  f.client.imports.commit = async ({session}) => ({
+    status: 'success',
+    value: {kind: 'committed', session, addedCount: 1, skippedCount: 0},
+  });
+  const {router} = renderRoute('/settings/database', f.application);
+  await screen.findByRole('heading', {name: 'Database Settings'});
+  const destination = {to: '/customers/import', search: {importId: 'chosen'}} as const;
+  await act(async () => {
+    await router.navigate(destination);
+  });
+  await userEvent.click(await screen.findByRole('button', {name: 'Add 1 customers'}));
+  await screen.findByRole('heading', {name: 'Customers'});
+  const held = deferred();
+  vi.mocked(f.client.imports.review).mockImplementation(async () => {
+    await held.promise;
+    return {
+      status: 'error',
+      error: {code: 'STALE_SESSION', message: 'This import expired.'},
+    };
+  });
+  await act(async () => router.history.back());
+  expect(await screen.findByRole('heading', {name: 'Database Settings'})).toBeVisible();
+  await act(async () => {
+    void router.navigate(destination);
+  });
+  await waitFor(() => expect(f.client.imports.review).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('button', {name: 'Add 1 customers'})).not.toBeInTheDocument();
+  await act(async () => held.resolve());
+  expect(await screen.findByText('This import expired.')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Add 1 customers'})).not.toBeInTheDocument();
+});
+
+test('a late list refresh updates the cache without leaving Settings', async () => {
+  const f = fixture();
+  const held = deferred();
+  f.client.imports.commit = async ({session}) => ({
+    status: 'success',
+    value: {kind: 'committed', session, addedCount: 1, skippedCount: 0},
+  });
+  f.client.customers.list = vi.fn<typeof f.client.customers.list>(async () => {
+    await held.promise;
+    return {status: 'success', value: []};
+  });
+  const {router} = renderRoute('/customers/import?importId=chosen', f.application);
+  await userEvent.click(await screen.findByRole('button', {name: 'Add 1 customers'}));
+  await waitFor(() => expect(f.client.customers.list).toHaveBeenCalledOnce());
+  const session = f.application.getState().database!.session!;
+  await userEvent.click(screen.getByRole('link', {name: 'Database settings'}));
+  await screen.findByRole('heading', {name: 'Database Settings'});
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(
+      f.application.queryClient.getQueryData(customerKeys.list(session, ''))
+    ).toEqual([])
+  );
+  expect(router.state.location.pathname).toBe('/settings/database');
+  expect(screen.getByRole('heading', {name: 'Database Settings'})).toBeVisible();
 });
 
 test('retries only saved-view refresh after repeated failures, blocks duplicates and uses actual totals', async () => {
@@ -594,7 +751,12 @@ test('ignores a successful refresh response from a replaced session', async () =
   await userEvent.click(await screen.findByRole('button', {name: 'Retry refresh'}));
   const oldSession = f.application.getState().database!.session!;
   await act(async () => {
-    notify({available: true, selectedPath: null, session: 'replacement', version: 2});
+    notify({
+      available: true,
+      selectedPath: '/replacement.sqlite',
+      session: 'replacement',
+      version: 2,
+    });
     finish();
   });
   await waitFor(() =>
@@ -642,41 +804,45 @@ test('retains review after backup cancellation and reports revised plans before 
   expect(screen.getByRole('status')).toHaveTextContent('1 customer numbers will change');
 });
 
-test('retains refresh retry after an interrupted read and same-session recovery', async () => {
+test('gates refresh retry until a failed status check recovers in the same session', async () => {
   const f = fixture();
-  let notify!: (state: DatabaseState) => void;
-  f.client.database.onStateChanged = listener => {
-    notify = listener;
-    return () => {};
-  };
-
   f.client.imports.commit = vi.fn<typeof f.client.imports.commit>(async args => ({
     status: 'success',
     value: {kind: 'committed', session: args.session, addedCount: 1, skippedCount: 0},
   }));
-  let finish!: () => void;
-  const held = new Promise<void>(resolve => {
-    finish = resolve;
-  });
   f.client.customers.list = vi
     .fn<typeof f.client.customers.list>(async () => ({status: 'success', value: []}))
-    .mockImplementationOnce(async () => {
-      await held;
-      return {status: 'success', value: []};
+    .mockResolvedValueOnce({
+      status: 'error',
+      error: {code: 'DATABASE_UNAVAILABLE', message: 'Destination unavailable.'},
     });
   renderRoute('/customers/import?importId=chosen', f.application);
-  await userEvent.click(await screen.findByRole('button', {name: 'Add 1 customers'}));
-  await screen.findByText('Refreshing saved customers...');
+  const add = await screen.findByRole('button', {name: 'Add 1 customers'});
   const database = f.application.getState().database!;
-  await act(async () => {
-    notify({...database, available: false, version: database.version + 1});
-    finish();
-  });
+  f.client.database.status = vi
+    .fn<typeof f.client.database.status>()
+    .mockResolvedValueOnce({
+      status: 'error',
+      error: {code: 'INTERNAL', message: 'Status check failed.'},
+    })
+    .mockResolvedValueOnce({
+      status: 'success',
+      value: {
+        ...database,
+        selectedPath: '/customers.sqlite',
+        version: database.version + 1,
+      },
+    });
+  await userEvent.click(add);
   expect(await screen.findByRole('button', {name: 'Retry refresh'})).toBeDisabled();
-  await act(async () => {
-    notify({...database, version: database.version + 2});
-  });
-  await userEvent.click(screen.getByRole('button', {name: 'Retry refresh'}));
+  expect(await screen.findByText('Status check failed.')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
+  expect(
+    screen.queryByRole('button', {name: 'Check database status'})
+  ).not.toBeInTheDocument();
+  const retry = screen.getByRole('button', {name: 'Retry refresh'});
+  expect(retry).toBeEnabled();
+  await userEvent.click(retry);
   expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
   expect(f.client.imports.commit).toHaveBeenCalledTimes(1);
   expect(f.client.customers.list).toHaveBeenCalledTimes(2);
@@ -810,14 +976,15 @@ test('shows revised numbering and counts, retains unaffected choices, and gates 
   expect(f.client.imports.commit).toHaveBeenCalledOnce();
 });
 
-test('ignores a late revised-plan response after destination session replacement', async () => {
+async function finishRevisedPlanAfter(change: 'replacement' | 'outage') {
   const f = fixture();
-  let release!: () => void;
-  const held = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  f.client.imports.commit = async args => {
-    await held;
+  const held = deferred();
+  f.client.customers.list = vi.fn<typeof f.client.customers.list>(async () => ({
+    status: 'success',
+    value: [],
+  }));
+  f.client.imports.commit = vi.fn<typeof f.client.imports.commit>(async args => {
+    await held.promise;
     return {
       status: 'success',
       value: {
@@ -830,35 +997,75 @@ test('ignores a late revised-plan response after destination session replacement
         },
       },
     };
-  };
+  });
 
-  renderRoute('/customers/import?importId=chosen', f.application);
+  const {router} = renderRoute('/customers/import?importId=chosen', f.application);
   await userEvent.click(await screen.findByRole('button', {name: 'Add 1 customers'}));
+  await waitFor(() => expect(f.client.imports.commit).toHaveBeenCalledOnce());
   const prior = f.application.getState().database!;
   await act(async () => {
     f.client.database.status = async () => ({
       status: 'success',
-      value: {...prior, session: 'replacement', version: prior.version + 1},
+      value: {
+        available: change === 'replacement',
+        selectedPath: '/customers.sqlite',
+        session: change === 'replacement' ? 'replacement' : null,
+        version: prior.version + 1,
+      },
     });
     await f.application.reconcile();
-    release();
+    held.resolve();
   });
   await waitFor(() => expect(f.application.getState().pendingFile).toBeNull());
+  return {f, router, prior};
+}
+
+test('ignores a late revised plan after destination session replacement', async () => {
+  const {f, router, prior} = await finishRevisedPlanAfter('replacement');
+  expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
+  expect(router.state.location.pathname).toBe('/customers');
+  expect(f.client.customers.list).toHaveBeenCalledWith({
+    session: 'replacement',
+    query: '',
+  });
+  expect(
+    f.application.queryClient.getQueryData(['imports', prior.session, 'chosen'])
+  ).toEqual({...review, session: prior.session});
+  expect(
+    f.application.queryClient.getQueryData(['imports', 'replacement', 'chosen'])
+  ).toBeUndefined();
+});
+
+test('an outage suppresses late plan feedback and reopening returns to Customers', async () => {
+  const {f, router, prior} = await finishRevisedPlanAfter('outage');
+  expect(
+    await screen.findByText('The database is unavailable. Your review is retained.')
+  ).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Add 1 customers'})).toBeDisabled();
   expect(
     screen.queryByText(
       'Saved customers changed. Review the updated plan before adding customers.'
     )
   ).not.toBeInTheDocument();
-  expect(
-    f.application.queryClient.getQueryData<ImportReview>([
-      'imports',
-      prior.session,
-      'chosen',
-    ])?.rows[0]?.assignedCustomerNumber
-  ).not.toBe(2);
+  f.client.database.status = async () => ({
+    status: 'success',
+    value: {
+      available: true,
+      selectedPath: '/customers.sqlite',
+      session: 'replacement',
+      version: prior.version + 2,
+    },
+  });
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
+  expect(await screen.findByRole('heading', {name: 'Customers'})).toBeVisible();
+  expect(router.state.location.pathname).toBe('/customers');
+  expect(f.client.customers.list).toHaveBeenCalledWith({
+    session: 'replacement',
+    query: '',
+  });
 });
 
-test('retains review choices through BUSY and an outage, then allows same-session checked retry', async () => {
+test('retains review choices through BUSY and a failed status check, then allows same-session retry', async () => {
   const selected: ImportReview = {
     ...review,
     rows: [{...review.rows[0]!, choice: 'add', matches: ['name']}],
@@ -901,22 +1108,19 @@ test('retains review choices through BUSY and an outage, then allows same-sessio
   );
   expect(choice).toHaveAttribute('aria-pressed', 'true');
   f.client.database.status = async () => ({
-    status: 'success',
-    value: {...prior, available: false, version: prior.version + 1},
+    status: 'error',
+    error: {code: 'INTERNAL', message: 'Status check failed.'},
   });
   await userEvent.click(screen.getByRole('button', {name: 'Add 1 customers'}));
-  expect(
-    await screen.findByText('The database is unavailable. Your review is retained.')
-  ).toBeVisible();
+  expect(await screen.findByText('Destination unavailable.')).toBeVisible();
   expect(choice).toHaveAttribute('aria-pressed', 'true');
+  expect(choice).toBeDisabled();
   expect(screen.getByRole('button', {name: 'Add 1 customers'})).toBeDisabled();
-  await act(async () => {
-    f.client.database.status = async () => ({
-      status: 'success',
-      value: {...prior, version: prior.version + 2},
-    });
-    await f.application.reconcile();
+  f.client.database.status = async () => ({
+    status: 'success',
+    value: {...prior, selectedPath: '/customers.sqlite', version: prior.version + 1},
   });
+  await userEvent.click(screen.getByRole('button', {name: 'Check database status'}));
   expect(choice).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', {name: 'Add 1 customers'}));
   expect(

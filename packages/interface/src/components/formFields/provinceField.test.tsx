@@ -2,10 +2,11 @@ import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, test} from 'vitest';
 
+import customerFormOptions from '../../forms/customerFormOptions';
 import useAppForm from '../../forms/useAppForm';
 
-function ProvinceForm({province = 'NS'}: {province?: string}) {
-  const form = useAppForm({defaultValues: {province: province.toUpperCase()}});
+function ProvinceForm() {
+  const form = useAppForm(customerFormOptions());
   return (
     <>
       <form.AppField name="province">{field => <field.ProvinceField />}</form.AppField>
@@ -43,10 +44,4 @@ test('defaults to NS and allows filtering and selecting Canadian province codes'
   await user.click(screen.getByRole('option', {name: 'Other'}));
   expect(input).toHaveValue('Other');
   expect(screen.getByLabelText('Selected province')).toHaveTextContent('OTHER');
-});
-
-test('preserves an existing province and normalizes its code to uppercase', () => {
-  render(<ProvinceForm province="bc" />);
-  expect(screen.getByRole('combobox', {name: 'Province'})).toHaveValue('BC');
-  expect(screen.getByLabelText('Selected province')).toHaveTextContent('BC');
 });

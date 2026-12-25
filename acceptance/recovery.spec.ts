@@ -128,6 +128,7 @@ test('unavailable real database retains mounted draft across cancelled and faile
   const application = await launchElectron(directory, {
     SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
     SHOP_THINGS_ACCEPTANCE_RECOVERY: 'true',
+    SHOP_THINGS_ACCEPTANCE_BOUNDARY: 'true',
   });
   try {
     const page = await application.firstWindow();
@@ -146,9 +147,62 @@ test('unavailable real database retains mounted draft across cancelled and faile
     ).toBeVisible();
     await expect(name).toHaveValue('Unavailable draft');
     await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
+    const start = await application.evaluate(
+      () => Reflect.get(globalThis, 'acceptanceBoundary').incoming.length
+    );
     await page.getByRole('button', {name: 'Check database status'}).click();
+    await expect
+      .poll(() =>
+        application.evaluate(
+          (_, start) =>
+            Reflect.get(globalThis, 'acceptanceBoundary')
+              .incoming.slice(start)
+              .find(
+                (entry: {channel: string}) =>
+                  entry.channel === 'shop-things:database.status'
+              )?.result,
+          start
+        )
+      )
+      .toMatchObject({status: 'success', value: {available: false}});
     await expect(name).toHaveValue('Unavailable draft');
-    await page.getByRole('button', {name: 'Retry database'}).click();
+    const retry = page.getByRole('button', {name: 'Retry database'});
+    const beforeRetry = await application.evaluate(() => {
+      const {incoming, outgoing} = Reflect.get(globalThis, 'acceptanceBoundary');
+      return {
+        incoming: incoming.length,
+        outgoing: outgoing.length,
+        dialogs: Reflect.get(globalThis, 'acceptanceDialogs').length,
+      };
+    });
+    await retry.click();
+    await expect
+      .poll(() =>
+        application.evaluate((_, before) => {
+          const {incoming, outgoing} = Reflect.get(globalThis, 'acceptanceBoundary');
+          return {
+            result: incoming
+              .slice(before.incoming)
+              .find(
+                (entry: {channel: string}) =>
+                  entry.channel === 'shop-things:database.retry'
+              )?.result?.status,
+            prompt: Reflect.get(globalThis, 'acceptanceDialogs')[before.dialogs]?.message,
+            outcome: outgoing
+              .slice(before.outgoing)
+              .find(
+                (entry: {channel: string}) =>
+                  entry.channel === 'shop-things:draft-resolve'
+              )?.payload.resolution.outcome,
+          };
+        }, beforeRetry)
+      )
+      .toEqual({
+        result: 'cancelled',
+        prompt: 'Discard unsaved changes?',
+        outcome: 'aborted',
+      });
+    await expect(retry).toBeEnabled();
     await expect(name).toHaveValue('Unavailable draft');
     await application.evaluate(() => {
       Reflect.set(globalThis, 'acceptanceDiscard', true);
@@ -158,10 +212,10 @@ test('unavailable real database retains mounted draft across cancelled and faile
         error: {code: 'INTERNAL', message: 'Retry failed'},
       });
     });
-    await page.getByRole('button', {name: 'Retry database'}).click();
+    await retry.click();
     await expect(page.getByText('Retry failed', {exact: true})).toBeVisible();
     await expect(name).toHaveValue('Unavailable draft');
-    await page.getByRole('button', {name: 'Retry database'}).click();
+    await retry.click();
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();

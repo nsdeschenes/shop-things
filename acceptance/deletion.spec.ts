@@ -59,7 +59,7 @@ test('identifying deletion persists and returns to the unfiltered list through a
       expect(await getCustomer(handle.db, 2)).toBeNull();
       expect(await getCustomer(handle.db, 1)).not.toBeNull();
     } finally {
-      handle.close();
+      await handle.close();
     }
   } finally {
     if (!closed) {
@@ -115,6 +115,7 @@ test('real stale revision fails safely and late prior-session deletion cannot na
   const directory = await mkdtemp(join(tmpdir(), 'shop-things-delete-races-'));
   const application = await launchElectron(directory, {
     SHOP_THINGS_ACCEPTANCE_SEED_CUSTOMERS: 'true',
+    SHOP_THINGS_ACCEPTANCE_BOUNDARY: 'true',
     VITE_DEV_SERVER_URL: 'http://127.0.0.1:5179/',
   });
   try {
@@ -183,13 +184,41 @@ test('real stale revision fails safely and late prior-session deletion cannot na
     await expect(
       page.getByRole('heading', {name: 'Customers', exact: true})
     ).toBeVisible();
+    // Customer reads queue behind the held delete. Settings can open independently.
+    await page.getByRole('link', {name: 'Database settings'}).click();
+    const settings = page.getByRole('heading', {name: 'Database Settings', exact: true});
+    await expect(settings).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('#/settings/database');
     await application.evaluate(() => {
       Reflect.get(globalThis, 'acceptanceReleaseRead')();
     });
-    await expect(page.getByText('2 results', {exact: true})).toBeVisible();
+    await expect
+      .poll(() =>
+        application.evaluate(
+          () =>
+            Reflect.get(globalThis, 'acceptanceBoundary').incoming.findLast(
+              (entry: {channel: string}) =>
+                entry.channel === 'shop-things:customers.delete'
+            )?.result?.status
+        )
+      )
+      .toBe('success');
+    // Round-trip through the renderer after the held IPC reply has been sent.
+    await page.evaluate(() => Reflect.get(window, 'shopThings').database.status());
+    await expect(settings).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('#/settings/database');
     await expect(page.getByText('Customer deleted.', {exact: true})).toHaveCount(0);
-    expect(new URL(page.url()).hash).toBe('#/customers');
+    await page.getByRole('link', {name: 'Back to customers'}).click();
+    await expect(page.getByText('2 results', {exact: true})).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Zed Two', exact: true})).toBeVisible();
+    await expect(
+      page.getByRole('link', {name: 'Numbered Three', exact: true})
+    ).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Alpha One', exact: true})).toHaveCount(0);
   } finally {
+    await application.evaluate(() =>
+      Reflect.get(globalThis, 'acceptanceReleaseRead')?.()
+    );
     await application.close();
     await rm(directory, {recursive: true, force: true});
   }
