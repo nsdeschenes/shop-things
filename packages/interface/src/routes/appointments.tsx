@@ -104,6 +104,10 @@ function useLinkedCustomers(
     enabled: canLink,
   });
 
+  if (canLink && query.isLoading) {
+    return undefined;
+  }
+
   return linkedCustomers(canLink ? query.data : undefined);
 }
 
