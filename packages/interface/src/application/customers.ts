@@ -24,7 +24,7 @@ export const customerKeys = {
   session: (session: string) => ['customers', session] as const,
   lists: (session: string) => ['customers', session, 'list'] as const,
   list: (session: string, query: string) =>
-    ['customers', session, 'list', query] as const,
+    ['customers', session, 'list', query.trim()] as const,
   nextNumber: (session: string) => ['customers', session, 'nextNumber'] as const,
   detail: (session: string, id: number) => ['customers', session, 'detail', id] as const,
 };
@@ -96,7 +96,8 @@ function defineCustomerRead<Input, Result, const Key extends readonly unknown[]>
 
 export const customerListOptions = defineCustomerRead({
   key: customerKeys.list,
-  operation: (client, session, query) => client.customers.list({session, query}),
+  operation: (client, session, query) =>
+    client.customers.list({session, query: query.trim()}),
   defaultCoalesceKey: 'customers:list',
 });
 

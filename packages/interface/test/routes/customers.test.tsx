@@ -49,6 +49,31 @@ test('validates list search with Zod and clears it when opening a new customer',
   expect(await screen.findByRole('textbox', {name: 'Search customers'})).toHaveValue('');
 });
 
+test('reuses customer results across changes to outer whitespace while keeping the search text', async () => {
+  const {client, application} = fixture();
+  const {router} = renderRoute('/customers', application);
+  const input = await screen.findByRole('textbox', {name: 'Search customers'});
+  const session = application.getState().database!.session!;
+  const read = vi.spyOn(client.customers, 'list');
+
+  for (const q of [' Ada  Lee ', 'Ada  Lee', 'Ada  Lee  ']) {
+    await act(async () => {
+      await router.navigate({to: '/customers', search: {q}});
+    });
+    expect(input).toHaveValue(q);
+  }
+
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith({session, query: 'Ada  Lee'});
+  expect(customerKeys.list(session, ' Ada  Lee ')).toEqual(
+    customerKeys.list(session, 'Ada  Lee')
+  );
+
+  await userEvent.click(screen.getByRole('button', {name: 'Refresh customers'}));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(input).toHaveValue('Ada  Lee  ');
+});
+
 test('Clear suppresses a pending debounced search', async () => {
   const user = userEvent.setup();
   const {client, application} = fixture();
