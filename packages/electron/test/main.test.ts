@@ -6,7 +6,7 @@ import {setImmediate as nextTurn} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {Effect} from 'effect';
-import {beforeEach, expect, test, vi} from 'vitest';
+import {beforeEach, expect, type MockInstance, test, vi} from 'vitest';
 
 import type {ActionService} from '../src/actionService.js';
 
@@ -67,6 +67,8 @@ const electron = vi.hoisted(() => {
 
 vi.mock('electron', () => electron);
 
+let start: MockInstance<ActionService['start']>;
+
 beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
@@ -80,7 +82,7 @@ beforeEach(async () => {
   electron.app.getPath.mockReturnValue(userData);
   electron.BrowserWindow.getAllWindows.mockReturnValue([]);
   const {ActionService} = await import('../src/actionService.js');
-  const start = vi.spyOn(ActionService.prototype, 'start');
+  start = vi.spyOn(ActionService.prototype, 'start');
   return async () => {
     try {
       await Promise.all(start.mock.results.map(result => result.value));
@@ -171,7 +173,7 @@ test('activation opens a window only when none remain', async () => {
 });
 
 test('activation after closing the window reopens the remembered database without registering IPC again', async () => {
-  const {ActionService, databaseOperations} = await import('../src/actionService.js');
+  const {databaseOperations} = await import('../src/actionService.js');
   const {FileDatabaseSettings} = await import('../src/settings.js');
   const userData = electron.app.getPath('userData');
   const path = join(userData, 'customers.db');
@@ -181,7 +183,6 @@ test('activation after closing the window reopens the remembered database withou
   await database.close();
   await new FileDatabaseSettings(join(userData, 'database.json')).write(path);
   await startApp();
-  const start = vi.mocked(ActionService.prototype.start);
   await start.mock.results[0]!.value;
   const service = start.mock.contexts[0] as ActionService;
   const original = service.status();
