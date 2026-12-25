@@ -28,7 +28,7 @@ export type AppointmentsProps = {
   date: string;
   view: 'week' | 'day';
   onChange: (next: {date: string; view: 'week' | 'day'}) => void;
-  customers: ReadonlyMap<string, LinkedCustomer>;
+  customers: ReadonlyMap<string, LinkedCustomer> | undefined;
   preview: boolean;
   week: {
     appointments: readonly Appointment[] | undefined;
@@ -215,9 +215,9 @@ function AppointmentRow({
   appointment: Appointment;
   customers: AppointmentsProps['customers'];
 }) {
-  const customer = appointment.customerEmail
-    ? customers.get(appointment.customerEmail.trim().toLowerCase())
-    : undefined;
+  const email = appointment.customerEmail?.trim().toLowerCase();
+  const customer = email ? customers?.get(email) : undefined;
+  const lookingUp = email && customers === undefined;
   return (
     <div {...stylex.props(styles.row)}>
       <span {...stylex.props(styles.time)}>
@@ -241,7 +241,7 @@ function AppointmentRow({
           >
             Open customer #{customer.customerNumber}
           </Link>
-        ) : (
+        ) : lookingUp ? null : (
           <span {...stylex.props(styles.muted)}>No linked record</span>
         )}
       </span>

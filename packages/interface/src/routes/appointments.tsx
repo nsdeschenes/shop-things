@@ -94,15 +94,19 @@ function linkedCustomers(records: readonly CustomerRecord[] = []) {
 function useLinkedCustomers(
   application: Application,
   state: ApplicationState,
-  frozen: boolean
+  enabled: boolean
 ) {
   const session = state.database?.session ?? '';
   const canLink =
-    customerDatabaseAvailable(state) && !customerRequestsPaused(state) && !frozen;
+    enabled && customerDatabaseAvailable(state) && !customerRequestsPaused(state);
   const query = useQuery({
     ...customerListOptions(application, session, ''),
     enabled: canLink,
   });
+
+  if (canLink && query.isLoading) {
+    return undefined;
+  }
 
   return linkedCustomers(canLink ? query.data : undefined);
 }
@@ -143,6 +147,7 @@ function useAppointmentWeek(
   });
   return {
     date,
+    connected,
     ...appointmentConnectionSettings(preview, square),
     appointments: connected ? appointments.data : undefined,
     error: square.error?.message ?? appointments.error?.message,
@@ -170,7 +175,11 @@ function AppointmentsRoute() {
   const navigate = Route.useNavigate();
   const preview = state.mode === 'preview';
   const week = useAppointmentWeek(application, search.date, preview);
-  const customers = useLinkedCustomers(application, state, protection.frozen);
+  const customers = useLinkedCustomers(
+    application,
+    state,
+    week.connected && !protection.frozen
+  );
 
   return (
     <Appointments

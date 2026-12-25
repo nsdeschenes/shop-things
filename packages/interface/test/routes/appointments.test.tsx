@@ -4,6 +4,7 @@ import {expect, test, vi} from 'vitest';
 
 import {createApplication} from '../../src/application/controller';
 import createPreviewClient from '../../src/application/preview';
+import {deferred} from '../deferred';
 import {customerValues} from '../fixtures';
 import renderRoute from '../renderRoute';
 
@@ -154,6 +155,14 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
     ],
   }));
   client.square.listAppointments = list;
+  const customers = deferred();
+  const load = client.customers.list;
+  const listCustomers = vi
+    .spyOn(client.customers, 'list')
+    .mockImplementation(async args => {
+      await customers.promise;
+      return load(args);
+    });
 
   const application = createApplication('http://localhost/', true, {client});
   const {router} = renderRoute('/appointments?date=2026-11-28&view=day', application);
@@ -162,6 +171,7 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   ).toBeVisible();
   expect(screen.queryByLabelText('Date')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Refresh'})).not.toBeInTheDocument();
+  expect(listCustomers).not.toHaveBeenCalled();
   await user.click(screen.getByRole('link', {name: 'Connect Square in Settings'}));
   expect(list).not.toHaveBeenCalled();
   const token = await screen.findByLabelText('Production access token');
@@ -185,11 +195,13 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   expect(screen.queryByText('1 hr between bookings')).not.toBeInTheDocument();
   expect(screen.queryByText('1 hr 30 min between bookings')).not.toBeInTheDocument();
   expect(screen.getByText('30 min between bookings')).toBeVisible();
-  expect(screen.getByRole('link', {name: 'Open customer #1'})).toHaveAttribute(
+  customers.resolve();
+  expect(await screen.findByRole('link', {name: 'Open customer #1'})).toHaveAttribute(
     'href',
     `/customers/${created.value.customer.id}`
   );
   expect(list).toHaveBeenCalledWith(saturdayWeek);
+  expect(listCustomers).toHaveBeenCalledTimes(1);
 
   await act(async () => {
     await router.navigate({to: '/settings/appointments'});
@@ -204,4 +216,5 @@ test('connects in Settings and opens a matching Shop Things customer from a Squa
   ).toBeVisible();
   expect(screen.queryByText('Square Customer')).not.toBeInTheDocument();
   expect(list).toHaveBeenCalledTimes(1);
+  expect(listCustomers).toHaveBeenCalledTimes(1);
 });
